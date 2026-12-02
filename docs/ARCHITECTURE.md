@@ -1435,7 +1435,11 @@ an in-process capability and fixed provenance; neither appears in the MCP tool
 schema. A watchdog continuation of a timed-out privileged child inherits the
 capability from its server-recorded task row. Every child gets one tool
 allowlist: the default ThreadKeeper set (or `allowed_tools_override`) plus the
-caller's `extra_allowed_tools`. Claude receives it as `--allowedTools`; because
+caller's `extra_allowed_tools`. When the caller is an MCP client rather than a
+server-owned loop, `spawn()` accepts only thread-keeper tools and `Read`,
+`Glob`, `Grep` in that list unless `THREADKEEPER_SPAWN_PREAPPROVED_TOOLS`
+names more; `_mcp.client_tool()` tells the two callers apart. Claude receives
+the list as `--allowedTools`; because
 `codex exec` runs with approval policy "never", the Codex adapter pre-approves
 each listed `mcp__thread-keeper__*` tool for that invocation with
 `-c mcp_servers.thread-keeper.tools.<tool>.approval_mode="approve"`, so a

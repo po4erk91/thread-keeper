@@ -141,6 +141,13 @@ Mitigations:
 - `spawn()` accepts only the permission modes the Claude CLI knows. Any other
   value is refused before a file is written or a process starts, and the
   visible launch script prints its summary values as quoted text.
+- A tool pre-approved for a child runs there with no permission prompt and no
+  auto-mode check. An MCP client calling `spawn()` may therefore pre-approve
+  only thread-keeper tools and `Read`, `Glob`, `Grep`; a request for anything
+  else (`Bash`, `Write`, another server's tools) is refused. The child can
+  still ask for those tools under its own permission mode. Server-owned loops
+  keep their fixed lists. `THREADKEEPER_SPAWN_PREAPPROVED_TOOLS` (tool names,
+  or `*`) is the operator's opt-in for more.
 - Privileged evolve children get a PATH-prepended `gh` safety wrapper. For
   `gh issue` and `gh pr` commands that publish text (create, comment, edit,
   review, close, merge) and for `gh api`, it redacts home-directory paths

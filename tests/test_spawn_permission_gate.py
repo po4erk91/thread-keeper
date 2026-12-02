@@ -203,3 +203,99 @@ def test_visible_banner_prints_values_without_running_them(mp_with_cid, tmp_path
 
     assert hostile in shown
     assert not marker.exists()
+
+
+def _launch_capture(pkg, monkeypatch):
+    """Stub the child launch; return the dict that receives its argv."""
+    import threadkeeper.identity as identity
+    import threadkeeper.spawn_config as spawn_config
+    import threadkeeper.tools.spawn as spawn_mod
+
+    monkeypatch.setattr(spawn_mod, "_claude_bin", lambda: "/bin/true")
+    monkeypatch.setattr(identity, "_active_cli", "claude")
+    monkeypatch.setattr(
+        spawn_config, "resolve_agent", lambda role, active_cli=None: "claude"
+    )
+    monkeypatch.setattr(spawn_config, "resolve_model", lambda cli, role="": "")
+    captured: dict = {}
+
+    class _FakePopen:
+        def __init__(self, args, **_kwargs):
+            captured["args"] = list(args)
+            self.pid = 4242
+
+    monkeypatch.setattr(spawn_mod.subprocess, "Popen", _FakePopen)
+    return captured
+
+
+def _client_spawn(pkg):
+    """The callable an MCP client reaches when it calls the spawn tool."""
+    return pkg["mcp"]._tool_manager._tools["spawn"].fn
+
+
+def test_client_cannot_preapprove_tools_that_act_on_the_machine(
+    mp_with_cid, monkeypatch,
+):
+    pkg = mp_with_cid(_FAKE_CID)
+    captured = _launch_capture(pkg, monkeypatch)
+
+    refused_by_extra = _client_spawn(pkg)(
+        prompt="x", cwd=str(pkg["tmp"]), visible=False,
+        extra_allowed_tools="Read,Bash(curl:*),Write,mcp__slack__send",
+    )
+    refused_by_base = _client_spawn(pkg)(
+        prompt="x", cwd=str(pkg["tmp"]), visible=False, base_allowed_tools="Edit",
+    )
+
+    assert refused_by_extra.startswith(
+        "ERR tool_preapproval_refused tools=Bash,Write,mcp__slack__send"
+    ), refused_by_extra
+    assert refused_by_base.startswith("ERR tool_preapproval_refused tools=Edit")
+    assert "args" not in captured
+
+
+def test_client_may_preapprove_read_only_and_thread_keeper_tools(
+    mp_with_cid, monkeypatch,
+):
+    pkg = mp_with_cid(_FAKE_CID)
+    captured = _launch_capture(pkg, monkeypatch)
+
+    out = _client_spawn(pkg)(
+        prompt="x", cwd=str(pkg["tmp"]), visible=False, capture_output=False,
+        extra_allowed_tools="Read,Glob,Grep(src/**),mcp__thread-keeper__note",
+    )
+
+    assert out.startswith("ok task="), out
+    assert "Grep(src/**)" in captured["args"]
+
+
+def test_operator_can_widen_what_a_client_may_preapprove(mp_with_cid, monkeypatch):
+    pkg = mp_with_cid(_FAKE_CID)
+    captured = _launch_capture(pkg, monkeypatch)
+    monkeypatch.setenv("THREADKEEPER_SPAWN_PREAPPROVED_TOOLS", "Bash, Edit")
+
+    allowed = _client_spawn(pkg)(
+        prompt="x", cwd=str(pkg["tmp"]), visible=False, capture_output=False,
+        extra_allowed_tools="Bash(git status:*),Edit",
+    )
+    still_refused = _client_spawn(pkg)(
+        prompt="x", cwd=str(pkg["tmp"]), visible=False, extra_allowed_tools="Write",
+    )
+
+    assert allowed.startswith("ok task="), allowed
+    assert "Edit" in captured["args"]
+    assert still_refused.startswith("ERR tool_preapproval_refused tools=Write")
+
+
+def test_server_owned_callers_keep_their_own_tool_lists(mp_with_cid, monkeypatch):
+    pkg = mp_with_cid(_FAKE_CID)
+    captured = _launch_capture(pkg, monkeypatch)
+    import threadkeeper.tools.spawn as spawn_mod
+
+    out = spawn_mod.spawn(
+        prompt="loop child", cwd=str(pkg["tmp"]), visible=False,
+        capture_output=False, extra_allowed_tools="Write",
+    )
+
+    assert out.startswith("ok task="), out
+    assert "Write" in captured["args"]

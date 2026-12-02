@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Optional
 
 from ..spawn_result import parse_spawn_result
-from .._mcp import mcp, read_tool, write_tool, structured_result
+from .._mcp import client_tool, mcp, read_tool, write_tool, structured_result
 from ..db import get_db, read_db, run_write
 from ..project_scope import resolve_project_namespace
 from ..config import TASK_LOG_DIR, CLAUDE_PROJECTS_DIR, DB_PATH
@@ -75,6 +75,14 @@ _CURATOR_CAPABILITY_ENV = frozenset({
     "THREADKEEPER_CURATOR_PHASE",
     "THREADKEEPER_CURATOR_VERIFY_BATCH",
 })
+
+# A pre-approved tool runs in the child with no permission prompt and no
+# auto-mode check. An MCP client may therefore pre-approve only thread-keeper
+# tools and tools that only read, unless the operator names more here
+# (comma-separated tool names, or `*` for no limit).
+_PREAPPROVED_TOOLS_ENV = "THREADKEEPER_SPAWN_PREAPPROVED_TOOLS"
+_THREAD_KEEPER_TOOL_PREFIX = "mcp__thread-keeper__"
+_READ_ONLY_NATIVE_TOOLS = frozenset({"Read", "Glob", "Grep"})
 
 # Default allowlist for every spawned child: thread-keeper tools so the child
 # can actually report back via broadcast/whisper without the auto-mode
@@ -167,6 +175,49 @@ class _SpawnWorktree:
 
 def _utf8_len(text: str) -> int:
     return len(text.encode("utf-8"))
+
+
+def _tool_base_name(rule: str) -> str:
+    """`Bash(git status:*)` -> `Bash`: the tool an allow rule grants."""
+    return rule.split("(", 1)[0].strip()
+
+
+def _operator_preapproved_tools() -> frozenset[str]:
+    raw = os.environ.get(_PREAPPROVED_TOOLS_ENV, "")
+    return frozenset(name.strip() for name in raw.split(",") if name.strip())
+
+
+def _client_may_preapprove(rule: str, operator_tools: frozenset[str]) -> bool:
+    base_name = _tool_base_name(rule)
+    return (
+        rule.startswith(_THREAD_KEEPER_TOOL_PREFIX)
+        or base_name in _READ_ONLY_NATIVE_TOOLS
+        or base_name in operator_tools
+    )
+
+
+def _preapproval_refusal(*tool_lists: str | None) -> str:
+    """Refusal text when a client asks to pre-approve more than it may; else ""."""
+    operator_tools = _operator_preapproved_tools()
+    if "*" in operator_tools:
+        return ""
+    rules = [
+        rule.strip()
+        for tools in tool_lists if tools
+        for rule in tools.split(",") if rule.strip()
+    ]
+    refused = sorted({
+        _tool_base_name(rule) for rule in rules
+        if not _client_may_preapprove(rule, operator_tools)
+    })
+    if not refused:
+        return ""
+    return (
+        "ERR tool_preapproval_refused tools=" + ",".join(refused)
+        + " (a client may pre-approve only thread-keeper tools and Read, Glob, "
+        "Grep; the child can still ask for other tools under its permission "
+        f"mode; set {_PREAPPROVED_TOOLS_ENV} to allow more)"
+    )
 
 
 def _permission_mode_is_bypass(permission_mode: str) -> bool:
@@ -1560,7 +1611,15 @@ def spawn(prompt: str, cwd: str = "", append_system: str = "",
     writes for foreground review. Public callers cannot select `write`.
     Watchdog continuation retries use `_spawn_impl` so retry lineage/config
     fields do not leak into the normal tool contract.
+
+    A client may pre-approve (`extra_allowed_tools`, `base_allowed_tools`)
+    only thread-keeper tools and Read, Glob, Grep; server-owned callers of
+    this function keep their own lists.
     """
+    if client_tool() == "spawn":
+        refusal = _preapproval_refusal(extra_allowed_tools, base_allowed_tools)
+        if refusal:
+            return refusal
     return _spawn_impl(
         prompt=prompt,
         cwd=cwd,

@@ -1653,7 +1653,9 @@ close, merge) and of `gh api` calls before the real GitHub CLI sees it:
 home-directory paths and common token shapes are redacted from titles, bodies,
 comments, API fields, and body files, and the command is refused if a known
 unsafe pattern remains. `spawn()` also refuses any `permission_mode` the Claude
-CLI does not know.
+CLI does not know, and an MCP client may pre-approve for a child only
+thread-keeper tools and `Read`, `Glob`, `Grep`. Name more tools in
+`THREADKEEPER_SPAWN_PREAPPROVED_TOOLS` to let clients pre-approve them.
 
 Fallback/manual paths remain:
 
@@ -2007,6 +2009,7 @@ use it as the fallback on hosts that lack native deferred tool discovery.
 | `THREADKEEPER_PROBE_INTERVAL_S` | 0 (off) | probe daemon tick (s); 1800 = 30 min recommended so finished probe answers are graded promptly |
 | `THREADKEEPER_PROBE_COOLDOWN_S` | 604800 | per-category probe cooldown; 86400 = 1d recommended for active reliability tracking |
 | `THREADKEEPER_SPAWN_BUDGET_MB` | 3072 | combined child RSS cap (MB); 0 disables |
+| `THREADKEEPER_SPAWN_PREAPPROVED_TOOLS` | "" (none) | comma-separated tool names (for example `Bash,Edit`), or `*`, that an MCP client may pre-approve for a child through `spawn()` in addition to thread-keeper tools and `Read`, `Glob`, `Grep`; read from the server's environment |
 | `THREADKEEPER_ALLOW_BYPASS_PERMISSIONS_SPAWN` | "" (off) | explicit operator override that lets public `spawn()` calls request `permission_mode="bypassPermissions"`; otherwise only private server-owned Evolve launchers can use it |
 | `THREADKEEPER_SPAWN_TOKEN_BUDGET` | 0 | recorded 24h spawned-child token ceiling; 0 disables |
 | `THREADKEEPER_SPAWN_COST_BUDGET_USD` | 0 | recorded 24h spawned-child dollar ceiling; 0 disables |

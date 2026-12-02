@@ -7,6 +7,14 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+- **Changed: a client can no longer pre-approve arbitrary tools for a spawned
+  child.** `spawn()` used to pass a caller's tool list straight to the child,
+  so one call could start a child that ran shell commands with no permission
+  check. A client may now pre-approve only thread-keeper tools and `Read`,
+  `Glob`, `Grep`; other requests are refused, and the child can still ask
+  for them under its permission mode. Set
+  `THREADKEEPER_SPAWN_PREAPPROVED_TOOLS` to allow more. Background loops are
+  unaffected.
 - **Fixed: storing a transcript message no longer scans the whole dialog
   table.** The search index is kept current by a per-row lookup that could
   not use an index, so each stored message cost about two seconds on a large
