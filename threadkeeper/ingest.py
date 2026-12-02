@@ -334,6 +334,33 @@ def _is_spawned_child_session(conn: sqlite3.Connection,
     return is_harvest_excluded_session(conn, session_id)
 
 
+def _spawned_child_sessions(conn: sqlite3.Connection,
+                            prepared: list[dict]) -> dict[str, bool]:
+    """Child-lineage verdict for each session whose prepared messages use a skill.
+
+    The lookup scans whole transcripts, so `_ingest_file` resolves it before
+    its write transaction opens. A marker carried by this batch counts as
+    well: its row is not stored yet.
+    """
+    from .harvest import carries_session_marker
+
+    marked_sessions = {
+        item["message"].session_id
+        for item in prepared
+        if item["message"].session_id
+        and item["message"].role == "user"
+        and carries_session_marker(item["text"])
+    }
+    skill_sessions = {
+        item["message"].session_id or "" for item in prepared if item["skills"]
+    }
+    return {
+        session_id: session_id in marked_sessions
+        or _is_spawned_child_session(conn, session_id)
+        for session_id in skill_sessions
+    }
+
+
 def _normalize_codex_spawned_session_ids(conn: sqlite3.Connection) -> int:
     """Backfill Codex spawned transcripts from rollout UUID to forced cid.
 
@@ -393,8 +420,13 @@ def _normalize_codex_spawned_session_ids(conn: sqlite3.Connection) -> int:
 def _record_skill_use(conn: sqlite3.Connection, skill_name: str,
                      created_at: int,
                      session_id: Optional[str] = None,
-                     source: str = "claude_code") -> None:
+                     source: str = "claude_code",
+                     spawned_child: Optional[bool] = None) -> None:
     """Record one observed Skill invocation against skill_usage.
+
+    `spawned_child` is the session's child-lineage verdict when the caller
+    already resolved it; a caller inside a write transaction must, because
+    the lookup is slow.
 
     `use_count` (raw) always increments. `foreground_use_count` — the
     counter that GATES tier promotion — increments only for genuine
@@ -405,7 +437,9 @@ def _record_skill_use(conn: sqlite3.Connection, skill_name: str,
     Idempotent via the last_used_at guard (re-ingesting the same message
     won't double-count). Single combined UPDATE so the guard sees the
     pre-update last_used_at for both counters."""
-    fg = 0 if _is_spawned_child_session(conn, session_id) else 1
+    if spawned_child is None:
+        spawned_child = _is_spawned_child_session(conn, session_id)
+    fg = 0 if spawned_child else 1
     from .skill_usage_ledger import insert_use_event
     insert_use_event(
         conn, skill_name, source, session_id or "", "skill_tool",
@@ -645,6 +679,7 @@ def _ingest_file(conn: sqlite3.Connection, fp: Path, max_msgs: int,
         # Preserve the cursor so the next pass rereads the file, while still
         # committing any complete messages prepared before the read failed.
         hit_cap = True
+    spawned_sessions = _spawned_child_sessions(conn, prepared)
 
     # Phase 3: only short SQLite mutations remain.
     added = 0
@@ -689,6 +724,7 @@ def _ingest_file(conn: sqlite3.Connection, fp: Path, max_msgs: int,
             for skill_name in item["skills"]:
                 _record_skill_use(
                     conn, skill_name, nm.created_at, nm.session_id, adapter.name,
+                    spawned_child=spawned_sessions[nm.session_id or ""],
                 )
     _record_cli_skill_signals(conn, adapter, fp)
     next_size = last_size if hit_cap else size

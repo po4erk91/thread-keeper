@@ -7,6 +7,12 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+- **Fixed: transcript ingest no longer blocks every other memory write for
+  minutes.** For each skill use in a transcript, ingest checked whether the
+  session belonged to a spawned child while it held the database write lock.
+  The check reads whole transcripts and took seconds per skill use, so notes
+  and other writes timed out with "database is locked". The check now runs
+  once per session before the write begins.
 - **Fixed: a spawn request can no longer run shell commands through its
   permission mode.** The mode was copied unquoted into the script a visible
   child starts from. `spawn()` now accepts only the modes the Claude CLI

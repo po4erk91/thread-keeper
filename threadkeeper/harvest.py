@@ -60,6 +60,13 @@ def session_marker_predicate(column: str = "content") -> tuple[str, list]:
     return " OR ".join(clauses) or "0", params
 
 
+def carries_session_marker(text: str) -> bool:
+    """`session_marker_predicate` for one user message not stored yet."""
+    return text.startswith(INTERNAL_PROMPT_PREFIXES) or any(
+        marker in text for marker in SPAWNED_SESSION_MARKERS
+    )
+
+
 def _native_agent_predicate(column: str) -> tuple[str, list]:
     clauses: list[str] = []
     params: list = []
