@@ -1647,10 +1647,13 @@ child sees them. The public `spawn()` tool refuses
 provenance metadata; privileged Evolve launches use private server-owned
 capabilities, and public calls need the explicit
 `THREADKEEPER_ALLOW_BYPASS_PERMISSIONS_SPAWN=1` operator override. Privileged
-Evolve children also get a PATH-prepended `gh` wrapper that scrubs `gh issue
-create`, `gh issue comment`, and `gh pr create` bodies before the real GitHub
-CLI sees them: home-directory paths and common token shapes are redacted, and a
-body is refused if a known unsafe pattern remains.
+Evolve children also get a PATH-prepended `gh` wrapper that scrubs the text of
+`gh issue` and `gh pr` publishing commands (create, comment, edit, review,
+close, merge) and of `gh api` calls before the real GitHub CLI sees it:
+home-directory paths and common token shapes are redacted from titles, bodies,
+comments, API fields, and body files, and the command is refused if a known
+unsafe pattern remains. `spawn()` also refuses any `permission_mode` the Claude
+CLI does not know.
 
 Fallback/manual paths remain:
 

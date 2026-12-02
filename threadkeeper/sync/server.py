@@ -67,13 +67,22 @@ class _Handler(BaseHTTPRequestHandler):
                     "changes": protocol.collect_changes(conn, vv),
                 })
             elif self.path.rstrip("/") == "/sync/push":
-                n = protocol.apply_changes(conn, body.get("changes", []))
-                protocol.rebuild_derived(conn)
-                self._send_json(200, {"applied": n})
+                self._push(conn, body)
             else:
                 self._send_json(404, {"error": "not_found"})
         finally:
             conn.close()
+
+    def _push(self, conn, body: dict) -> None:
+        try:
+            applied = protocol.apply_changes(conn, body.get("changes", []))
+        except protocol.UnknownColumnError as error:
+            conn.rollback()
+            logger.warning("sync push refused: %s", error)
+            self._send_json(400, {"error": "bad_changes"})
+            return
+        protocol.rebuild_derived(conn)
+        self._send_json(200, {"applied": applied})
 
     def log_message(self, *a) -> None:  # silence default stderr logging
         pass

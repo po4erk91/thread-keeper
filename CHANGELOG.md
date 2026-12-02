@@ -5,6 +5,20 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/);
 version bumps follow semver per the policy in
 [CONTRIBUTING.md → Releases](CONTRIBUTING.md#releases).
 
+## [Unreleased]
+
+- **Fixed: a spawn request can no longer run shell commands through its
+  permission mode.** The mode was copied unquoted into the script a visible
+  child starts from. `spawn()` now accepts only the modes the Claude CLI
+  knows and refuses anything else before a file is written.
+- **Fixed: a sync peer can no longer read tables outside the replicated
+  set.** Column names in a peer's rows were placed into SQL as sent. A
+  changeset naming a column its table lacks is now refused as a whole.
+- **Fixed: the `gh` wrapper scrubs every place a child publishes text.**
+  Titles, the short `-F` body-file flag, piped bodies, flags placed before
+  the subcommand, `pr comment`, `pr edit`, `pr review`, `issue edit`, and
+  `gh api` fields used to reach GitHub unscrubbed.
+
 ## v0.30.3 — 2026-11-25
 
 - **Fixed: task log reads stay inside the registered task spool (#478).**

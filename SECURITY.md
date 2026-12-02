@@ -138,11 +138,19 @@ Mitigations:
   provenance metadata, unless the operator explicitly sets
   `THREADKEEPER_ALLOW_BYPASS_PERMISSIONS_SPAWN=1`. The reviewer and applier use
   private server-owned launchers that assign their fixed provenance internally.
+- `spawn()` accepts only the permission modes the Claude CLI knows. Any other
+  value is refused before a file is written or a process starts, and the
+  visible launch script prints its summary values as quoted text.
 - Privileged evolve children get a PATH-prepended `gh` safety wrapper. For
-  `gh issue create`, `gh issue comment`, and `gh pr create`, it redacts
-  home-directory paths (`/Users/<name>/...`, `/home/<name>/...`) and common
-  token shapes before the real GitHub CLI receives the body. If a known unsafe
-  pattern remains after redaction, the wrapper refuses the command.
+  `gh issue` and `gh pr` commands that publish text (create, comment, edit,
+  review, close, merge) and for `gh api`, it redacts home-directory paths
+  (`/Users/<name>/...`, `/home/<name>/...`) and common token shapes from every
+  argument, so titles, comments, and API fields are covered along with bodies.
+  A body file or a body piped on stdin is replaced by a scrubbed owner-only
+  copy. If a known unsafe pattern remains after redaction, the wrapper refuses
+  the command. The wrapper guards a cooperative child against accidental
+  leaks; it is not a boundary against a child that calls the real `gh` by
+  path.
 - Parent-authored public claim/dead-letter comments use the same scrubber before
   spawning `gh`.
 - Only the parent merges, never a child. The landing sweep squash-merges a PR

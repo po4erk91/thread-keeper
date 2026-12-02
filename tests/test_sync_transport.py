@@ -55,3 +55,24 @@ def test_pull_requires_token_and_returns_changeset(fresh_mp, monkeypatch):
         assert out.get("applied") == 0
     finally:
         httpd.shutdown()
+
+
+def test_push_with_unknown_column_is_refused(fresh_mp, monkeypatch):
+    from threadkeeper.sync import migrate, server as sync_server
+    db = fresh_mp["db"]
+    db.get_db().close()
+    assert migrate.apply(db.DB_PATH, do_apply=True) == 0
+
+    monkeypatch.setattr(sync_server, "SYNC_TOKEN", "s3cret")
+    httpd, port = _serve(sync_server)
+    change = {"tbl": "threads", "op": "put", "hlc": "9", "origin": "peer",
+              "row": {"id": "Tinjected", "question) SELECT ?1, ?2 --": "x"}}
+    try:
+        try:
+            _post(port, "/sync/push", {"changes": [change]}, token="s3cret")
+            assert False, "expected 400"
+        except urllib.error.HTTPError as e:
+            assert e.code == 400
+            assert json.loads(e.read().decode()) == {"error": "bad_changes"}
+    finally:
+        httpd.shutdown()

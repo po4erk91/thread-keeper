@@ -1143,10 +1143,11 @@ moving the high-water forward; `force=True` bypasses this due gate.
   **Issue/body safety (#22):** the issue body and legacy evolve suggestions are
   embedded only inside explicit data fences, and privileged evolve children get
   a PATH-prepended
-  `gh` wrapper. For `gh issue create`, `gh issue comment`, and `gh pr create`,
-  the wrapper redacts `/Users/<name>/...` and `/home/<name>/...` paths plus
-  common token shapes before the real GitHub CLI receives the body, refusing if
-  a known unsafe pattern remains. Parent-authored claim/dead-letter comments use
+  `gh` wrapper. For `gh issue` and `gh pr` commands that publish text (create,
+  comment, edit, review, close, merge) and for `gh api`, the wrapper redacts
+  `/Users/<name>/...` and `/home/<name>/...` paths plus common token shapes
+  from every argument and from body files (a piped body included) before the
+  real GitHub CLI receives them, refusing if a known unsafe pattern remains. Parent-authored claim/dead-letter comments use
   the same scrubber before spawning `gh`. If no issue is pending,
   it falls back to every complete, unapplied Curator report from the oldest
   endorsed pass whose current SHA-256 matches a `curator_report_provenance`

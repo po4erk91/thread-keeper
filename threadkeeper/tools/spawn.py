@@ -59,6 +59,13 @@ logger = logging.getLogger(__name__)
 _WRAP = Path(__file__).resolve().parent.parent / "_spawn_wrap.py"
 
 _BYPASS_ENV_OVERRIDE = "THREADKEEPER_ALLOW_BYPASS_PERMISSIONS_SPAWN"
+# The modes the Claude CLI accepts ("default" is the older name of "manual").
+# The mode reaches the child's argv and the visible launch script, so any
+# other value is refused before a file is written or a process starts.
+_PERMISSION_MODES = frozenset({
+    "", "default", "manual", "acceptEdits", "auto", "dontAsk", "plan",
+    "bypassPermissions",
+})
 # This object is intentionally private and never accepted by an MCP tool.  The
 # Evolve-only launchers below are the only code paths that hold it.
 _EVOLVE_BYPASS_CAPABILITY = object()
@@ -171,6 +178,21 @@ def _bypass_permissions_allowed(capability: object | None) -> bool:
     if os.environ.get(_BYPASS_ENV_OVERRIDE, "").strip() in {"1", "true", "yes"}:
         return True
     return capability is _EVOLVE_BYPASS_CAPABILITY
+
+
+def _visible_banner(*, task_id: str, child_cid: str, parent_cid: str,
+                    permission_mode: str) -> str:
+    """Shell lines that print the launch summary without evaluating a value."""
+    rows = (
+        ("task_id", task_id),
+        ("cid", child_cid),
+        ("parent", parent_cid or "-"),
+        ("perm", permission_mode),
+    )
+    return "\n".join(
+        f"printf '  %-8s: %s\\n' {shlex.quote(label)} {shlex.quote(value)}"
+        for label, value in rows
+    )
 
 
 def _retry_bypass_capability(permission_mode: str) -> object | None:
@@ -782,6 +804,9 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
     if not Path(cwd).exists():
         return f"ERR cwd_not_found={cwd}"
     bin_ = _claude_bin()
+    if permission_mode not in _PERMISSION_MODES:
+        known_modes = "|".join(sorted(mode for mode in _PERMISSION_MODES if mode))
+        return f"ERR invalid_permission_mode ({known_modes})"
     if _permission_mode_is_bypass(permission_mode) and not _bypass_permissions_allowed(
         _bypass_capability
     ):
@@ -1312,16 +1337,17 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
                 f'  end repeat\n'
                 f'end tell'
             )
+            banner = _visible_banner(
+                task_id=task_id, child_cid=child_cid,
+                parent_cid=parent_cid or "", permission_mode=permission_mode,
+            )
             script = f"""#!/bin/bash
 set -u
 {env_lines}
 cd {shlex.quote(cwd)}
 printf '\\033]0;{tag}\\007'
 echo '── thread-keeper spawn ────────────────'
-echo "  task_id : {task_id}"
-echo "  cid     : {child_cid}"
-echo "  parent  : {(parent_cid or '-')}"
-echo "  perm    : {permission_mode}"
+{banner}
 echo '────────────────────────────────────────'
 echo
 {cmd_line}

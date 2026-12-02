@@ -106,6 +106,11 @@ peer can also overwrite or tombstone rows another node authored). The mesh
 assumes all machines belong to the same user. Guard the token accordingly and
 run only over a private/encrypted network.
 
+A pushed or pulled row may name only columns its table has. A changeset with
+any other column name is refused as a whole (`400 bad_changes` on
+`/sync/push`) and nothing from it is stored, so a peer cannot reach tables
+outside the replicated set through a crafted row.
+
 Because the DB replicates full private transcripts (`dialog_messages`), the
 server **refuses to bind a wildcard or public address by default** — `0.0.0.0`,
 `::`, a public IP, or an unresolvable hostname are rejected; only loopback and
