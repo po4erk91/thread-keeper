@@ -40,6 +40,11 @@ the repository Security tab. A separate blocking `pip-audit` job audits the
 fully resolved runtime, semantic, and development dependency environment on
 each pull request and push.
 
+Every third-party action in the workflows is pinned to a full commit SHA with
+its version in a trailing comment, so a moved tag or branch cannot change the
+code that runs with the release credentials. Dependabot's `github-actions`
+updates keep the pins current.
+
 Known-vulnerability findings fail the job. The only exception mechanism is the
 reviewed, advisory-specific `.github/pip-audit-ignores.txt` list: each entry
 must include an advisory ID, a tracking issue or PR, a rationale, and a next

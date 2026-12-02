@@ -7,6 +7,10 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+- **Changed: CI and release workflows pin every action to a commit.** The
+  workflows referred to actions by tag or branch, which their owners can
+  move. Each reference is now a full commit SHA with the version in a
+  comment.
 - **Fixed: more secret shapes are masked before transcripts are stored.**
   Private key blocks, JSON web tokens, and passwords inside URLs used to be
   kept as written in the searchable dialog store.
