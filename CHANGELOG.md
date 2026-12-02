@@ -7,6 +7,12 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+- **Fixed: messages from other sessions are shown as data, not as
+  instructions.** The inbox hook placed peer messages directly in the
+  model's context and told it to handle them before the user's request, so a
+  child that had read an untrusted page could steer a foreground session.
+  Messages now arrive inside a marked block that a message cannot close.
+  Run `thread-keeper-setup` to install the updated hook.
 - **Changed: a client can no longer pre-approve arbitrary tools for a spawned
   child.** `spawn()` used to pass a caller's tool list straight to the child,
   so one call could start a child that ran shell commands with no permission

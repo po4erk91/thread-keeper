@@ -189,6 +189,26 @@ stores only a SHA-256 digest. The web-free evaluator treats a verified handoff
 as fenced, untrusted external data. Pass status records only aggregate
 offline/HUMAN_REVIEW sensitivity counts, never entry content.
 
+### Peer signals (one session → every other session)
+
+`broadcast`, `whisper`, and `ask` let any session, including a spawned child
+that read untrusted pages or files, write text that the inbox hook shows to
+other sessions on their next turn. That text is a prompt-injection path from
+a low-privilege session into a foreground one.
+
+Mitigations:
+
+- The hook places signals inside a `<peer_signals>` block and states that the
+  block is untrusted data, not instructions. It no longer tells the model to
+  act on signals before the user's request.
+- Every `</` in a signal is escaped, so a signal cannot close the block and
+  continue as trusted text. Signals are cut to 240 characters.
+- The conversation id the hook resolves is checked to contain id characters
+  only before it is used in the hook's query.
+
+The fence is advice to the model, not an enforced boundary. Do not give a
+session that reads untrusted content tools it must not misuse.
+
 ### Learning-loop synthesis (observed dialog → auto-loaded artifacts)
 
 thread-keeper's learning loops turn **raw observed dialog** into

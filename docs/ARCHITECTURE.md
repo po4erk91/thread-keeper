@@ -2385,7 +2385,8 @@ deployment](#cross-cli-deployment) below). The canonical wiring lives in
 
 - **UserPromptSubmit → inbox-check.sh** — before every user turn checks the
   inbox for fresh signals (broadcast/whisper/ask) from other windows and
-  inlines them.
+  inlines them inside a `<peer_signals>` block marked as untrusted data, so a
+  message from another session is context and not an instruction.
 
 - **UserPromptSubmit → tk-thread-nudge.sh** — open-thread safety net.
   Backstops the prose rule "new substantive topic → `open_thread()`", which
