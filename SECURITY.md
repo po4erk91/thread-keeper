@@ -83,6 +83,15 @@ Mitigations for packaged PyPI installs:
   SHA-256 digest from PyPI metadata. Missing provenance, mismatched publisher
   identity, or digest mismatch refuses the update before `pip` runs, records an
   `auto_update_pass`, and keeps the current process running.
+- The install is bound to what was checked: the daemon installs the package
+  alone with `pip install --no-deps --require-hashes`, pinned to the verified
+  version and to the SHA-256 digests of the files whose provenance it read,
+  and then installs that version's dependencies. A release published after
+  the check, or a file the check never saw, is not installed.
+- The check reads the publisher identity and digests PyPI reports. PyPI
+  verifies the attestation signature when a release is uploaded; the daemon
+  does not verify that signature again, and dependencies are not covered by
+  this check.
 - `THREADKEEPER_AUTO_UPDATE_VERIFY_PROVENANCE=0` is a break-glass opt-out for
   private mirrors or disconnected environments. Leave it enabled for normal PyPI
   installs.

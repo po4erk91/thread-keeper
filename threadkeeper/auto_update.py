@@ -21,6 +21,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from typing import Any
@@ -64,6 +65,8 @@ class _ProvenanceDecision:
     allowed: bool
     version: str = ""
     reason: str = ""
+    # SHA-256 of every release file whose provenance was checked.
+    sha256: tuple[str, ...] = ()
 
 
 def _run(
@@ -348,6 +351,7 @@ def _verify_pypi_release_provenance(old_version: str) -> _ProvenanceDecision:
     if not files:
         return _ProvenanceDecision(False, version, "release_files_missing")
 
+    verified_digests: list[str] = []
     for file_info in files:
         filename = str(file_info.get("filename") or "").strip()
         digests = file_info.get("digests")
@@ -387,8 +391,9 @@ def _verify_pypi_release_provenance(old_version: str) -> _ProvenanceDecision:
         )
         if not ok:
             return _ProvenanceDecision(False, version, f"{reason} file={filename}")
+        verified_digests.append(sha256)
 
-    return _ProvenanceDecision(True, version, "verified")
+    return _ProvenanceDecision(True, version, "verified", tuple(verified_digests))
 
 
 def _git_stdout(repo: Path, *args: str, timeout: int = 60) -> tuple[int, str, str]:
@@ -548,23 +553,58 @@ def _update_git_checkout(repo: Path) -> str:
     return f"updated mode=git old={old_rev} new={new_rev}" + _run_setup()
 
 
-def _update_installed_package() -> str:
-    old_version = _installed_version()
-    if AUTO_UPDATE_VERIFY_PROVENANCE:
-        provenance = _verify_pypi_release_provenance(old_version)
-        if not provenance.allowed:
-            version = provenance.version or old_version
-            return (
-                f"refused mode=pip version={version} "
-                f"reason={_short(provenance.reason)}"
-            )
-        if provenance.version and provenance.version == old_version:
-            return f"no_update mode=pip version={old_version}"
+def _hash_pinned_requirement(release: _ProvenanceDecision) -> str:
+    hashes = " ".join(f"--hash=sha256:{digest}" for digest in release.sha256)
+    return f"{PACKAGE_NAME}=={release.version} {hashes}\n"
 
-    install = _run(
-        _pip_install_argv("--upgrade", _package_spec()),
+
+def _install_verified_release(
+    release: _ProvenanceDecision,
+) -> subprocess.CompletedProcess:
+    """Install exactly the files whose provenance was checked, then their
+    dependencies.
+
+    A bare `pip install --upgrade` resolves again on its own, so it could
+    fetch a release published after the check or a file the check never saw.
+    pip's hash mode covers every requirement or none, hence two steps: the
+    package alone under `--require-hashes`, then its dependencies.
+    """
+    with tempfile.TemporaryDirectory(prefix="threadkeeper-update-") as workdir:
+        requirements = Path(workdir) / "requirements.txt"
+        requirements.write_text(_hash_pinned_requirement(release), encoding="utf-8")
+        pinned = _run(
+            _pip_install_argv("--no-deps", "--require-hashes", "-r", str(requirements)),
+            timeout=AUTO_UPDATE_TIMEOUT_S,
+        )
+    if pinned.returncode != 0:
+        return pinned
+    return _run(
+        _pip_install_argv(f"{_package_spec()}=={release.version}"),
         timeout=AUTO_UPDATE_TIMEOUT_S,
     )
+
+
+def _update_installed_package() -> str:
+    old_version = _installed_version()
+    release: _ProvenanceDecision | None = None
+    if AUTO_UPDATE_VERIFY_PROVENANCE:
+        release = _verify_pypi_release_provenance(old_version)
+        if not release.allowed:
+            version = release.version or old_version
+            return (
+                f"refused mode=pip version={version} "
+                f"reason={_short(release.reason)}"
+            )
+        if release.version and release.version == old_version:
+            return f"no_update mode=pip version={old_version}"
+
+    if release is not None:
+        install = _install_verified_release(release)
+    else:
+        install = _run(
+            _pip_install_argv("--upgrade", _package_spec()),
+            timeout=AUTO_UPDATE_TIMEOUT_S,
+        )
     if install.returncode != 0:
         return f"error mode=pip version={old_version} err={_short(install.stderr)}"
     new_version = _installed_version()

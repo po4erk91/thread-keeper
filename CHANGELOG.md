@@ -7,6 +7,11 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+- **Fixed: auto-update installs exactly the release it verified.** The
+  update check read a release's provenance and then ran an unpinned
+  `pip install --upgrade`, which could fetch a newer release or another
+  file. The update now installs the verified version by its checked SHA-256
+  digests and then that version's dependencies.
 - **Fixed: messages from other sessions are shown as data, not as
   instructions.** The inbox hook placed peer messages directly in the
   model's context and told it to handle them before the user's request, so a
