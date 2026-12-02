@@ -7,6 +7,9 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+- **Fixed: more secret shapes are masked before transcripts are stored.**
+  Private key blocks, JSON web tokens, and passwords inside URLs used to be
+  kept as written in the searchable dialog store.
 - **Fixed: the sync server answers malformed requests and drops silent
   connections.** A client that opened a connection and sent nothing held a
   server thread forever, and a bad `Content-Length`, a non-ASCII

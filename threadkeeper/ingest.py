@@ -44,6 +44,23 @@ _BEARER_RE = re.compile(
     r"(?i)\b((?:Bearer|OAuth)\s+)([A-Za-z0-9._~+/=-]{16,})"
 )
 _AWS_ACCESS_KEY_RE = re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")
+# The key body is base64 lines split by real or JSON-escaped line breaks. A
+# block cut short by the transcript has no END line, so the tail is optional;
+# body lines must be long, or ordinary words after a cut block would go too.
+_KEY_LINE_BREAK = r"(?:\s|\\[nr])"
+_PRIVATE_KEY_BLOCK_RE = re.compile(
+    r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----"
+    rf"(?:{_KEY_LINE_BREAK}+[A-Za-z0-9+/=]{{16,}})*"
+    rf"(?:(?:{_KEY_LINE_BREAK}+[A-Za-z0-9+/=]{{1,15}})?{_KEY_LINE_BREAK}*"
+    r"-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----)?"
+)
+# Header and payload are base64url JSON objects, so both start with "eyJ".
+_JWT_RE = re.compile(
+    r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"
+)
+_URL_PASSWORD_RE = re.compile(
+    r"(\b[a-z][a-z0-9+.-]*://[^\s/:@]+:)([^\s/@]+)(@)"
+)
 _GITHUB_TOKEN_RE = re.compile(
     r"\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b"
 )
@@ -79,6 +96,10 @@ def _scrub_dialog_secrets(text: str) -> str:
     if not REDACT_DIALOG_SECRETS:
         return text
     scrubbed = str(text or "")
+    # Whole key blocks go first: a later pattern would mask only their first
+    # word and leave the key body behind.
+    scrubbed = _PRIVATE_KEY_BLOCK_RE.sub("[REDACTED:PRIVATE_KEY]", scrubbed)
+    scrubbed = _URL_PASSWORD_RE.sub(r"\1[REDACTED:URL_PASSWORD]\3", scrubbed)
     scrubbed = _AUTH_HEADER_RE.sub(
         r"\1[REDACTED:AUTHORIZATION]", scrubbed
     )
@@ -104,6 +125,7 @@ def _scrub_dialog_secrets(text: str) -> str:
     scrubbed = _AWS_ACCESS_KEY_RE.sub(
         "[REDACTED:AWS_ACCESS_KEY_ID]", scrubbed
     )
+    scrubbed = _JWT_RE.sub("[REDACTED:JWT]", scrubbed)
     return scrubbed
 
 

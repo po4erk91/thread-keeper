@@ -134,3 +134,51 @@ def test_ingest_secret_redaction_can_be_disabled(fresh_mp, tmp_path, monkeypatch
 
     for raw in values.values():
         assert raw in persisted
+
+
+def _scrub(fresh_mp, text: str) -> str:
+    from threadkeeper import ingest
+
+    return ingest._scrub_dialog_secrets(text)
+
+
+def test_private_key_blocks_are_masked_whole(fresh_mp):
+    key_body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC" + "A" * 40
+    plain = f"-----BEGIN RSA PRIVATE KEY-----\n{key_body}\n{key_body}\n-----END RSA PRIVATE KEY-----"
+    json_escaped = f'"private_key": "-----BEGIN PRIVATE KEY-----\\n{key_body}\\n-----END PRIVATE KEY-----\\n"'
+    cut_short = f"-----BEGIN OPENSSH PRIVATE KEY-----\n{key_body}"
+
+    for text in (plain, json_escaped, cut_short):
+        scrubbed = _scrub(fresh_mp, f"before {text} after")
+        assert key_body not in scrubbed
+        assert "[REDACTED:PRIVATE_KEY]" in scrubbed
+        assert scrubbed.startswith("before ") and scrubbed.rstrip('"').rstrip().endswith("after")
+
+
+def test_json_web_tokens_are_masked(fresh_mp):
+    token = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+
+    scrubbed = _scrub(fresh_mp, f"cookie session={token}; path=/")
+
+    assert token not in scrubbed
+    assert "[REDACTED:JWT]" in scrubbed
+
+
+def test_passwords_inside_urls_are_masked_and_the_rest_is_kept(fresh_mp):
+    scrubbed = _scrub(
+        fresh_mp, "DATABASE_URL=postgres://app_user:s3cr3t-pass@db.internal:5432/app",
+    )
+
+    assert "s3cr3t-pass" not in scrubbed
+    assert scrubbed == (
+        "DATABASE_URL=postgres://app_user:[REDACTED:URL_PASSWORD]@db.internal:5432/app"
+    )
+
+
+def test_ordinary_urls_and_text_are_left_alone(fresh_mp):
+    ordinary = (
+        "see https://example.com:8443/path@v2 and git@github.com:owner/repo.git; "
+        "the eyJ prefix alone is not a token"
+    )
+
+    assert _scrub(fresh_mp, ordinary) == ordinary

@@ -319,7 +319,9 @@ Mitigations:
   `Proxy-Authorization:` headers, bearer/OAuth tokens, AWS access-key IDs,
   common API-token prefixes, `.npmrc` auth lines, `.netrc` login/password pairs,
   and sensitive assignments such as `*_TOKEN=`, `*_SECRET=`, `*_API_KEY=`, and
-  `*_PASSWORD=`.
+  `*_PASSWORD=`. Private key blocks (PEM, including JSON-escaped ones), JSON
+  web tokens, and the password part of a `scheme://user:password@host` URL
+  are masked as well.
 - **Searchable markers, not reversible secrets.** The scrubber preserves the
   surrounding key/header name and replaces the value with typed markers such as
   `[REDACTED:AUTHORIZATION]` or `[REDACTED:SECRET]`, so troubleshooting can
