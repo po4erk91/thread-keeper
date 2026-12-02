@@ -7,6 +7,11 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+- **Fixed: the sync server answers malformed requests and drops silent
+  connections.** A client that opened a connection and sent nothing held a
+  server thread forever, and a bad `Content-Length`, a non-ASCII
+  `Authorization` header, or a malformed change ended in a server error
+  instead of an answer.
 - **Fixed: auto-update installs exactly the release it verified.** The
   update check read a release's provenance and then ran an unpinned
   `pip install --upgrade`, which could fetch a newer release or another

@@ -4,7 +4,9 @@ a live-smoke step (docs/sync.md); the merge itself is covered by
 test_sync_protocol."""
 from __future__ import annotations
 
+import http.client
 import json
+import socket
 import threading
 import urllib.error
 import urllib.request
@@ -74,5 +76,58 @@ def test_push_with_unknown_column_is_refused(fresh_mp, monkeypatch):
         except urllib.error.HTTPError as e:
             assert e.code == 400
             assert json.loads(e.read().decode()) == {"error": "bad_changes"}
+    finally:
+        httpd.shutdown()
+
+
+def _raw_post(port, headers, body=b""):
+    """POST with headers sent exactly as given; return (status, json body)."""
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        conn.putrequest("POST", "/sync/push")
+        for name, value in headers.items():
+            conn.putheader(name, value)
+        conn.endheaders(body)
+        response = conn.getresponse()
+        return response.status, json.loads(response.read().decode() or "{}")
+    finally:
+        conn.close()
+
+
+def _migrated_server(fresh_mp, monkeypatch):
+    from threadkeeper.sync import migrate, server as sync_server
+    db = fresh_mp["db"]
+    db.get_db().close()
+    assert migrate.apply(db.DB_PATH, do_apply=True) == 0
+    monkeypatch.setattr(sync_server, "SYNC_TOKEN", "s3cret")
+    return sync_server
+
+
+def test_malformed_requests_get_an_answer_instead_of_a_crash(fresh_mp, monkeypatch):
+    sync_server = _migrated_server(fresh_mp, monkeypatch)
+    httpd, port = _serve(sync_server)
+    auth = {"Authorization": "Bearer s3cret"}
+    try:
+        assert _raw_post(port, {**auth, "Content-Length": "-5"})[0] == 400
+        assert _raw_post(port, {**auth, "Content-Length": "many"})[0] == 400
+        assert _raw_post(port, {**auth, "Content-Length": "2"}, b"[]")[0] == 400
+        not_a_change = json.dumps({"changes": ["nonsense"]}).encode()
+        status, answer = _raw_post(
+            port, {**auth, "Content-Length": str(len(not_a_change))}, not_a_change,
+        )
+        assert (status, answer) == (400, {"error": "bad_changes"})
+        assert _raw_post(port, {"Authorization": "Bearer \xff\xfe", "Content-Length": "0"})[0] == 401
+    finally:
+        httpd.shutdown()
+
+
+def test_a_silent_connection_is_dropped(fresh_mp, monkeypatch):
+    sync_server = _migrated_server(fresh_mp, monkeypatch)
+    assert sync_server._Handler.timeout is not None
+    monkeypatch.setattr(sync_server._Handler, "timeout", 0.3)
+    httpd, port = _serve(sync_server)
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as idle:
+            assert idle.recv(1) == b""
     finally:
         httpd.shutdown()

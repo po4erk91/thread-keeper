@@ -70,7 +70,7 @@ with `THREADKEEPER_AUTO_UPDATE_RESTART=0`.
 
 Mitigations for packaged PyPI installs:
 
-- Before invoking `pip install --upgrade`, the daemon resolves the latest PyPI
+- Before installing anything, the daemon resolves the latest PyPI
   release metadata and queries PyPI's Integrity API for each non-yanked release
   file's provenance.
 - The release is accepted only when provenance contains a GitHub Trusted

@@ -93,6 +93,9 @@ POST /sync/push  {changes}  -> {applied}        merge the caller's changes
 ```
 
 Bearer-token auth (`THREADKEEPER_SYNC_TOKEN`), compared in constant time.
+A connection that stays silent for 30 seconds in the middle of a request is
+dropped, and a request with an unusable `Content-Length`, a body that is not
+a JSON object, or a malformed change gets a `400` answer.
 Transport is plain HTTP intended to run over an already-encrypted private
 network (WireGuard/OpenVPN/Tailscale or LAN); TLS can be fronted or added later
 without protocol changes. NAT'd peers need a relay/rendezvous (future).
