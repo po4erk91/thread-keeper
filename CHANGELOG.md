@@ -7,6 +7,13 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+- **Fixed: storing a transcript message no longer scans the whole dialog
+  table.** The search index is kept current by a per-row lookup that could
+  not use an index, so each stored message cost about two seconds on a large
+  store while the database write lock was held. Notes and other memory writes
+  timed out with "database is locked". Two indexes make the lookup direct.
+  They are added on the next start, without a schema version change, so
+  already-running sessions keep working.
 - **Fixed: transcript ingest no longer blocks every other memory write for
   minutes.** For each skill use in a transcript, ingest checked whether the
   session belonged to a spawned child while it held the database write lock.

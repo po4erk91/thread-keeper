@@ -295,6 +295,9 @@ external-content `retrieval_fts` index are local derived state. Notes use only
 a thread in the same scope; dialog subjects use the first user turn in the
 same source, session, project and scope. Subject edits, moves and erasure
 refresh sibling projections. Evidence always reads the original source row.
+The projection's `memory_id` is an expression over the source key, so each
+source table carries an index on that expression; row triggers look their own
+row up through it instead of scanning the table.
 Document hashes reject vectors that predate a content or subject edit.
 Lexical projections omit bookkeeping labels to preserve abstention. Contextual
 vectors are separate from the body-only vectors used by duplicate detection;
