@@ -163,6 +163,11 @@ def _cli_settings_path() -> Optional[Path]:
     override = config.CONFIG_WATCH_PATH
     if override:
         return Path(override).expanduser()
+    if config.PROCESS_ROLE == "host":
+        # The shared host serves every client. Mirroring the env block of the
+        # one that spawned it would put that client's values back over the
+        # universal env-file.
+        return None
     cli = identity.active_cli()
     rel = _CLI_SETTINGS_FILE.get(cli or "")
     return Path(rel).expanduser() if rel else None

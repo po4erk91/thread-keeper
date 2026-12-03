@@ -7,6 +7,12 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+- **Fixed: the daemon host takes loop settings from the shared env-file, not
+  from the client that started it.** The host inherited the whole environment
+  of the session that spawned it, so one client's env block could silently
+  replace the cadence set in `~/.threadkeeper/.env` for every loop. A knob the
+  env-file sets now wins in the host, and the host no longer mirrors a
+  client's env-block file.
 - **Changed: CI and release workflows pin every action to a commit.** The
   workflows referred to actions by tag or branch, which their owners can
   move. Each reference is now a full commit SHA with the version in a

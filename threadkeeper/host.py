@@ -15,6 +15,8 @@ import time
 import uuid
 from pathlib import Path
 
+from dotenv import dotenv_values
+
 from . import config
 from . import host_embed
 from .helpers import single_flight_lock
@@ -283,11 +285,42 @@ _CHILD_IDENTITY_ENV = (
 )
 
 
+# The host must open the store of the session that elected it: host liveness
+# and the election lock live next to that database.
+_SESSION_STORE_ENV = ("THREADKEEPER_DB",)
+
+
+def _env_file_knobs() -> set[str]:
+    """Upper-cased THREADKEEPER_* names the shared env-file gives a value.
+
+    An empty value is skipped because Settings ignores it too."""
+    try:
+        file_values = dotenv_values(config._ENV_FILE)
+    except OSError:
+        return set()
+    return {
+        name.upper() for name, value in file_values.items()
+        if value and name.upper().startswith("THREADKEEPER_")
+    }
+
+
+def _knobs_owned_by_env_file(env: dict[str, str]) -> list[str]:
+    """Inherited env names whose value the shared env-file should decide.
+
+    A process env var normally beats the env-file. The host serves every
+    client, so inheriting one client's env block would let whichever client
+    started the host first set the cadence for all of them."""
+    file_knobs = _env_file_knobs() - set(_SESSION_STORE_ENV)
+    return [name for name in env if name.upper() in file_knobs]
+
+
 def _host_env() -> dict[str, str]:
     """Clean foreground-equivalent env for the detached host, regardless of
     which process spawns it."""
     env = os.environ.copy()
     for key in _DAEMON_GATE_ENV + _CHILD_IDENTITY_ENV:
+        env.pop(key, None)
+    for key in _knobs_owned_by_env_file(env):
         env.pop(key, None)
     env["THREADKEEPER_WRITE_ORIGIN"] = "foreground"
     env["THREADKEEPER_ROLE"] = "host"  # belt-and-suspenders; main() also sets this

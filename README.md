@@ -2080,7 +2080,12 @@ use it as the fallback on hosts that lack native deferred tool discovery.
 | `THREADKEEPER_THIN_EMBED_FALLBACK` | `fts` | how a thin server embeds a query when the host is unreachable: `fts` (default) falls back to FTS-only search; `local` lazily loads the ONNX model in-process instead |
 
 Persist them in `~/.threadkeeper/.env` (copy from `.env.example`) — one file,
-read via pydantic-settings; real environment variables still override it. On
+read via pydantic-settings; real environment variables still override it in a
+session's own server. The shared daemon host is the exception: it serves every
+client, so a `THREADKEEPER_*` knob that this file sets always wins there over
+the env block of whichever client started the host, and the host does not
+watch any client's env-block file. Set loop cadence here, not in one client's
+config. On
 macOS, the menu-bar app's gear button can edit the same file visually, save up
 to three local presets, and request a ThreadKeeper restart after saving.
 At startup and hot-reload, unknown `THREADKEEPER_*` keys present in the process

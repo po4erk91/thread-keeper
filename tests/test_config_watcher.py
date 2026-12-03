@@ -481,3 +481,17 @@ def test_hybrid_status_reports_both_files(tmp_path, monkeypatch):
     assert str(env_file) in out
     assert "cli_file=" in out
     assert str(settings_json) in out
+
+
+def test_daemon_host_watches_no_client_env_block(tmp_path, monkeypatch):
+    """The shared host is no client's server. Mirroring the env block of
+    whichever client spawned it would put that client's values back over the
+    universal env-file."""
+    env_file = tmp_path / ".env"
+    env_file.write_text("")
+    pkg = _bootstrap_hybrid(
+        tmp_path, monkeypatch, env_file=env_file, active_cli="claude",
+        extra_env={"THREADKEEPER_ROLE": "host"},
+    )
+
+    assert pkg["watcher"]._cli_settings_path() is None

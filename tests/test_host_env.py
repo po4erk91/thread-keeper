@@ -17,7 +17,10 @@ def _reimport(monkeypatch, tmp_path, **env_overrides):
         "THREADKEEPER_WRITE_ORIGIN",
     ):
         monkeypatch.delenv(key, raising=False)
+    env_file = tmp_path / "empty.env"
+    env_file.touch()
     env = {"THREADKEEPER_DB": str(tmp_path / "db.sqlite"),
+           "THREADKEEPER_ENV_FILE": str(env_file),
            "THREADKEEPER_DAEMON_HOST": "1",
            "THREADKEEPER_DISABLE_BG_DAEMONS": "1"}
     env.update(env_overrides)
@@ -149,3 +152,53 @@ def test_ensure_host_running_gives_the_host_its_own_cid(monkeypatch, tmp_path):
     assert host_cid != _CHILD_CID
     assert uuid.UUID(host_cid).version == 4
 
+
+
+def _write_env_file(tmp_path, body: str) -> str:
+    env_file = tmp_path / "shared.env"
+    env_file.write_text(body)
+    return str(env_file)
+
+
+def test_host_takes_a_knob_from_the_env_file_not_from_the_spawning_client(
+    monkeypatch, tmp_path,
+):
+    # One client's env block says weekly, the shared env-file says 3 hours.
+    # The host serves every client, so the shared file must decide.
+    env_file = _write_env_file(
+        tmp_path, "THREADKEEPER_EVOLVE_REVIEW_INTERVAL_S=10800\n",
+    )
+    env = _host_spawn_env(
+        monkeypatch, tmp_path,
+        THREADKEEPER_ENV_FILE=env_file,
+        THREADKEEPER_EVOLVE_REVIEW_INTERVAL_S="604800",
+    )
+    assert "THREADKEEPER_EVOLVE_REVIEW_INTERVAL_S" not in env
+    assert env["THREADKEEPER_ENV_FILE"] == env_file
+
+
+def test_host_keeps_client_knobs_the_env_file_does_not_set(
+    monkeypatch, tmp_path,
+):
+    env_file = _write_env_file(tmp_path, "THREADKEEPER_CURATOR_INTERVAL_S=\n")
+    env = _host_spawn_env(
+        monkeypatch, tmp_path,
+        THREADKEEPER_ENV_FILE=env_file,
+        THREADKEEPER_CURATOR_INTERVAL_S="604800",
+        THREADKEEPER_SHADOW_REVIEW_MIN_CHARS="1500",
+    )
+    # An empty value in the file is ignored by Settings, so it sets nothing.
+    assert env["THREADKEEPER_CURATOR_INTERVAL_S"] == "604800"
+    assert env["THREADKEEPER_SHADOW_REVIEW_MIN_CHARS"] == "1500"
+
+
+def test_host_opens_the_database_of_the_session_that_spawned_it(
+    monkeypatch, tmp_path,
+):
+    env_file = _write_env_file(
+        tmp_path, "THREADKEEPER_DB=/srv/threadkeeper/other.sqlite\n",
+    )
+    env = _host_spawn_env(
+        monkeypatch, tmp_path, THREADKEEPER_ENV_FILE=env_file,
+    )
+    assert env["THREADKEEPER_DB"] == str(tmp_path / "db.sqlite")

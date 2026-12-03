@@ -32,6 +32,9 @@ dependencies = [
     "mcp>=2.3.0,<3",
     "pydantic>=2.13.4",
     "pydantic-settings>=2.14.2",
+    # pydantic-settings already installs it; the host spawn reads the shared
+    # env-file's key names directly.
+    "python-dotenv>=1.0.0",
     "pyyaml>=6.0.3",
 ]
 

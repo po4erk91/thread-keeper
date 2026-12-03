@@ -3,7 +3,9 @@ Imported wherever a constant or config is needed; cheap to import.
 
 All configuration is read from ~/.threadkeeper/.env (or the file at
 THREADKEEPER_ENV_FILE) via pydantic-settings. Real environment variables
-override .env values, which override field defaults.
+override .env values, which override field defaults. The daemon host is
+spawned without the inherited variables the .env file sets (host._host_env),
+so that file decides them there.
 
 Nested spawn config uses double-underscore notation:
   THREADKEEPER_SPAWN__DEFAULT=claude
