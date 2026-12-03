@@ -60,7 +60,7 @@ from .evolve_applier import (
     _roadmap_issue_applied,
 )
 from .github_budget import run_gh, split_gh_api_output, strip_gh_api_headers
-from .helpers import daemon_sleep, single_flight_lock
+from .helpers import daemon_sleep, seconds_until_due, single_flight_lock
 from .permissions import chmod_private_file
 from . import identity
 from .workflow_artifacts import record_research_consumed
@@ -1630,6 +1630,24 @@ def run_evolve_pass(force: bool = False) -> str:
         return _finish_evolve_spawn(conn, now_t, out)
 
 
+def _wait_after_pass(out: str) -> float:
+    """Seconds to sleep after one pass outcome.
+
+    A spawn or a not-due check waits until the persisted cursor falls due, so
+    a restarted host does not push the next review a whole interval away. A
+    transient blocker (dirty checkout, running child, spawn error) kept the
+    cursor, so it retries on the short cadence."""
+    cursor_decides = out.startswith(("spawned ", "not_due", "disabled"))
+    if not cursor_decides:
+        return min(EVOLVE_REVIEW_INTERVAL_S, _TRANSIENT_OUTCOME_RETRY_S)
+    conn = get_db()
+    try:
+        last_pass_at = _last_evolve_ts(conn)
+    finally:
+        conn.close()
+    return seconds_until_due(last_pass_at, EVOLVE_REVIEW_INTERVAL_S)
+
+
 def _serve_loop() -> None:
     while True:
         out = ""
@@ -1637,15 +1655,7 @@ def _serve_loop() -> None:
             out = run_evolve_pass()
         except Exception:
             logger.debug("evolve_daemon tick failed", exc_info=True)
-        if out.startswith(("spawned ", "not_due", "disabled")):
-            daemon_sleep(EVOLVE_REVIEW_INTERVAL_S)
-        else:
-            # Transient blocker (dirty checkout, running child, spawn error):
-            # the cursor was preserved, so retry on the short cadence instead
-            # of sleeping the full interval.
-            daemon_sleep(
-                min(EVOLVE_REVIEW_INTERVAL_S, _TRANSIENT_OUTCOME_RETRY_S)
-            )
+        daemon_sleep(_wait_after_pass(out))
 
 
 def start_evolve_daemon() -> None:

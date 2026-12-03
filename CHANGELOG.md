@@ -13,6 +13,10 @@ version bumps follow semver per the policy in
   replace the cadence set in `~/.threadkeeper/.env` for every loop. A knob the
   env-file sets now wins in the host, and the host no longer mirrors a
   client's env-block file.
+- **Fixed: a host restart no longer delays the reviewer, curator, or probe by
+  a whole interval.** After a not-due check these loops slept one full
+  interval, so a weekly review could run up to a week late after each
+  restart. They now sleep only until the pass falls due.
 - **Changed: CI and release workflows pin every action to a commit.** The
   workflows referred to actions by tag or branch, which their owners can
   move. Each reference is now a full commit SHA with the version in a

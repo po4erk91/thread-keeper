@@ -726,7 +726,11 @@ CLI session ran its own "overdue" curator/probe/shadow pass — the flock only
 stops *concurrent* passes, not *frequent sequential* ones). Scheduled ticks
 that lose the claim return `not_due`; manual / tool-invoked passes bypass
 this `daemon_state` claim gate but still record the run, pushing the next
-scheduled fire a full interval out. Applies to shadow_review, curator,
+scheduled fire a full interval out. After a `not_due` tick the evolve
+reviewer, curator and probe loops sleep only until the persisted cursor falls
+due (`helpers.seconds_until_due`), not a whole interval, so a host restart
+does not delay a daily or weekly pass by up to one more interval.
+Applies to shadow_review, curator,
 candidate_reviewer,
 extract, dialectic miner/validator, probe, thread_janitor, and retention;
 evolve reviewer/applier, skill_updater, and auto_update keep their own

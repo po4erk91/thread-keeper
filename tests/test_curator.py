@@ -3640,3 +3640,30 @@ def test_caliper_tool_runs_only_for_its_authorized_skill_and_batch(tmp_path, mon
         "decision": "defer", "reason": "test_runtime_unavailable",
     }
     assert calls == [("example-skill", pkg["skills_dir"] / "example-skill", "", "test cases")]
+
+
+# ── loop wait: a restart must not push the next audit a whole interval ──
+
+def test_not_due_idle_tick_waits_for_the_later_of_cursor_and_slot(
+    tmp_path, monkeypatch,
+):
+    week = 7 * 86400
+    pkg = _bootstrap(tmp_path, monkeypatch, interval=str(week))
+    from threadkeeper import daemon_state
+    conn = pkg["db"].get_db()
+    now = int(time.time())
+    pkg["curator"]._record_curator_pass(conn, now - 11 * 86400, "endorsed pass_id=p1")
+    daemon_state.claim_pass("curator", week, conn=conn, now=now - 3 * 86400)
+
+    wait_s = pkg["curator"]._idle_wait_s("not_due")
+
+    assert 4 * 86400 - 60 <= wait_s <= 4 * 86400
+
+
+def test_idle_tick_after_a_real_outcome_waits_a_whole_interval(
+    tmp_path, monkeypatch,
+):
+    week = 7 * 86400
+    pkg = _bootstrap(tmp_path, monkeypatch, interval=str(week))
+
+    assert pkg["curator"]._idle_wait_s("unchanged_inventory") == week

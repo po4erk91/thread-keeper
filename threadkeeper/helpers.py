@@ -49,6 +49,30 @@ def daemon_sleep(interval_s, idle_s: float = 30.0) -> None:
     time.sleep(_jittered(interval if interval > 0 else idle_s))
 
 
+# Shortest wait before a loop re-checks a cursor that is already due or about
+# to fall due.
+_MIN_DUE_WAIT_S = 60.0
+
+
+def seconds_until_due(
+    last_pass_at: float, interval_s: float, now: Optional[float] = None,
+) -> float:
+    """Sleep length that wakes a cadence loop when its persisted last pass
+    falls due, never longer than one interval.
+
+    The cadence cursor lives in the database and survives a process restart,
+    while a loop's sleep does not. A loop that sleeps its whole interval after
+    a `not_due` tick therefore fires up to one interval late after every
+    restart. A disabled interval passes through so `daemon_sleep` idles.
+    """
+    interval = float(interval_s)
+    if interval <= 0:
+        return interval
+    current = time.time() if now is None else now
+    remaining = float(last_pass_at) + interval - current
+    return min(interval, max(_MIN_DUE_WAIT_S, remaining))
+
+
 @contextmanager
 def single_flight_lock(
     name: str,

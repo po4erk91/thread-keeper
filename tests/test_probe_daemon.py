@@ -287,3 +287,28 @@ def test_daemon_sleep_is_importable(tmp_path, monkeypatch):
     # a missing import kills the daemon thread via NameError on tick 1.
     pkg = _bootstrap(tmp_path, monkeypatch)
     pkg["pd"].daemon_sleep(0.01)
+
+
+# ── loop wait: a restart must not push the next probe a whole interval ──
+
+def test_not_due_tick_waits_for_the_slot_not_a_whole_interval(
+    tmp_path, monkeypatch,
+):
+    day = 86400
+    pkg = _bootstrap(tmp_path, monkeypatch, interval=str(day))
+    from threadkeeper import daemon_state
+    eighteen_hours_ago = time.time() - 18 * 3600
+    daemon_state.claim_pass(
+        "probe", day, conn=pkg["db"].get_db(), now=eighteen_hours_ago,
+    )
+
+    wait_s = pkg["pd"]._wait_after_pass("not_due")
+
+    assert 6 * 3600 - 60 <= wait_s <= 6 * 3600
+
+
+def test_finished_probe_pass_waits_a_whole_interval(tmp_path, monkeypatch):
+    day = 86400
+    pkg = _bootstrap(tmp_path, monkeypatch, interval=str(day))
+
+    assert pkg["pd"]._wait_after_pass("graded=0 no_due") == day

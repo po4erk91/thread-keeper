@@ -36,7 +36,9 @@ from .config import PROBE_INTERVAL_S, PROBE_COOLDOWN_S, TASK_LOG_DIR
 from .db import get_db
 from . import daemon_state, identity
 from .identity import _detect_self_cid
-from .helpers import alive, daemon_sleep, single_flight_lock
+from .helpers import (
+    alive, daemon_sleep, seconds_until_due, single_flight_lock,
+)
 from .task_spool import ensure_task_spool_dir
 
 logger = logging.getLogger(__name__)
@@ -270,13 +272,28 @@ def run_probe_pass(force: bool = False, *, scheduled: bool = False) -> str:
         return out
 
 
+def _wait_after_pass(out: str) -> float:
+    """Seconds to sleep after one pass outcome. A not-due tick waits for the
+    shared slot to reopen, so a restarted host does not push the next probe a
+    whole interval away."""
+    if out != "not_due":
+        return PROBE_INTERVAL_S
+    conn = get_db()
+    try:
+        slot_claimed_at = daemon_state.last_run_at("probe", conn) or 0
+    finally:
+        conn.close()
+    return seconds_until_due(slot_claimed_at, PROBE_INTERVAL_S)
+
+
 def _serve_loop() -> None:
     while True:
+        out = ""
         try:
-            run_probe_pass(scheduled=True)
+            out = run_probe_pass(scheduled=True)
         except Exception:
             logger.debug("probe_daemon tick failed", exc_info=True)
-        daemon_sleep(PROBE_INTERVAL_S)
+        daemon_sleep(_wait_after_pass(out))
 
 
 def start_probe_daemon() -> None:

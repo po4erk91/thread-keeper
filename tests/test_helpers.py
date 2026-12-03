@@ -94,3 +94,30 @@ def test_alive_returns_false_for_zombie_state(monkeypatch):
     monkeypatch.setattr(helpers.subprocess, "run", fake_run)
 
     assert helpers.alive(4242) is False
+
+
+# ── seconds_until_due: wake when the persisted cursor falls due ─────────
+
+def test_seconds_until_due_waits_only_for_the_remaining_interval():
+    week = 7 * 86400
+    six_days_ago = 1_000_000 - 6 * 86400
+    assert helpers.seconds_until_due(six_days_ago, week, now=1_000_000) == 86400
+
+
+def test_seconds_until_due_never_sleeps_past_one_interval():
+    assert helpers.seconds_until_due(1_000_000, 3600, now=1_000_000) == 3600
+    cursor_ahead_of_clock = 1_009_999
+    assert helpers.seconds_until_due(cursor_ahead_of_clock, 3600, now=1_000_000) == 3600
+
+
+def test_seconds_until_due_rechecks_an_overdue_cursor_soon():
+    overdue_wait = helpers.seconds_until_due(0, 3600, now=1_000_000)
+    assert overdue_wait == helpers._MIN_DUE_WAIT_S
+
+
+def test_seconds_until_due_keeps_an_interval_shorter_than_the_recheck_floor():
+    assert helpers.seconds_until_due(0, 5, now=1_000_000) == 5
+
+
+def test_seconds_until_due_passes_a_disabled_interval_through():
+    assert helpers.seconds_until_due(0, 0, now=1_000_000) == 0

@@ -1330,3 +1330,29 @@ def test_last_spawn_phase_not_buried_by_transient_rows(tmp_path, monkeypatch):
             conn, 1000, f"skipped_dirty_worktree mode=git attempt={i}"
         )
     assert ed._last_spawn_phase(conn) == "research"
+
+
+# ── loop wait: a restart must not push the next review a whole interval ──
+
+def test_not_due_tick_waits_for_the_cursor_not_a_whole_interval(
+    tmp_path, monkeypatch,
+):
+    week = 7 * 86400
+    pkg = _bootstrap(tmp_path, monkeypatch, interval=str(week))
+    conn = pkg["db"].get_db()
+    six_days_ago = int(time.time()) - 6 * 86400
+    pkg["ed"]._record_evolve_pass(conn, six_days_ago, "spawned audit pending=0 ok")
+
+    wait_s = pkg["ed"]._wait_after_pass("not_due")
+
+    assert 86400 - 60 <= wait_s <= 86400
+
+
+def test_transient_blocker_still_retries_on_the_short_cadence(
+    tmp_path, monkeypatch,
+):
+    pkg = _bootstrap(tmp_path, monkeypatch, interval=str(7 * 86400))
+
+    wait_s = pkg["ed"]._wait_after_pass("repo_busy n=1")
+
+    assert wait_s == pkg["ed"]._TRANSIENT_OUTCOME_RETRY_S

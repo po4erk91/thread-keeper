@@ -84,7 +84,7 @@ from .config import (
     CURATOR_SNAPSHOT_RETENTION,
 )
 from .db import get_db
-from .helpers import daemon_sleep, single_flight_lock
+from .helpers import daemon_sleep, seconds_until_due, single_flight_lock
 from . import daemon_state, identity, lessons
 from .curator_snapshots import (
     EVALUATE_PHASE,
@@ -4120,13 +4120,29 @@ def _spawn_batch_child(
     )
 
 
+def _idle_wait_s(out: str) -> float:
+    """Seconds to sleep while no pass is active. A not-due tick waits until
+    the later of the audit cursor and the shared slot falls due, so a
+    restarted host does not push the next audit a whole interval away."""
+    if out != "not_due":
+        return CURATOR_INTERVAL_S
+    conn = get_db()
+    try:
+        cursor_at = _last_curator_ts(conn)
+        slot_claimed_at = daemon_state.last_run_at("curator", conn) or 0
+    finally:
+        conn.close()
+    return seconds_until_due(max(cursor_at, slot_claimed_at), CURATOR_INTERVAL_S)
+
+
 def _serve_loop() -> None:
     """Daemon body. Sleep → tick → sleep, until process dies. While a pass
     is active the tick repeats every CURATOR_BATCH_POLL_S so finished
     batches are reconciled and the next ones launched promptly."""
     while True:
+        out = ""
         try:
-            run_curator_pass(scheduled=True)
+            out = run_curator_pass(scheduled=True)
         except Exception:
             logger.debug("curator tick failed", exc_info=True)
         try:
@@ -4140,7 +4156,7 @@ def _serve_loop() -> None:
             active = False
         daemon_sleep(
             min(CURATOR_INTERVAL_S, CURATOR_BATCH_POLL_S)
-            if active else CURATOR_INTERVAL_S
+            if active else _idle_wait_s(out)
         )
 
 
