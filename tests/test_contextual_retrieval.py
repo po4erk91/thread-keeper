@@ -185,3 +185,48 @@ def test_existing_store_migration_switches_fts_and_rolls_back(fresh_mp, monkeypa
     assert retrieve_notes(conn, "Aurora", mode="fts") == []
     assert retrieve_notes(conn, "switching", mode="fts")[0].content == "Fixed by switching it off."
     conn.close()
+
+
+_SOURCE_VIEWS = ("dialog_retrieval_sources", "note_retrieval_sources")
+
+
+def _lookup_plan(conn, view: str) -> str:
+    """The plan of the per-row lookup every source-table trigger runs."""
+    rows = conn.execute(
+        f"EXPLAIN QUERY PLAN SELECT memory_id FROM {view} "
+        "WHERE memory_id=CAST(? AS TEXT)", ("x",),
+    ).fetchall()
+    return " | ".join(row[3] for row in rows)
+
+
+@pytest.mark.parametrize("view", _SOURCE_VIEWS)
+def test_row_trigger_lookup_does_not_scan_the_source_table(fresh_mp, view):
+    conn = fresh_mp["db"].get_db()
+    try:
+        plan = _lookup_plan(conn, view)
+        assert "SEARCH s" in plan and "SCAN" not in plan, plan
+    finally:
+        conn.close()
+
+
+def test_bootstrap_adds_lookup_indexes_to_a_current_version_database(fresh_mp):
+    db = fresh_mp["db"]
+    conn = db.get_db()
+    try:
+        version_before = conn.execute("PRAGMA user_version").fetchone()[0]
+        conn.execute("DROP INDEX idx_dialog_retrieval_memory_id")
+        conn.execute("DROP INDEX idx_note_retrieval_memory_id")
+        conn.commit()
+        assert "SCAN" in _lookup_plan(conn, "dialog_retrieval_sources")
+    finally:
+        conn.close()
+
+    db.bootstrap_db(force=True)
+
+    conn = db.get_db()
+    try:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == version_before
+        for view in _SOURCE_VIEWS:
+            assert "SCAN" not in _lookup_plan(conn, view)
+    finally:
+        conn.close()

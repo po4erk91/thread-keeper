@@ -66,7 +66,7 @@ threadkeeper/
 ├── egress.py          cross-provider memory egress policy (issue #74)
 ├── nudges.py          counter-driven memory_nudge / skill_hint / auto-review
 ├── review_prompts.py  MEMORY/SKILL/COMBINED/ANTI_CAPTURE for review-forks
-├── process_health.py  orphan-detection (ppid + heartbeat)
+├── process_health.py  orphan-detection (ppid + heartbeat; servers = `-m threadkeeper.server` argv)
 ├── menubar_app.py     macOS NSStatusItem app autoinstall/autolaunch
 ├── assets/macos-agent-status/
 │                     Swift NSStatusItem source bundled in wheel/sdist
@@ -195,10 +195,14 @@ the setup step: `check` (default) runs `thread-keeper-setup --dry-run`, records
 `setup=checked status=unchanged` or `status=changes_pending`, and logs when the
 dry-run would rewrite MCP registrations, hook wiring, or managed instruction
 blocks; `apply` is standing consent to run the full setup writer; `skip` avoids
-the setup subprocess. Successful updates optionally exit the current MCP process
-(`THREADKEEPER_AUTO_UPDATE_RESTART` default true) so the host reconnects to the
-new code, but only after setup check/apply and a subprocess import smoke check
-both pass. Install/setup/import failures are recorded on the `auto_update_pass`
+the setup subprocess. Successful updates optionally restart the current process
+(`THREADKEEPER_AUTO_UPDATE_RESTART` default true), but only after setup
+check/apply and a subprocess import smoke check both pass. An MCP server exits,
+so its client reconnects to the new code. The daemon host re-executes itself
+in place (`python -m threadkeeper.host`, same pid): it is the process that
+supervises host respawns, so a plain exit left the machine without background
+loops until a new session started, and the same pid keeps spawned children
+attached to their parent. Install/setup/import failures are recorded on the `auto_update_pass`
 event with `restart=suppressed`, and the already-running process stays alive on
 its current in-memory code. Set `THREADKEEPER_AUTO_UPDATE_INTERVAL_S=0` to opt
 out of the standing-consent update channel entirely; the provenance gate itself
@@ -291,6 +295,9 @@ external-content `retrieval_fts` index are local derived state. Notes use only
 a thread in the same scope; dialog subjects use the first user turn in the
 same source, session, project and scope. Subject edits, moves and erasure
 refresh sibling projections. Evidence always reads the original source row.
+The projection's `memory_id` is an expression over the source key, so each
+source table carries an index on that expression; row triggers look their own
+row up through it instead of scanning the table.
 Document hashes reject vectors that predate a content or subject edit.
 Lexical projections omit bookkeeping labels to preserve abstention. Contextual
 vectors are separate from the body-only vectors used by duplicate detection;
@@ -388,8 +395,13 @@ Steady-state access is split by intent:
   retrieval code does not use it. Its connections are non-autocommit, so an
   uncommitted INSERT holds the single writer lock for every process. Each one
   is registered in a weak, observe-only registry with the call site that
-  opened it; `legacy_connection_stats()` reports open connections and write
-  holders. The daemon host samples it every heartbeat and logs any holder seen
+  opened it; `legacy_connection_stats()` reports open connections, write
+  holders and waiting connections. A holder has changed rows in its current
+  transaction; a connection in a transaction without changes is waiting for
+  the lock or failed to write, so it is a victim and is listed apart (the
+  change count rebases on every commit and rollback). Failed writes on these
+  connections roll back (`rollback_quietly`) instead of leaving the
+  transaction open. The daemon host samples it every heartbeat and logs any holder seen
   in one write transaction for 60s or more, `run_write` names in-process
   holders when its deadline runs out, and `mp_health` shows the answering
   process's counts (#293).
@@ -610,9 +622,9 @@ observability only: the supervisor restarts dead threads, never a live child.
   do not start their own budget polling daemon. The same sweep is the
   **wall-clock watchdog** (#80): a
   pid>0 child whose row outlives `SPAWN_MAX_RUNTIME_S` (1 h default; 0
-  disables) is `SIGTERM`'d, then `SIGKILL`'d after `SPAWN_KILL_GRACE_S`, and
-  its row is closed with `return_code` 124 so the spawning loop's single-flight
-  (`_running_*_children`) releases. It then immediately starts a capped
+  disables) first has its row closed with `return_code` 124, so the spawning
+  loop's single-flight (`_running_*_children`) releases, and is then
+  `SIGTERM`'d and `SIGKILL`'d after `SPAWN_KILL_GRACE_S`. It then immediately starts a capped
   continuation retry with the original assignment plus the previous
   task/cid/log pointers so the new child can inspect workspace state and resume
   instead of restarting blindly. (When the RSS budget is disabled but the
@@ -1112,7 +1124,8 @@ moving the high-water forward; `force=True` bypasses this due gate.
   applied (composes with the #50 skip-label gate) and it drops out of the
   auto-drain until a human intervenes. A `roadmap_issue_dead_letter` event is
   the authoritative idempotent marker; the label/comment are best-effort
-  signals. A successful child writes `roadmap_issue_applied` (checked first
+  signals. When the repository has no `blocked` label yet, the applier creates
+  it once and retries; the comment says whether the label was applied. A successful child writes `roadmap_issue_applied` (checked first
   everywhere), so only genuinely-failing issues accrue attempts. An exact
   `evolve_apply_roadmap_issue(issue_number=N)` override bypasses the cooldown
   and the cap, but the default skip-label gate still refuses the `blocked`
@@ -1133,10 +1146,11 @@ moving the high-water forward; `force=True` bypasses this due gate.
   **Issue/body safety (#22):** the issue body and legacy evolve suggestions are
   embedded only inside explicit data fences, and privileged evolve children get
   a PATH-prepended
-  `gh` wrapper. For `gh issue create`, `gh issue comment`, and `gh pr create`,
-  the wrapper redacts `/Users/<name>/...` and `/home/<name>/...` paths plus
-  common token shapes before the real GitHub CLI receives the body, refusing if
-  a known unsafe pattern remains. Parent-authored claim/dead-letter comments use
+  `gh` wrapper. For `gh issue` and `gh pr` commands that publish text (create,
+  comment, edit, review, close, merge) and for `gh api`, the wrapper redacts
+  `/Users/<name>/...` and `/home/<name>/...` paths plus common token shapes
+  from every argument and from body files (a piped body included) before the
+  real GitHub CLI receives them, refusing if a known unsafe pattern remains. Parent-authored claim/dead-letter comments use
   the same scrubber before spawning `gh`. If no issue is pending,
   it falls back to every complete, unapplied Curator report from the oldest
   endorsed pass whose current SHA-256 matches a `curator_report_provenance`
@@ -1365,12 +1379,23 @@ loop against throwaway state long after the run ended:
   escalating to SIGKILL after a grace period, then spawns the replacement.
   A pidfile younger than the wedge threshold is treated as a booting host
   and left alone, which also bounds kill frequency to one per threshold per
-  host generation. Both actions emit `host_wedged_sigterm` /
-  `host_wedged_sigkill` events. `0` disables the kill path (legacy
-  spawn-only). A thin session's `ensure_host_running()` call at session
-  start (below) is the primary recovery path.
-- **Always-on host, lazy spawn** — a thin server's `identity._ensure_session`
-  calls `host.ensure_host_running()` on every session start: a no-op if a
+  host generation. The heartbeat read is the newest one of the sessions the
+  recorded pid opened (`s_<pid>_<hex>`, exact prefix), falling back to the
+  newest `daemon-host` row only when that pid has none: a host whose session
+  got another client label must still read as alive. `host.main()` also sets
+  the `daemon-host` label before it starts any loop, because the first loop
+  that writes opens the process session. Both actions emit
+  `host_wedged_sigterm` / `host_wedged_sigkill` events. `0` disables the kill path (legacy
+  spawn-only). `supervise_host()` runs inside the host, so it cannot bring
+  back a host that has exited; a thin server's own checks (below) are the
+  primary recovery path.
+- **Always-on host, lazy spawn** — a thin server calls
+  `host.ensure_host_running()` twice: once when it starts (`server.main()`
+  runs one `supervise_host()` pass in a background thread, so a wedged-host
+  kill never delays the MCP handshake) and once when `identity._ensure_session`
+  opens its session on its first write. Read-only tools never open a session,
+  so without the startup check a dead host stayed dead until some server
+  wrote. Each call is a no-op if a
   live heartbeat already exists, otherwise a **detached** spawn
   (`subprocess.Popen(..., start_new_session=True)`, redirected stdio) so the
   host outlives the session that spawned it and a closing CLI can never HUP
@@ -1410,7 +1435,11 @@ an in-process capability and fixed provenance; neither appears in the MCP tool
 schema. A watchdog continuation of a timed-out privileged child inherits the
 capability from its server-recorded task row. Every child gets one tool
 allowlist: the default ThreadKeeper set (or `allowed_tools_override`) plus the
-caller's `extra_allowed_tools`. Claude receives it as `--allowedTools`; because
+caller's `extra_allowed_tools`. When the caller is an MCP client rather than a
+server-owned loop, `spawn()` accepts only thread-keeper tools and `Read`,
+`Glob`, `Grep` in that list unless `THREADKEEPER_SPAWN_PREAPPROVED_TOOLS`
+names more; `_mcp.client_tool()` tells the two callers apart. Claude receives
+the list as `--allowedTools`; because
 `codex exec` runs with approval policy "never", the Codex adapter pre-approves
 each listed `mcp__thread-keeper__*` tool for that invocation with
 `-c mcp_servers.thread-keeper.tools.<tool>.approval_mode="approve"`, so a
@@ -1432,6 +1461,10 @@ variables: a privileged child's PATH starts with the wrapper, and a server
 that saw that PATH without them resolved `gh` to the wrapper itself, which
 re-ran itself until the reviewer's issue dedup check timed out. The wrapper
 now also skips any `gh` on PATH that is a thread-keeper wrapper.
+
+For troubleshooting, use the [offline presence-only child MCP check](CHILD_MCP_DIAGNOSTICS.md).
+It exercises the shared forwarding list with a synthetic marker and an
+omitted-marker control, without recording environment values or starting a model.
 
 A Codex child mirrors Claude's `--strict-mcp-config` isolation. It runs with
 `codex exec --ignore-user-config`, and only two things from the user's
@@ -1628,7 +1661,11 @@ optional 24h spawned-child token and dollar ceilings when
   in `THREADKEEPER_TASK_LOG_DIR` are created with no-follow owner-only opens
   (`0600`), matching the stdin prompt spool. The task spool defaults to
   `~/.threadkeeper/tasks` (`0700`) and configured directories are refused when
-  symlinked or owned by another user.
+  symlinked or owned by another user. `task_logs` validates the task ID and
+  checks the task record before accessing the spool. It walks directories with
+  no-follow, directory-relative opens and checks file ownership, type and link
+  count without creating directories or changing modes. Unsupported platforms
+  fail closed. Project-based task access is tracked separately in #359.
 - Claude prompt argv is capped at 96 KiB. If the prompt exceeds that bound,
   `spawn()` omits the prompt positional argument, writes the prompt to
   `<task>.stdin.txt` with the same owner-only spool helper, and feeds it through
@@ -1643,12 +1680,17 @@ optional 24h spawned-child token and dollar ceilings when
   visible row whose cid never resolves to a live process is reaped past
   `SPAWN_VISIBLE_TTL_S` (1 h default) so it can't pin budget capacity forever.
 - Wall-clock watchdog (#80): a pid>0 child whose row outlives
-  `SPAWN_MAX_RUNTIME_S` (1 h default; 0 disables) is killed
-  (`SIGTERM`→`SPAWN_KILL_GRACE_S`→`SIGKILL` on its process group) and its row is
-  closed with `return_code` `SPAWN_TIMEOUT_RETURN_CODE` (124, the `timeout(1)`
-  convention). This frees the spawning loop's single-flight slot and the pinned
-  budget share that a hung-but-alive child would otherwise hold forever. The
-  kill is idempotent (the `ended_at IS NULL` guard). After the row is closed,
+  `SPAWN_MAX_RUNTIME_S` (1 h default; 0 disables) first has its row closed with
+  `return_code` `SPAWN_TIMEOUT_RETURN_CODE` (124, the `timeout(1)` convention)
+  and committed, then is killed (`SIGTERM`→`SPAWN_KILL_GRACE_S`→`SIGKILL` on
+  its process group). The order matters: `_spawn_wrap` records the child's
+  signal exit before the wrapper exits, and the kill waits for that exit, so a
+  verdict written after the kill would find the row already closed with `-15`
+  and the retry below would never start. `_spawn_wrap` keeps an existing 124.
+  A child is never killed without a recorded verdict; a locked database delays
+  the kill to the next sweep. This frees the spawning loop's single-flight
+  slot and the pinned budget share that a hung-but-alive child would otherwise
+  hold forever. The kill is idempotent (the `ended_at IS NULL` guard). After the row is closed,
   the watchdog immediately launches a continuation retry unless
   `SPAWN_TIMEOUT_RETRY_LIMIT` is exhausted or disabled; retry rows keep
   `retry_of`, `retry_root`, and `retry_attempt`, while the killed row records
@@ -2343,7 +2385,8 @@ deployment](#cross-cli-deployment) below). The canonical wiring lives in
 
 - **UserPromptSubmit → inbox-check.sh** — before every user turn checks the
   inbox for fresh signals (broadcast/whisper/ask) from other windows and
-  inlines them.
+  inlines them inside a `<peer_signals>` block marked as untrusted data, so a
+  message from another session is context and not an instruction.
 
 - **UserPromptSubmit → tk-thread-nudge.sh** — open-thread safety net.
   Backstops the prose rule "new substantive topic → `open_thread()`", which
@@ -2676,7 +2719,10 @@ the other two for the read/act split they fit naturally:
   references rather than enumerable resource templates (see below).
   Each snapshot advertises `cacheScope: private`, a 30-second TTL, priority,
   `lastModified`, and its rendered byte size. Hosts that send
-  `resources/subscribe` are tracked per URI; a short poller reads only committed
+  `resources/subscribe` are tracked per connection and URI, not per request
+  proxy. Repeated subscriptions are idempotent; unsubscribe removes only that
+  connection and URI, and connection teardown releases its subscriptions and
+  stops the poller when none remain. A short poller reads only committed
   rows from the durable event log, coalesces a burst, and emits an update with
   the URI plus freshness metadata only. The narrow invalidation map is: thread
   mutations → brief/context/dashboard; signals → brief/dashboard; task lifecycle
@@ -2966,7 +3012,7 @@ unsupported CLI overrides still fall through to the next priority, and
 | `THREADKEEPER_MEMORY_NUDGE_INTERVAL` | 10 | events between memory_save nudges |
 | `THREADKEEPER_SKILL_NUDGE_INTERVAL` | 10 | events between skill_hint nudges |
 | `THREADKEEPER_AUTO_UPDATE_INTERVAL_S` | 86400 | MCP self-update check interval; 0 disables |
-| `THREADKEEPER_AUTO_UPDATE_RESTART` | true | exit MCP process after an update passes setup/import smoke checks |
+| `THREADKEEPER_AUTO_UPDATE_RESTART` | true | after an update passes setup/import smoke checks, exit the MCP process (the daemon host re-executes itself in place) |
 | `THREADKEEPER_AUTO_UPDATE_TIMEOUT_S` | 600 | max seconds for git/pip update commands |
 | `THREADKEEPER_AUTO_UPDATE_SETUP` | `check` | post-update setup mode: `check` dry-runs and logs pending CLI config rewrites; `apply` writes setup config; `skip` disables setup |
 | `THREADKEEPER_AUTO_UPDATE_VERIFY_PROVENANCE` | true | require PyPI Integrity API provenance before packaged `pip` self-upgrades |

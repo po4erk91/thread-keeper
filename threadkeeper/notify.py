@@ -44,7 +44,7 @@ from .config import (
     NOTIFY_CHANNEL,
     NOTIFY_FAILURE_COOLDOWN_S,
 )
-from .db import get_db
+from .db import get_db, rollback_quietly
 from .github_safety import sanitize_presentation_text
 from . import daemon_state, identity
 from .helpers import daemon_sleep, single_flight_lock
@@ -170,7 +170,25 @@ def _reason_from_task_log(task_id: str, tail: str | None = None) -> str:
     """Sanitized last meaningful line of a dead child's captured log."""
     txt = _child_log_tail(task_id) if tail is None else tail
     lines = [ln for ln in txt.splitlines() if ln.strip()]
-    return (sanitize_presentation_text(lines[-1])[:180] if lines else "no_log")
+    if not lines:
+        return "no_log"
+    return sanitize_presentation_text(_readable_log_line(lines[-1]))[:180]
+
+
+def _readable_log_line(line: str) -> str:
+    """A Claude CLI stream ends with a JSON result object whose `result` field
+    is the human message, for example a subscription limit notice."""
+    stripped = line.strip()
+    if not stripped.startswith("{"):
+        return line
+    try:
+        data = json.loads(stripped)
+    except ValueError:
+        return line
+    result = data.get("result") if isinstance(data, dict) else None
+    if isinstance(result, str) and result.strip():
+        return result
+    return line
 
 
 # ── watermark (dual cursor in one notify_pass row) ──────────────────────────
@@ -236,6 +254,7 @@ def _record_notify_pass(conn: sqlite3.Connection, ev_id: int, tk_ended: int,
         )
         conn.commit()
     except sqlite3.OperationalError:
+        rollback_quietly(conn)
         logger.debug("notify: failed to record pass", exc_info=True)
 
 
@@ -252,6 +271,7 @@ def _dispatch_recorded(conn: sqlite3.Connection, source: str,
         )
         conn.commit()
     except sqlite3.OperationalError:
+        rollback_quietly(conn)
         logger.warning("notify: failed to save notification details", exc_info=True)
     _dispatch(title, body)
 

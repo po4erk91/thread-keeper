@@ -8,19 +8,112 @@ question. Below is the current work and the history behind it.
 
 ---
 
-## 2026-11-17 roadmap status
+## 2026-11-22 roadmap status
 
 This is the current status of the work below. Earlier dated audits retain the
 findings and plans from those dates.
+
+**Completed in v0.30.2:** [#486](https://github.com/po4erk91/thread-keeper/issues/486)
+keeps one memory subscription per connection and URI. Unsubscribe and connection
+teardown now release the matching subscriptions.
+
+**Safety-daemon supervision follow-up after [#114](https://github.com/po4erk91/thread-keeper/issues/114#issuecomment-7020468533)**
+
+People relying on memory limits and hung-worker recovery can lose those checks
+if a safety daemon thread exits while the host stays alive. The existing
+supervisor covers the registered learning loops, but its registry omits the
+spawn-budget watchdog and memory guard, along with several other host starters.
+Both safety starters still return on a stale `_started` flag without checking
+whether their thread is alive.
+
+A disposable probe confirmed that neither safety daemon was observed or asked
+to restart. With the same stale flag and dead-thread condition, a registered
+extract-daemon control requested a replacement. Thread creation was intercepted;
+the probe launched no real daemon or worker and does not show a production outage.
+
+Complete the existing supervision work by covering the safety daemons and
+documenting any intentional exclusions from the host starter list. Preserve
+each daemon's full enable conditions, keep disabled loops disabled, prevent
+duplicate live threads, and keep status reads free of restart side effects.
+Add registry-coverage and paired dead-thread restart checks.
+
+**Research-worker adapter follow-up after [#263](https://github.com/po4erk91/thread-keeper/issues/263#issuecomment-6987695579)**
+
+People who select Codex or Copilot for web research can give the researcher
+broader file and tool access than requested. The authenticated digest handoff
+is implemented, but the native worker launch does not enforce the same file
+restriction on these routes.
+
+A disposable probe captured commands from the real Evolve research launcher
+and spawn path without starting a model or worker. Both requests excluded
+`Bash`, `Edit`, and `Write`, and kept durable memory read-only. Codex enabled
+web search with a `workspace-write` sandbox. Copilot approved all tools with
+`--allow-all-tools` and did not apply the supplied tool list or build isolated
+MCP configuration. This verifies command construction, not a successful attack.
+
+Enforce the research restrictions after adapter selection, or refuse an
+unsupported route before reserving or launching a worker. Keep the existing
+handoff checks and approved implementation workers' write access. Cover the
+shared Curator research path, test adapter translation, and use disposable
+native checks for allowed handoffs, denied unrelated file writes, and excluded
+unrelated MCP servers. The existing issue holds this follow-up to its completed
+handoff work.
+
+**Task output and access follow-ups**
+
+- **Bound memory while returning worker output ([#437 follow-up](https://github.com/po4erk91/thread-keeper/issues/437#issuecomment-7001063634)).**
+  A routine completion or log-tail read loads the entire captured log before
+  selecting a small reply. In a synthetic probe of the MCP Tasks result
+  helper, increasing the log from about 64 KiB to 16 MiB increased peak Python
+  allocations from about 0.13 MiB to 32 MiB, while both replies stayed at
+  16,022 characters. This measures allocations, not process RSS or an outage.
+  Read a bounded byte suffix before decoding and formatting, including for
+  long lines and requests for all lines. Keep existing safe file access and
+  completion caching, show truncation, and test memory bounds as logs grow.
+- **Keep task content within its project ([#359 follow-up](https://github.com/po4erk91/thread-keeper/issues/359#issuecomment-6974219317)).**
+  A project session can still receive another project's task prompts through
+  status tools and the status resource. A child with a saved read-only project
+  grant can list other-project and unresolved prompts and read another
+  project's task log. The paired synthetic probe's normal scope predicate
+  returned only the allowed task. Apply the existing restrictions before
+  returning task content or opening logs, including completion and failure
+  details. Keep whole-system capacity counts free of private content.
+- **Let read-only workers read cached status ([#348 follow-up](https://github.com/po4erk91/thread-keeper/issues/348#issuecomment-6974248923)).**
+  The real status tool and resource fail under a valid read-only child grant
+  because their GitHub budget view attempts schema setup. A paired disposable
+  probe succeeded after changing only that view to read the existing schema
+  in a test bench. Keep setup with bootstrap or explicit writers, preserve the
+  child authorizer, and cover both successful reads and unavailable schemas.
 
 **Completed:** [#466](https://github.com/po4erk91/thread-keeper/issues/466)
 recognizes explicit instructions to create a file in the target skill as
 outputs. Missing bundled inputs and ambiguous or mixed references remain
 checked in skill validation and the Curator manifest.
 
+**Resource-reference follow-up after [#382](https://github.com/po4erk91/thread-keeper/issues/382#issuecomment-6956231571)**
+
+People reviewing skills still see missing-file warnings for an explicitly
+illustrative asset and a path anchored to the target application repository.
+A disposable synthetic probe reported both as missing skill dependencies.
+Generated target-skill outputs and existing bundled inputs passed, while a
+genuinely missing bundled input was reported correctly.
+
+Extend the existing reference classification to recognize these two contexts
+without hiding ambiguous or mixed input uses. Keep skill validation and Curator
+manifests consistent, preserve protected sources, and cover the examples and
+real bundled inputs with paired regression cases. The existing tracker holds
+this remaining gap; #466's generated-output fix remains complete.
+
 **Completed in v0.30.0:** [#469](https://github.com/po4erk91/thread-keeper/issues/469)
 lets reviewers repair a lesson summary with an exact expected value. The body
 and provenance are preserved, and a recovery pre-image is saved.
+
+**Completed in v0.30.1:** [#483](https://github.com/po4erk91/thread-keeper/issues/483)
+documents an [offline child MCP forwarding check](CHILD_MCP_DIAGNOSTICS.md).
+People can compare a synthetic marker with an omitted-marker control without
+recording private values or making a model request. Tests cover presence-only
+output, unrelated synthetic secrets, and disposable probe cleanup. This closes
+the project-owned diagnostic-guidance gap; no runtime environment dump was found.
 
 **Remaining issue-backed work**
 
@@ -56,8 +149,8 @@ and provenance are preserved, and a recovery pre-image is saved.
   recovery plan because the installed runtime's major/minor version is part
   of the search-vector generation. Keep the remaining design work behind
   `needs-design`, check the staged-generation path from #337, and reconcile
-  the Pillow audit exceptions, which still describe a 0.8-only pin and next
-  require review on 2026-11-21.
+  the Pillow audit exceptions, which still describe a 0.8-only pin. Their
+  recorded review date of 2026-11-21 has passed.
 
 **Host-setting recognition follow-up after [#390](https://github.com/po4erk91/thread-keeper/issues/390)**
 
@@ -254,15 +347,9 @@ the launch namespace. Schema v6 preserves existing memory scopes.
 
 ## 2026-10-30 reviewer audit
 
-- **Keep task-log access inside the task spool.** Agents allowed to inspect
-  background tasks can currently pass a relative or absolute filename instead
-  of a task identifier and read an unrelated log. The read also changes the
-  containing directory's permissions. Validate identifiers with the same rule
-  used when creating tasks, check containment and unsafe links before opening
-  a file, and keep directory creation and permission changes out of read-only
-  inspection. Cover valid logs, rejected names, missing logs, links, and
-  unchanged permissions. This is a separate caller-input boundary from the
-  spool-creation protection in #94 and status-summary redaction in #299.
+- **Keep task-log access inside the task spool (done, #478, v0.30.3).**
+  Registered task IDs select only their captured logs; unsafe directory and
+  file links are refused without changing permissions.
 - **Bound memory used to inspect a task's output.** Asking for one final line
   still loads, decodes, and splits the whole log. Read a bounded tail, limit
   response bytes even for one very long line, and disclose truncation. Reuse

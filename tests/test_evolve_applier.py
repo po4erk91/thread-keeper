@@ -124,7 +124,7 @@ def _bootstrap(
     )
     monkeypatch.setattr(
         evolve_applier, "_comment_dead_letter",
-        lambda issue, attempts, repo_root=None: (
+        lambda issue, attempts, repo_root=None, **_: (
             "https://x/issues/0#issuecomment-dl", ""
         ),
     )
@@ -392,6 +392,18 @@ def test_apply_evolve_builds_spawn_call(tmp_path, monkeypatch):
     assert conn.execute(
         "SELECT applied FROM evolve WHERE id=?", (eid,)
     ).fetchone()["applied"] == 0
+
+
+def test_roadmap_prompt_runs_the_full_suite_once(tmp_path, monkeypatch):
+    """A local full run takes about half an hour and the child has one hour,
+    so "re-run the full suite until green" timed appliers out before they
+    opened a PR. Failures are re-run on their own; CI runs the whole suite."""
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    p = pkg["ea"].build_roadmap_issue_apply_prompt(_issue(9, "Thing"), tmp_path)
+    assert "full suite ONCE" in p
+    assert "-m pytest -q --lf" in p
+    assert "THREADKEEPER_NO_EMBEDDINGS" in p
+    assert "Fix related failures and re-run until green" not in p
 
 
 def test_apply_evolve_reports_returned_spawn_error(tmp_path, monkeypatch):
@@ -4370,7 +4382,7 @@ def test_open_roadmap_issues_dead_letters_after_max_attempts(
     )
     monkeypatch.setattr(
         pkg["ea"], "_comment_dead_letter",
-        lambda issue, attempts, repo_root=None: (
+        lambda issue, attempts, repo_root=None, **_: (
             commented.append((int(issue["number"]), attempts))
             or ("https://x/issues/6#issuecomment-dl", "")
         ),

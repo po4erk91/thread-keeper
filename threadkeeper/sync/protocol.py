@@ -42,6 +42,24 @@ _EMBED_TEXT_COL = {
 }
 
 
+class UnknownColumnError(ValueError):
+    """A peer changeset names a column its target table does not have."""
+
+
+def _table_columns(conn: sqlite3.Connection, table: str) -> frozenset[str]:
+    rows = conn.execute(
+        "SELECT name FROM pragma_table_info(?)", (table,)
+    ).fetchall()
+    return frozenset(r[0] for r in rows)
+
+
+def _require_known_columns(row: dict, table: str, known: frozenset[str]) -> None:
+    """Column names are spliced into SQL, so only the table's own may pass."""
+    unknown = sorted(str(name) for name in row if name not in known)
+    if unknown:
+        raise UnknownColumnError(f"{table}: unknown column {unknown[0][:64]!r}")
+
+
 def _pk_where(table: str):
     """(where_sql, key_extractor(rowdict)) for a table's primary key."""
     if table in _COMPOSITE:
@@ -130,11 +148,15 @@ def apply_changes(conn: sqlite3.Connection, changes: list[dict]) -> int:
     subsequent local edit is stamped from a clock that already dominates the
     merged rows — otherwise the local write lands with a lower HLC and the next
     reconcile drops it via LWW. Done inside the guard's transaction so the clock
-    advance is atomic with the applied rows."""
+    advance is atomic with the applied rows.
+
+    Raises UnknownColumnError, before anything is committed, when a row names
+    a column its table does not have."""
     from . import identity as sync_identity
 
     n = 0
     max_hlc = ""
+    columns: dict[str, frozenset[str]] = {}
     with applying_guard(conn):
         for c in changes:
             t = c["tbl"]
@@ -162,6 +184,9 @@ def apply_changes(conn: sqlite3.Connection, changes: list[dict]) -> int:
                 continue
             # put
             row = dict(c["row"])
+            if t not in columns:
+                columns[t] = _table_columns(conn, t)
+            _require_known_columns(row, t, columns[t])
             keyvals = keyfn(row)
             gid = ":".join(str(v) for v in keyvals)
             if _has_newer_tombstone(conn, t, gid, hlc):

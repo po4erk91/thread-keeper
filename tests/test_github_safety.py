@@ -136,3 +136,79 @@ def test_real_gh_resolution_skips_the_safety_wrapper(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(wrapper_dir))
     assert github_safety._resolve_real_gh() == ""
 
+
+
+_SECRET_TEXT = "token ghp_" + "a" * 36 + " in /Users/alice/notes"
+
+
+def _assert_scrubbed(args):
+    assert not any("ghp_aaaa" in arg or "/Users/alice" in arg for arg in args), args
+
+
+def test_text_is_scrubbed_wherever_a_publishing_command_carries_it():
+    from threadkeeper.github_safety import sanitize_gh_body_args
+
+    publishing_commands = (
+        ["issue", "create", "--title", _SECRET_TEXT, "--body", "ok"],
+        ["issue", "create", "-t", _SECRET_TEXT, "-b", _SECRET_TEXT],
+        ["issue", "-R", "owner/repo", "create", "--body", _SECRET_TEXT],
+        ["issue", "edit", "12", "--body", _SECRET_TEXT],
+        ["issue", "close", "12", "--comment", _SECRET_TEXT],
+        ["pr", "comment", "12", "--body", _SECRET_TEXT],
+        ["pr", "edit", "12", "--body=" + _SECRET_TEXT],
+        ["pr", "review", "12", "-c", "-b", _SECRET_TEXT],
+        ["pr", "merge", "12", "--subject", _SECRET_TEXT],
+        ["api", "repos/owner/repo/issues", "-f", "body=" + _SECRET_TEXT],
+    )
+    for args in publishing_commands:
+        safe, cleanup = sanitize_gh_body_args(args)
+        _assert_scrubbed(safe)
+        assert cleanup == []
+        assert len(safe) == len(args)
+
+
+def test_short_body_file_flag_is_scrubbed_through_a_private_copy(tmp_path):
+    from pathlib import Path
+    from threadkeeper.github_safety import sanitize_gh_body_args
+
+    body = tmp_path / "body.md"
+    body.write_text(_SECRET_TEXT, encoding="utf-8")
+
+    safe, cleanup = sanitize_gh_body_args(["pr", "create", "-F", str(body)])
+    try:
+        copy = Path(safe[safe.index("-F") + 1])
+        assert copy != body and copy in cleanup
+        _assert_scrubbed([copy.read_text(encoding="utf-8")])
+        assert copy.stat().st_mode & 0o777 == 0o600
+    finally:
+        for path in cleanup:
+            path.unlink()
+
+
+def test_body_read_from_stdin_is_scrubbed_through_a_private_copy(monkeypatch):
+    import io
+    from pathlib import Path
+    from threadkeeper.github_safety import sanitize_gh_body_args
+
+    monkeypatch.setattr("sys.stdin", io.StringIO(_SECRET_TEXT))
+
+    safe, cleanup = sanitize_gh_body_args(["issue", "comment", "7", "--body-file", "-"])
+    try:
+        copy = Path(safe[-1])
+        _assert_scrubbed([copy.read_text(encoding="utf-8")])
+    finally:
+        for path in cleanup:
+            path.unlink()
+
+
+def test_commands_that_publish_no_text_pass_through_unchanged():
+    from threadkeeper.github_safety import sanitize_gh_body_args
+
+    read_only_commands = (
+        ["issue", "view", "38"],
+        ["pr", "list", "--search", _SECRET_TEXT],
+        ["repo", "view", "--json", "name"],
+        [],
+    )
+    for args in read_only_commands:
+        assert sanitize_gh_body_args(args) == (list(args), [])

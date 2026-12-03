@@ -41,9 +41,9 @@ def _bootstrap(tmp_path, monkeypatch, *, interval="86400", disable_bg="1"):
     for name in [m for m in list(sys.modules) if m.startswith("threadkeeper")]:
         del sys.modules[name]
     import threadkeeper.server  # noqa: F401
-    from threadkeeper import auto_update, db
+    from threadkeeper import auto_update, config, db
 
-    return {"auto_update": auto_update, "db": db}
+    return {"auto_update": auto_update, "config": config, "db": db}
 
 
 def _release_metadata(version="0.9.3", filename="threadkeeper-0.9.3.tar.gz"):
@@ -403,16 +403,7 @@ def test_pip_update_runs_setup_when_version_changes(tmp_path, monkeypatch):
 
     monkeypatch.setattr(pkg["auto_update"], "_installed_version", lambda: next(versions))
     monkeypatch.setattr(pkg["auto_update"], "_package_spec", lambda: "threadkeeper")
-    monkeypatch.setattr(
-        pkg["auto_update"],
-        "_pypi_project_metadata",
-        lambda: _release_metadata(),
-    )
-    monkeypatch.setattr(
-        pkg["auto_update"],
-        "_fetch_pypi_provenance",
-        lambda version, filename: _provenance(filename),
-    )
+    monkeypatch.setattr(pkg["auto_update"], "AUTO_UPDATE_VERIFY_PROVENANCE", False)
     monkeypatch.setattr(pkg["auto_update"], "_run", fake_run)
     monkeypatch.setattr(pkg["auto_update"], "_run_setup", lambda: " setup=ok")
     monkeypatch.setattr(pkg["auto_update"], "_pip_available", lambda: True)
@@ -423,6 +414,63 @@ def test_pip_update_runs_setup_when_version_changes(tmp_path, monkeypatch):
     assert calls == [
         [sys.executable, "-m", "pip", "install", "--upgrade", "threadkeeper"]
     ]
+
+
+def _verified_update(pkg, monkeypatch, fake_run):
+    """Run a pip-mode update whose release passes the provenance check."""
+    versions = iter(["0.9.2", "0.9.3"])
+    monkeypatch.setattr(pkg["auto_update"], "_installed_version", lambda: next(versions))
+    monkeypatch.setattr(pkg["auto_update"], "_package_spec", lambda: "threadkeeper[semantic]")
+    monkeypatch.setattr(pkg["auto_update"], "_pypi_project_metadata", _release_metadata)
+    monkeypatch.setattr(
+        pkg["auto_update"],
+        "_fetch_pypi_provenance",
+        lambda version, filename: _provenance(filename),
+    )
+    monkeypatch.setattr(pkg["auto_update"], "_run", fake_run)
+    monkeypatch.setattr(pkg["auto_update"], "_run_setup", lambda: " setup=ok")
+    monkeypatch.setattr(pkg["auto_update"], "_pip_available", lambda: True)
+    return pkg["auto_update"]._update_installed_package()
+
+
+def test_verified_update_installs_only_the_files_that_were_checked(
+    tmp_path, monkeypatch,
+):
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    calls: list[list[str]] = []
+    pinned_requirements: list[str] = []
+
+    def fake_run(args, *, cwd=None, timeout=None):
+        calls.append(args)
+        if "-r" in args:
+            requirements = Path(args[args.index("-r") + 1])
+            pinned_requirements.append(requirements.read_text(encoding="utf-8"))
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    out = _verified_update(pkg, monkeypatch, fake_run)
+
+    pip = [sys.executable, "-m", "pip", "install"]
+    assert out == "updated mode=pip old=0.9.2 new=0.9.3 setup=ok"
+    assert calls[0][:6] == [*pip, "--no-deps", "--require-hashes"]
+    assert pinned_requirements == [f"threadkeeper==0.9.3 --hash=sha256:{'a' * 64}\n"]
+    assert calls[1] == [*pip, "threadkeeper[semantic]==0.9.3"]
+    assert len(calls) == 2
+
+
+def test_verified_update_stops_when_the_checked_files_do_not_install(
+    tmp_path, monkeypatch,
+):
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    calls: list[list[str]] = []
+
+    def fake_run(args, *, cwd=None, timeout=None):
+        calls.append(args)
+        return SimpleNamespace(returncode=1, stdout="", stderr="hash mismatch")
+
+    out = _verified_update(pkg, monkeypatch, fake_run)
+
+    assert out == "error mode=pip version=0.9.2 err=hash mismatch"
+    assert len(calls) == 1
 
 
 def test_install_uses_uv_when_the_venv_has_no_pip(tmp_path, monkeypatch):
@@ -560,3 +608,53 @@ def test_daemon_does_not_start_when_background_daemons_disabled(tmp_path, monkey
     pkg["auto_update"].start_auto_update_daemon()
 
     assert pkg["auto_update"]._started is False
+
+
+def _restart_calls(monkeypatch, auto_update, *, execv_error=None):
+    calls: list[tuple] = []
+
+    def fake_execv(path, argv):
+        calls.append(("execv", path, list(argv)))
+        if execv_error is not None:
+            raise execv_error
+
+    monkeypatch.setattr(auto_update.os, "execv", fake_execv)
+    monkeypatch.setattr(auto_update.os, "_exit",
+                        lambda code: calls.append(("exit", code)))
+    return calls
+
+
+def test_host_restarts_in_place_after_update(tmp_path, monkeypatch):
+    """The host supervises its own replacement, so after an update it must
+    come back by itself; re-exec also keeps its pid, so children keep their
+    parent."""
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    monkeypatch.setattr(pkg["config"], "PROCESS_ROLE", "host")
+    calls = _restart_calls(monkeypatch, pkg["auto_update"])
+
+    pkg["auto_update"]._restart_process()
+
+    assert calls == [
+        ("execv", sys.executable, [sys.executable, "-m", "threadkeeper.host"]),
+    ]
+
+
+def test_mcp_server_still_exits_after_update(tmp_path, monkeypatch):
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    monkeypatch.setattr(pkg["config"], "PROCESS_ROLE", "server")
+    calls = _restart_calls(monkeypatch, pkg["auto_update"])
+
+    pkg["auto_update"]._restart_process()
+
+    assert calls == [("exit", 0)]
+
+
+def test_host_exits_when_re_exec_fails(tmp_path, monkeypatch):
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    monkeypatch.setattr(pkg["config"], "PROCESS_ROLE", "host")
+    calls = _restart_calls(monkeypatch, pkg["auto_update"],
+                           execv_error=OSError("exec failed"))
+
+    pkg["auto_update"]._restart_process()
+
+    assert calls[-1] == ("exit", 0)

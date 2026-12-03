@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Optional
 
 from ..spawn_result import parse_spawn_result
-from .._mcp import mcp, read_tool, write_tool, structured_result
+from .._mcp import client_tool, mcp, read_tool, write_tool, structured_result
 from ..db import get_db, read_db, run_write
 from ..project_scope import resolve_project_namespace
 from ..config import TASK_LOG_DIR, CLAUDE_PROJECTS_DIR, DB_PATH
@@ -31,7 +31,7 @@ from ..task_spool import (
     TASK_SPOOL_EXEC_MODE,
     ensure_task_spool_dir,
     open_new_spool_binary,
-    open_spool_binary_read,
+    open_task_log_read,
     write_spool_text,
 )
 from ..tool_schemas import (
@@ -59,6 +59,13 @@ logger = logging.getLogger(__name__)
 _WRAP = Path(__file__).resolve().parent.parent / "_spawn_wrap.py"
 
 _BYPASS_ENV_OVERRIDE = "THREADKEEPER_ALLOW_BYPASS_PERMISSIONS_SPAWN"
+# The modes the Claude CLI accepts ("default" is the older name of "manual").
+# The mode reaches the child's argv and the visible launch script, so any
+# other value is refused before a file is written or a process starts.
+_PERMISSION_MODES = frozenset({
+    "", "default", "manual", "acceptEdits", "auto", "dontAsk", "plan",
+    "bypassPermissions",
+})
 # This object is intentionally private and never accepted by an MCP tool.  The
 # Evolve-only launchers below are the only code paths that hold it.
 _EVOLVE_BYPASS_CAPABILITY = object()
@@ -68,6 +75,14 @@ _CURATOR_CAPABILITY_ENV = frozenset({
     "THREADKEEPER_CURATOR_PHASE",
     "THREADKEEPER_CURATOR_VERIFY_BATCH",
 })
+
+# A pre-approved tool runs in the child with no permission prompt and no
+# auto-mode check. An MCP client may therefore pre-approve only thread-keeper
+# tools and tools that only read, unless the operator names more here
+# (comma-separated tool names, or `*` for no limit).
+_PREAPPROVED_TOOLS_ENV = "THREADKEEPER_SPAWN_PREAPPROVED_TOOLS"
+_THREAD_KEEPER_TOOL_PREFIX = "mcp__thread-keeper__"
+_READ_ONLY_NATIVE_TOOLS = frozenset({"Read", "Glob", "Grep"})
 
 # Default allowlist for every spawned child: thread-keeper tools so the child
 # can actually report back via broadcast/whisper without the auto-mode
@@ -162,6 +177,49 @@ def _utf8_len(text: str) -> int:
     return len(text.encode("utf-8"))
 
 
+def _tool_base_name(rule: str) -> str:
+    """`Bash(git status:*)` -> `Bash`: the tool an allow rule grants."""
+    return rule.split("(", 1)[0].strip()
+
+
+def _operator_preapproved_tools() -> frozenset[str]:
+    raw = os.environ.get(_PREAPPROVED_TOOLS_ENV, "")
+    return frozenset(name.strip() for name in raw.split(",") if name.strip())
+
+
+def _client_may_preapprove(rule: str, operator_tools: frozenset[str]) -> bool:
+    base_name = _tool_base_name(rule)
+    return (
+        rule.startswith(_THREAD_KEEPER_TOOL_PREFIX)
+        or base_name in _READ_ONLY_NATIVE_TOOLS
+        or base_name in operator_tools
+    )
+
+
+def _preapproval_refusal(*tool_lists: str | None) -> str:
+    """Refusal text when a client asks to pre-approve more than it may; else ""."""
+    operator_tools = _operator_preapproved_tools()
+    if "*" in operator_tools:
+        return ""
+    rules = [
+        rule.strip()
+        for tools in tool_lists if tools
+        for rule in tools.split(",") if rule.strip()
+    ]
+    refused = sorted({
+        _tool_base_name(rule) for rule in rules
+        if not _client_may_preapprove(rule, operator_tools)
+    })
+    if not refused:
+        return ""
+    return (
+        "ERR tool_preapproval_refused tools=" + ",".join(refused)
+        + " (a client may pre-approve only thread-keeper tools and Read, Glob, "
+        "Grep; the child can still ask for other tools under its permission "
+        f"mode; set {_PREAPPROVED_TOOLS_ENV} to allow more)"
+    )
+
+
 def _permission_mode_is_bypass(permission_mode: str) -> bool:
     return (permission_mode or "").strip().lower() == "bypasspermissions"
 
@@ -171,6 +229,21 @@ def _bypass_permissions_allowed(capability: object | None) -> bool:
     if os.environ.get(_BYPASS_ENV_OVERRIDE, "").strip() in {"1", "true", "yes"}:
         return True
     return capability is _EVOLVE_BYPASS_CAPABILITY
+
+
+def _visible_banner(*, task_id: str, child_cid: str, parent_cid: str,
+                    permission_mode: str) -> str:
+    """Shell lines that print the launch summary without evaluating a value."""
+    rows = (
+        ("task_id", task_id),
+        ("cid", child_cid),
+        ("parent", parent_cid or "-"),
+        ("perm", permission_mode),
+    )
+    return "\n".join(
+        f"printf '  %-8s: %s\\n' {shlex.quote(label)} {shlex.quote(value)}"
+        for label, value in rows
+    )
 
 
 def _retry_bypass_capability(permission_mode: str) -> object | None:
@@ -782,6 +855,9 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
     if not Path(cwd).exists():
         return f"ERR cwd_not_found={cwd}"
     bin_ = _claude_bin()
+    if permission_mode not in _PERMISSION_MODES:
+        known_modes = "|".join(sorted(mode for mode in _PERMISSION_MODES if mode))
+        return f"ERR invalid_permission_mode ({known_modes})"
     if _permission_mode_is_bypass(permission_mode) and not _bypass_permissions_allowed(
         _bypass_capability
     ):
@@ -837,10 +913,7 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
     else:
         child_cid = str(_uuid.uuid4())
     task_id = task_id_override.strip() or ("tk_" + secrets.token_hex(3))
-    if not task_id.startswith("tk_") or any(
-        c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-"
-        for c in task_id
-    ):
+    if not _valid_task_id(task_id):
         return "ERR invalid_task_id"
     # The workspace is never a project checkout, even when a repository (a
     # dotfiles repo in $HOME) happens to enclose the state dir.
@@ -1315,16 +1388,17 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
                 f'  end repeat\n'
                 f'end tell'
             )
+            banner = _visible_banner(
+                task_id=task_id, child_cid=child_cid,
+                parent_cid=parent_cid or "", permission_mode=permission_mode,
+            )
             script = f"""#!/bin/bash
 set -u
 {env_lines}
 cd {shlex.quote(cwd)}
 printf '\\033]0;{tag}\\007'
 echo '── thread-keeper spawn ────────────────'
-echo "  task_id : {task_id}"
-echo "  cid     : {child_cid}"
-echo "  parent  : {(parent_cid or '-')}"
-echo "  perm    : {permission_mode}"
+{banner}
 echo '────────────────────────────────────────'
 echo
 {cmd_line}
@@ -1537,7 +1611,15 @@ def spawn(prompt: str, cwd: str = "", append_system: str = "",
     writes for foreground review. Public callers cannot select `write`.
     Watchdog continuation retries use `_spawn_impl` so retry lineage/config
     fields do not leak into the normal tool contract.
+
+    A client may pre-approve (`extra_allowed_tools`, `base_allowed_tools`)
+    only thread-keeper tools and Read, Glob, Grep; server-owned callers of
+    this function keep their own lists.
     """
+    if client_tool() == "spawn":
+        refusal = _preapproval_refusal(extra_allowed_tools, base_allowed_tools)
+        if refusal:
+            return refusal
     return _spawn_impl(
         prompt=prompt,
         cwd=cwd,
@@ -1743,16 +1825,33 @@ def tasks_refresh() -> str:
     return "ok freshness=refreshed"
 
 
+def _valid_task_id(task_id: str) -> bool:
+    return task_id.startswith("tk_") and all(
+        c in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-"
+        for c in task_id
+    )
+
+
 @read_tool()
 def task_logs(task_id: str, tail_lines: int = 80) -> str:
     """Read tail of a spawned task's captured stdout/stderr log.
 
-    Only works for tasks spawned with `capture_output=True` (default).
-    Returns the last `tail_lines` lines or 'no_log' if the task ran with
-    capture_output=False or the log file is missing."""
+    Only registered tasks with captured output can be read. Returns the last
+    `tail_lines` lines or 'no_log' if capture was disabled or the file is
+    missing. Unsafe spool paths and files are refused without changing modes."""
+    if not _valid_task_id(task_id):
+        return "ERR invalid_task_id"
+    with read_db() as conn:
+        task = conn.execute(
+            "SELECT capture_output FROM tasks WHERE id=?", (task_id,)
+        ).fetchone()
+    if task is None:
+        return f"ERR task_not_found={task_id}"
     log_path = TASK_LOG_DIR / f"{task_id}.log"
+    if task["capture_output"] == 0:
+        return f"no_log path={log_path}"
     try:
-        with open_spool_binary_read(log_path) as f:
+        with open_task_log_read(TASK_LOG_DIR, log_path.name) as f:
             data = f.read()
     except FileNotFoundError:
         return f"no_log path={log_path}"

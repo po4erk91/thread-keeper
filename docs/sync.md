@@ -93,6 +93,9 @@ POST /sync/push  {changes}  -> {applied}        merge the caller's changes
 ```
 
 Bearer-token auth (`THREADKEEPER_SYNC_TOKEN`), compared in constant time.
+A connection that stays silent for 30 seconds in the middle of a request is
+dropped, and a request with an unusable `Content-Length`, a body that is not
+a JSON object, or a malformed change gets a `400` answer.
 Transport is plain HTTP intended to run over an already-encrypted private
 network (WireGuard/OpenVPN/Tailscale or LAN); TLS can be fronted or added later
 without protocol changes. NAT'd peers need a relay/rendezvous (future).
@@ -105,6 +108,11 @@ that holds the shared token can write **any** replicated row (LWW by HLC means a
 peer can also overwrite or tombstone rows another node authored). The mesh
 assumes all machines belong to the same user. Guard the token accordingly and
 run only over a private/encrypted network.
+
+A pushed or pulled row may name only columns its table has. A changeset with
+any other column name is refused as a whole (`400 bad_changes` on
+`/sync/push`) and nothing from it is stored, so a peer cannot reach tables
+outside the replicated set through a crafted row.
 
 Because the DB replicates full private transcripts (`dialog_messages`), the
 server **refuses to bind a wildcard or public address by default** — `0.0.0.0`,

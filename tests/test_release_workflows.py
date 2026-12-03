@@ -145,8 +145,8 @@ def test_ci_security_scanning_covers_code_and_resolved_dependencies():
     }
     assert "branches: [main]" in codeql_text
     assert "cron:" in codeql_text
-    assert "github/codeql-action/init@v4" in codeql_text
-    assert "github/codeql-action/analyze@v4" in codeql_text
+    assert "github/codeql-action/init@" in codeql_text
+    assert "github/codeql-action/analyze@" in codeql_text
     assert "languages: python" in codeql_text
     assert "build-mode: none" in codeql_text
     assert "queries:" not in codeql_text  # Keep the default suite for now.
@@ -184,3 +184,19 @@ def test_portable_plugin_ci_and_release_assets_are_separate_from_pypi():
     release_commands = [s["run"] for s in release_steps if s.get("name", "").startswith("Create GitHub Release")]
     assert len(release_commands) == 2
     assert all("dist/* plugin-dist/*.zip" in command for command in release_commands)
+
+
+def test_every_workflow_action_is_pinned_to_a_commit():
+    """A tag or branch can be moved by its owner; a commit SHA cannot."""
+    import re
+
+    pinned = re.compile(r"uses: [\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$")
+    workflows = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+    unpinned = [
+        f"{path.name}: {line.strip()}"
+        for path in sorted(workflows.glob("*.yml"))
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if "uses:" in line and not pinned.search(line.strip())
+    ]
+
+    assert unpinned == []

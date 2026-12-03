@@ -25,17 +25,45 @@ from .capture import is_migrated
 
 logger = logging.getLogger(__name__)
 _started = False
+# Seconds a peer may stay silent in the middle of a request. Without a limit
+# an unauthenticated client can hold a server thread open forever.
+_REQUEST_TIMEOUT_S = 30.0
 
 
 class _Handler(BaseHTTPRequestHandler):
+    timeout = _REQUEST_TIMEOUT_S
+
     def _authorized(self) -> bool:
         if not SYNC_TOKEN:
             return False  # never serve without a token configured
         # Constant-time compare: no early-out timing leak on the token even on a
-        # private network. compare_digest also tolerates a missing/short header.
+        # private network. Bytes, because compare_digest rejects non-ASCII text
+        # and a header may carry any byte.
+        supplied = self.headers.get("Authorization", "")
         return hmac.compare_digest(
-            self.headers.get("Authorization", ""), f"Bearer {SYNC_TOKEN}"
+            supplied.encode("utf-8", "surrogateescape"),
+            f"Bearer {SYNC_TOKEN}".encode("utf-8"),
         )
+
+    def _content_length(self) -> int | None:
+        """The declared body size, or None when it is not a usable number."""
+        try:
+            length = int(self.headers.get("Content-Length", "0") or 0)
+        except ValueError:
+            return None
+        return length if length >= 0 else None
+
+    def _read_json_object(self) -> dict | None:
+        """The request body as a JSON object, or None when it is not one."""
+        length = self._content_length()
+        if length is None:
+            self.close_connection = True  # the body's end is unknown
+            return None
+        try:
+            body = protocol.loads(self.rfile.read(length).decode() or "{}")
+        except (ValueError, TimeoutError):
+            return None
+        return body if isinstance(body, dict) else None
 
     def _send_json(self, code: int, obj: dict) -> None:
         data = protocol.dumps(obj).encode()
@@ -49,10 +77,8 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._authorized():
             self._send_json(401, {"error": "unauthorized"})
             return
-        length = int(self.headers.get("Content-Length", 0) or 0)
-        try:
-            body = protocol.loads(self.rfile.read(length).decode() or "{}")
-        except Exception:
+        body = self._read_json_object()
+        if body is None:
             self._send_json(400, {"error": "bad_json"})
             return
         conn = get_db()
@@ -67,13 +93,22 @@ class _Handler(BaseHTTPRequestHandler):
                     "changes": protocol.collect_changes(conn, vv),
                 })
             elif self.path.rstrip("/") == "/sync/push":
-                n = protocol.apply_changes(conn, body.get("changes", []))
-                protocol.rebuild_derived(conn)
-                self._send_json(200, {"applied": n})
+                self._push(conn, body)
             else:
                 self._send_json(404, {"error": "not_found"})
         finally:
             conn.close()
+
+    def _push(self, conn, body: dict) -> None:
+        try:
+            applied = protocol.apply_changes(conn, body.get("changes", []))
+        except (protocol.UnknownColumnError, KeyError, TypeError) as error:
+            conn.rollback()
+            logger.warning("sync push refused: %s: %s", type(error).__name__, error)
+            self._send_json(400, {"error": "bad_changes"})
+            return
+        protocol.rebuild_derived(conn)
+        self._send_json(200, {"applied": applied})
 
     def log_message(self, *a) -> None:  # silence default stderr logging
         pass

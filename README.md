@@ -233,6 +233,10 @@ is `brief()`, `memory://context` is `context()`, and so on. The win is for
 surface memory as attachable / `@`-mentionable context through a mechanical
 channel. The brief resource renders lean and agent-status uses a cached snapshot,
 so an automatic host pull is **side-effect-free**.
+Hosts that subscribe to a memory URI receive one content-free update per
+committed batch. Repeated subscriptions on the same connection are idempotent;
+unsubscribing or disconnecting stops that connection’s updates. Hosts that do
+not subscribe can continue to pull snapshots.
 
 `search` and `dialog_search` also return structured hits and `resource_link`
 blocks. Read a hit's `resource_uri` with `resources/read` to inspect its evidence
@@ -490,10 +494,12 @@ The same daemon is also a **wall-clock watchdog**: a child that hangs while
 still alive — a wedged `WebFetch`/`gh`/`git`, an agent loop that never
 converges, a prompt that never arrives — would otherwise stall its loop's
 single-flight slot and burn tokens forever. Any child whose row outlives
-`THREADKEEPER_SPAWN_MAX_RUNTIME_S` (1 h default; 0 disables) is `SIGTERM`'d,
-then `SIGKILL`'d after `THREADKEEPER_SPAWN_KILL_GRACE_S` (10 s), and its row
-is closed with the timeout `return_code` 124 so the loop's single-flight
-releases. The watchdog then immediately starts a capped continuation retry:
+`THREADKEEPER_SPAWN_MAX_RUNTIME_S` (1 h default; 0 disables) first has its row
+closed with the timeout `return_code` 124, so the loop's single-flight
+releases and the child's own exit recorder cannot replace the verdict with
+the signal code. Then the child is `SIGTERM`'d, and `SIGKILL`'d after
+`THREADKEEPER_SPAWN_KILL_GRACE_S` (10 s). If the database is locked and the
+verdict cannot be written, the kill waits for the next sweep. The watchdog then immediately starts a capped continuation retry:
 the new child receives the original assignment plus the previous task/cid/log
 and is instructed to inspect current workspace state, preserve completed work,
 repair partial work, and continue rather than restart blindly.
@@ -526,7 +532,10 @@ does not need a git checkout for the widget to build. Active loops are sorted
 first (`running`, then `ready`), so background work stays at the top of the
 panel. `tk-agent-status --cleanup-memory` runs the safe cleanup path used by the
 widget: request server cache trims, apply the RSS guard, and remove orphan MCP
-server processes without killing active spawned child agents. The popover also
+server processes without killing active spawned child agents. A process counts
+as a server only when it runs `-m threadkeeper.server` itself; spawn wrappers
+and agent CLIs that merely carry the module name in their MCP config are
+never matched, even after their host has exited. The popover also
 has a power button that flips `THREADKEEPER_DISABLE_BG_DAEMONS` in
 `~/.threadkeeper/.env` and requests a ThreadKeeper restart, so autonomous loops
 can be paused or re-enabled without opening Settings. The menu-bar
@@ -1519,8 +1528,10 @@ to a human.
 The roadmap issue child skips issues carrying denylisted human-gate labels,
 skips issues with an active Evolve claim comment, posts its own claim comment
 before spawning, and advances to the next issue when an issue-local dispatch
-failure prevents startup. It implements exactly that issue, runs the full suite,
-opens a PR whose body includes `Closes #N`, and only then calls
+failure prevents startup. It implements exactly that issue, runs focused tests
+while it works and the full suite once at the end (re-running only failed tests
+after that, since a local full run takes about half of its one-hour budget and
+CI runs the whole suite on the PR), opens a PR whose body includes `Closes #N`, and only then calls
 `evolve_mark_roadmap_issue_applied(issue_number, pr_url)`. It never commits or
 pushes to `main`, and it never marks an issue applied without a real PR URL. If
 that PR is later closed without merging, the parent reconciles the marker
@@ -1636,10 +1647,15 @@ child sees them. The public `spawn()` tool refuses
 provenance metadata; privileged Evolve launches use private server-owned
 capabilities, and public calls need the explicit
 `THREADKEEPER_ALLOW_BYPASS_PERMISSIONS_SPAWN=1` operator override. Privileged
-Evolve children also get a PATH-prepended `gh` wrapper that scrubs `gh issue
-create`, `gh issue comment`, and `gh pr create` bodies before the real GitHub
-CLI sees them: home-directory paths and common token shapes are redacted, and a
-body is refused if a known unsafe pattern remains.
+Evolve children also get a PATH-prepended `gh` wrapper that scrubs the text of
+`gh issue` and `gh pr` publishing commands (create, comment, edit, review,
+close, merge) and of `gh api` calls before the real GitHub CLI sees it:
+home-directory paths and common token shapes are redacted from titles, bodies,
+comments, API fields, and body files, and the command is refused if a known
+unsafe pattern remains. `spawn()` also refuses any `permission_mode` the Claude
+CLI does not know, and an MCP client may pre-approve for a child only
+thread-keeper tools and `Read`, `Glob`, `Grep`. Name more tools in
+`THREADKEEPER_SPAWN_PREAPPROVED_TOOLS` to let clients pre-approve them.
 
 Fallback/manual paths remain:
 
@@ -1869,6 +1885,11 @@ Adding a new language is a two-file PR — see [CONTRIBUTING.md](CONTRIBUTING.md
 
 The most-used env knobs (full list in `threadkeeper/config.py`):
 
+If a child cannot see its MCP identity, use the
+[safe child MCP forwarding check](docs/CHILD_MCP_DIAGNOSTICS.md). It compares a
+synthetic marker with an absent control and reports only presence and a result
+code, without a model request or a complete environment capture.
+
 ### MCP tool profiles
 
 The server can advertise a role-sized MCP tool surface instead of its full
@@ -1935,7 +1956,7 @@ use it as the fallback on hosts that lack native deferred tool discovery.
 | `THREADKEEPER_OTEL_EXPORT_QUEUE_SIZE` | 256 | bounded per-process span queue (1–2048); oldest queued spans are dropped under pressure |
 | `THREADKEEPER_AUTO_REVIEW` | "" (off) | auto-review on `close_thread` |
 | `THREADKEEPER_AUTO_UPDATE_INTERVAL_S` | 86400 | MCP self-update check interval; 0 disables |
-| `THREADKEEPER_AUTO_UPDATE_RESTART` | "1" | exit MCP process after an update passes setup/import smoke checks so the host restarts on new code |
+| `THREADKEEPER_AUTO_UPDATE_RESTART` | "1" | after an update passes setup/import smoke checks, exit the MCP process so its client restarts it on new code; the daemon host re-executes itself in place |
 | `THREADKEEPER_AUTO_UPDATE_TIMEOUT_S` | 600 | max seconds for git/pip update commands |
 | `THREADKEEPER_AUTO_UPDATE_SETUP` | `check` | post-update setup mode: `check` runs `thread-keeper-setup --dry-run` and logs pending CLI config rewrites without applying them; `apply` gives standing consent to rewrite MCP/hooks/instruction config after updates; `skip` disables the setup step |
 | `THREADKEEPER_AUTO_UPDATE_VERIFY_PROVENANCE` | true | require PyPI Integrity API provenance before packaged `pip` self-upgrades |
@@ -1988,6 +2009,7 @@ use it as the fallback on hosts that lack native deferred tool discovery.
 | `THREADKEEPER_PROBE_INTERVAL_S` | 0 (off) | probe daemon tick (s); 1800 = 30 min recommended so finished probe answers are graded promptly |
 | `THREADKEEPER_PROBE_COOLDOWN_S` | 604800 | per-category probe cooldown; 86400 = 1d recommended for active reliability tracking |
 | `THREADKEEPER_SPAWN_BUDGET_MB` | 3072 | combined child RSS cap (MB); 0 disables |
+| `THREADKEEPER_SPAWN_PREAPPROVED_TOOLS` | "" (none) | comma-separated tool names (for example `Bash,Edit`), or `*`, that an MCP client may pre-approve for a child through `spawn()` in addition to thread-keeper tools and `Read`, `Glob`, `Grep`; read from the server's environment |
 | `THREADKEEPER_ALLOW_BYPASS_PERMISSIONS_SPAWN` | "" (off) | explicit operator override that lets public `spawn()` calls request `permission_mode="bypassPermissions"`; otherwise only private server-owned Evolve launchers can use it |
 | `THREADKEEPER_SPAWN_TOKEN_BUDGET` | 0 | recorded 24h spawned-child token ceiling; 0 disables |
 | `THREADKEEPER_SPAWN_COST_BUDGET_USD` | 0 | recorded 24h spawned-child dollar ceiling; 0 disables |
@@ -2578,8 +2600,11 @@ the hardened `~/.threadkeeper` perimeter by default; explicit overrides are
 refused when the configured directory is a symlink or is not owned by the
 current user. `spawn()` creates captured headless `.log`, stdin prompt spool,
 and visible `.command` files with no-follow owner-only opens. Git-backed spawns
-also create their isolated worktrees there. `consolidate()` garbage-collects
-task spool files once their task row is no longer retained.
+also create their isolated worktrees there. `task_logs()` accepts only a valid,
+registered task ID and opens its captured log directly inside the configured
+spool. It refuses symlinked path components and unsafe files without creating
+or changing permissions on directories. `consolidate()` garbage-collects task
+spool files once their task row is no longer retained.
 
 Task worktrees use the same retention bounds. Before removing history,
 `consolidate()` saves cleanup eligibility in a separate ownership record.
@@ -2708,15 +2733,17 @@ host's own background ingest daemon does the ongoing content-embedding work.
 If the host is unreachable a query embedding returns nothing and the caller
 falls back per `THREADKEEPER_THIN_EMBED_FALLBACK`: `fts` (default) runs
 FTS-only search, `local` lazily loads the model in-process instead. The
-host is elected via a flock and spawned detached by the first thin server that
-needs one; `memory_guard` supervises it — respawning it if its heartbeat goes
+host is elected via a flock and spawned detached by a thin server that finds
+none, which it checks when it starts and again on its first write;
+`memory_guard` supervises it — respawning it if its heartbeat goes
 stale past `THREADKEEPER_HOST_HEARTBEAT_TTL_S` — instead of idle-retiring it
 the way a thin server would be. A host that wedges while still alive (stale
 heartbeat, lock still held) is recovered too: after
 `THREADKEEPER_HOST_WEDGE_KILL_AFTER_S` (default 600 s) of silence the
 supervisor verifies the pid recorded in `<db dir>/host.pid` still belongs to a
 `threadkeeper.host` process, SIGTERMs it (SIGKILL after a grace period), and
-spawns a fresh host. See `docs/ARCHITECTURE.md` for the full design.
+spawns a fresh host. Silence is measured on the heartbeat of that pid's own
+session, so a working host is never killed for a stale row of an older one. See `docs/ARCHITECTURE.md` for the full design.
 
 ---
 

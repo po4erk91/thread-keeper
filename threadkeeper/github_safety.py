@@ -4,7 +4,8 @@ The evolve reviewer/applier children may run `gh issue create` / `gh pr create`
 from a bypassPermissions shell. This module is used in two ways:
 
 - as a PATH-prepended `gh` wrapper installed by spawn() for privileged evolve
-  children, so public issue/PR bodies are scrubbed before the real gh sees them;
+  children, so the text of public issues, PRs, comments and API calls is
+  scrubbed before the real gh sees it;
 - as a small CLI for explicitly sanitizing a body file.
 """
 
@@ -103,70 +104,92 @@ def sanitize_public_github_body(body: str) -> str:
     return text
 
 
-def sanitize_gh_body_args(args: Sequence[str]) -> tuple[list[str], list[Path]]:
-    """Return argv with public GitHub body flags scrubbed.
+# Subcommands that publish caller-written text on GitHub.
+_TEXT_PUBLISHING_VERBS = {
+    "issue": frozenset({"create", "comment", "edit", "close"}),
+    "pr": frozenset({"create", "comment", "edit", "review", "close", "merge"}),
+}
+_BODY_FILE_FLAGS = ("--body-file", "-F")
+_API_FILE_FLAGS = ("--input",)
+_STDIN = "-"
 
-    `gh issue create`, `gh issue comment`, and `gh pr create` are rewritten.
-    Other gh commands are passed through unchanged. Returned temp files must be
-    unlinked by the caller after the real gh exits.
+
+def _text_file_flags(args: Sequence[str]) -> tuple[str, ...] | None:
+    """File-valued text flags of a command that publishes text, else None.
+
+    Flags may sit between a group and its verb (`gh issue -R o/r create`), so
+    the verb is looked for among all later arguments.
+    """
+    if not args:
+        return None
+    if args[0] == "api":
+        return _API_FILE_FLAGS
+    verbs = _TEXT_PUBLISHING_VERBS.get(args[0], frozenset())
+    if verbs.intersection(args[1:]):
+        return _BODY_FILE_FLAGS
+    return None
+
+
+def _remove_files(paths: Sequence[Path]) -> None:
+    for path in paths:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+
+def _sanitized_copy(source: str, cleanup: list[Path]) -> str:
+    """Scrub a text file, or stdin, into an owner-only copy and return its path."""
+    raw = (
+        sys.stdin.read() if source == _STDIN
+        else Path(source).read_text(encoding="utf-8", errors="replace")
+    )
+    safe = sanitize_public_github_body(raw)
+    fd, copy_name = tempfile.mkstemp(prefix="threadkeeper-gh-body-", suffix=".md")
+    cleanup.append(Path(copy_name))
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(safe)
+    return copy_name
+
+
+def _sanitize_arg(
+    out: list[str], index: int, file_flags: tuple[str, ...], cleanup: list[Path],
+) -> int:
+    """Scrub the argument at `index` in place; return the next index to visit."""
+    arg = out[index]
+    flag, has_inline_value, inline_value = arg.partition("=")
+    if arg in file_flags and index + 1 < len(out):
+        out[index + 1] = _sanitized_copy(out[index + 1], cleanup)
+        return index + 2
+    if has_inline_value and flag in file_flags:
+        out[index] = f"{flag}={_sanitized_copy(inline_value, cleanup)}"
+        return index + 1
+    out[index] = sanitize_public_github_body(arg)
+    return index + 1
+
+
+def sanitize_gh_body_args(args: Sequence[str]) -> tuple[list[str], list[Path]]:
+    """Return argv with everything a command publishes scrubbed.
+
+    Covers `gh issue` / `gh pr` create, comment, edit, review, close and merge,
+    plus `gh api`. Every argument is scrubbed, so titles, comments and API
+    fields are covered along with bodies; a body file or piped body is
+    replaced by a scrubbed copy. Other gh commands pass through unchanged.
+    Returned temp files must be unlinked by the caller after the real gh exits.
     """
     out = list(args)
-    if len(out) < 3 or out[0:2] not in (
-        ["issue", "create"],
-        ["issue", "comment"],
-        ["pr", "create"],
-    ):
+    file_flags = _text_file_flags(out)
+    if file_flags is None:
         return out, []
 
     cleanup: list[Path] = []
-    i = 2
-    while i < len(out):
-        arg = out[i]
-        if arg in ("--body", "-b") and i + 1 < len(out):
-            out[i + 1] = sanitize_public_github_body(out[i + 1])
-            i += 2
-            continue
-        if arg.startswith("--body="):
-            out[i] = "--body=" + sanitize_public_github_body(arg.split("=", 1)[1])
-            i += 1
-            continue
-        if arg == "--body-file" and i + 1 < len(out):
-            raw_path = Path(out[i + 1])
-            raw = raw_path.read_text(encoding="utf-8", errors="replace")
-            safe = sanitize_public_github_body(raw)
-            fd, tmp_name = tempfile.mkstemp(
-                prefix="threadkeeper-gh-body-", suffix=".md"
-            )
-            tmp = Path(tmp_name)
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(safe)
-            try:
-                tmp.chmod(0o600)
-            except OSError:
-                pass
-            out[i + 1] = str(tmp)
-            cleanup.append(tmp)
-            i += 2
-            continue
-        if arg.startswith("--body-file="):
-            raw_path = Path(arg.split("=", 1)[1])
-            raw = raw_path.read_text(encoding="utf-8", errors="replace")
-            safe = sanitize_public_github_body(raw)
-            fd, tmp_name = tempfile.mkstemp(
-                prefix="threadkeeper-gh-body-", suffix=".md"
-            )
-            tmp = Path(tmp_name)
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(safe)
-            try:
-                tmp.chmod(0o600)
-            except OSError:
-                pass
-            out[i] = "--body-file=" + str(tmp)
-            cleanup.append(tmp)
-            i += 1
-            continue
-        i += 1
+    index = 1
+    try:
+        while index < len(out):
+            index = _sanitize_arg(out, index, file_flags, cleanup)
+    except (GithubBodySafetyError, OSError):
+        _remove_files(cleanup)
+        raise
     return out, cleanup
 
 
@@ -233,11 +256,7 @@ def run_wrapped_gh(args: Sequence[str], real_gh: str | None = None) -> int:
         )
         return int(proc.returncode)
     finally:
-        for p in cleanup:
-            try:
-                p.unlink()
-            except OSError:
-                pass
+        _remove_files(cleanup)
 
 
 def _sanitize_file(input_path: str, output_path: str) -> int:

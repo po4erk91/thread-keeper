@@ -14,6 +14,7 @@ writes without calling them:
 This static metadata layer is what a confirmation/elicitation client reads
 to decide which calls warrant a prompt (roadmap #67; substrate for #26).
 """
+from contextvars import ContextVar
 from functools import wraps
 from inspect import iscoroutinefunction
 import secrets
@@ -159,6 +160,46 @@ def _traced_tool(fn):
     return wrapped
 
 
+_CLIENT_TOOL: ContextVar[str] = ContextVar("mcp_client_tool", default="")
+
+
+def client_tool() -> str:
+    """Name of the tool the MCP client called, or "" for an in-process call.
+
+    A tool that calls another tool's function directly keeps its own name
+    here, so the callee can tell a client's request from a server-owned one.
+    """
+    return _CLIENT_TOOL.get()
+
+
+def _client_entry(tool, tool_name: str):
+    """The callable registered with MCP: `tool`, marked as client-invoked."""
+    if iscoroutinefunction(tool):
+        @wraps(tool)
+        async def entry(*args, **kwargs):
+            token = _CLIENT_TOOL.set(tool_name)
+            try:
+                return await tool(*args, **kwargs)
+            finally:
+                _CLIENT_TOOL.reset(token)
+        return entry
+
+    @wraps(tool)
+    def entry(*args, **kwargs):
+        token = _CLIENT_TOOL.set(tool_name)
+        try:
+            return tool(*args, **kwargs)
+        finally:
+            _CLIENT_TOOL.reset(token)
+    return entry
+
+
+def _register_tool(register, tool, tool_name: str):
+    """Register the client entry point; return `tool` for in-process callers."""
+    register(_client_entry(tool, tool_name))
+    return tool
+
+
 def read_tool(**kwargs):
     """Register a read-only MCP tool (``readOnlyHint=True``).
 
@@ -182,7 +223,8 @@ def read_tool(**kwargs):
                 with read_only_call():
                     return fn(*args, **call_kwargs)
 
-        return register(_traced_tool(observational_read))
+        tool_name = kwargs.get("name") or fn.__name__
+        return _register_tool(register, _traced_tool(observational_read), tool_name)
 
     return decorate
 
@@ -207,7 +249,8 @@ def write_tool(*, destructive: bool = False, idempotent: bool = False, **kwargs)
         tool_name = kwargs.get("name") or fn.__name__
         WRITE_TOOL_NAMES.add(tool_name)
         from .memory_access import guard_tool
-        return register(_traced_tool(guard_tool(fn, tool_name=tool_name)))
+        tool = _traced_tool(guard_tool(fn, tool_name=tool_name))
+        return _register_tool(register, tool, tool_name)
 
     return decorate
 

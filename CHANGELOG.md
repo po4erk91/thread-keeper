@@ -5,6 +5,83 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/);
 version bumps follow semver per the policy in
 [CONTRIBUTING.md → Releases](CONTRIBUTING.md#releases).
 
+## [Unreleased]
+
+- **Changed: CI and release workflows pin every action to a commit.** The
+  workflows referred to actions by tag or branch, which their owners can
+  move. Each reference is now a full commit SHA with the version in a
+  comment.
+- **Fixed: more secret shapes are masked before transcripts are stored.**
+  Private key blocks, JSON web tokens, and passwords inside URLs used to be
+  kept as written in the searchable dialog store.
+- **Fixed: the sync server answers malformed requests and drops silent
+  connections.** A client that opened a connection and sent nothing held a
+  server thread forever, and a bad `Content-Length`, a non-ASCII
+  `Authorization` header, or a malformed change ended in a server error
+  instead of an answer.
+- **Fixed: auto-update installs exactly the release it verified.** The
+  update check read a release's provenance and then ran an unpinned
+  `pip install --upgrade`, which could fetch a newer release or another
+  file. The update now installs the verified version by its checked SHA-256
+  digests and then that version's dependencies.
+- **Fixed: messages from other sessions are shown as data, not as
+  instructions.** The inbox hook placed peer messages directly in the
+  model's context and told it to handle them before the user's request, so a
+  child that had read an untrusted page could steer a foreground session.
+  Messages now arrive inside a marked block that a message cannot close.
+  Run `thread-keeper-setup` to install the updated hook.
+- **Changed: a client can no longer pre-approve arbitrary tools for a spawned
+  child.** `spawn()` used to pass a caller's tool list straight to the child,
+  so one call could start a child that ran shell commands with no permission
+  check. A client may now pre-approve only thread-keeper tools and `Read`,
+  `Glob`, `Grep`; other requests are refused, and the child can still ask
+  for them under its permission mode. Set
+  `THREADKEEPER_SPAWN_PREAPPROVED_TOOLS` to allow more. Background loops are
+  unaffected.
+- **Fixed: storing a transcript message no longer scans the whole dialog
+  table.** The search index is kept current by a per-row lookup that could
+  not use an index, so each stored message cost about two seconds on a large
+  store while the database write lock was held. Notes and other memory writes
+  timed out with "database is locked". Two indexes make the lookup direct.
+  They are added on the next start, without a schema version change, so
+  already-running sessions keep working.
+- **Fixed: transcript ingest no longer blocks every other memory write for
+  minutes.** For each skill use in a transcript, ingest checked whether the
+  session belonged to a spawned child while it held the database write lock.
+  The check reads whole transcripts and took seconds per skill use, so notes
+  and other writes timed out with "database is locked". The check now runs
+  once per session before the write begins.
+- **Fixed: a spawn request can no longer run shell commands through its
+  permission mode.** The mode was copied unquoted into the script a visible
+  child starts from. `spawn()` now accepts only the modes the Claude CLI
+  knows and refuses anything else before a file is written.
+- **Fixed: a sync peer can no longer read tables outside the replicated
+  set.** Column names in a peer's rows were placed into SQL as sent. A
+  changeset naming a column its table lacks is now refused as a whole.
+- **Fixed: the `gh` wrapper scrubs every place a child publishes text.**
+  Titles, the short `-F` body-file flag, piped bodies, flags placed before
+  the subcommand, `pr comment`, `pr edit`, `pr review`, `issue edit`, and
+  `gh api` fields used to reach GitHub unscrubbed.
+
+## v0.30.3 — 2026-11-25
+
+- **Fixed: task log reads stay inside the registered task spool (#478).**
+  Invalid or unknown task IDs and unsafe directory or file links are refused
+  without changing permissions. Registered captured logs remain available.
+
+## v0.30.2 — 2026-11-24
+
+- **Fixed: memory updates stop after unsubscribe or disconnect (#486).**
+  Repeated subscriptions on one connection no longer produce duplicate updates.
+  Other clients and resource subscriptions continue independently.
+
+## v0.30.1 — 2026-11-22
+
+- **Documented: check child setup without recording credentials (#483).**
+  The offline diagnostic recipe compares a synthetic marker with an absent
+  control and reports only presence and a fixed result code. It explains the
+  forwarding list, safe variable additions, and disposable probe cleanup.
+
 ## v0.30.0 — 2026-11-16
 
 - **Added: repair a lesson summary safely (#469).** A reviewer can correct
@@ -13,6 +90,62 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+- **Fixed: a new session brings a dead daemon host back.** A session's server
+  started a host only when it opened its session, on its first write.
+  Sessions that only read never did, so after the host stopped one machine
+  ran without background loops for seven hours. Each server now checks for a
+  live host when it starts, in a background thread so the MCP handshake is
+  not delayed.
+- **Changed: a roadmap applier runs the full suite once.** A local full run
+  takes about 30 minutes, and the instruction to re-run it until green used
+  up the child's one-hour budget before it could open a PR. The applier now
+  runs focused tests while it works, the full suite once at the end, and only
+  the failed tests after that. CI still runs the whole suite before merge.
+- **Fixed: the lock diagnostics name the real holder.** The host log called
+  every connection inside a transaction a write holder, including the ones
+  that were only waiting for the lock or had failed to write, so the victims
+  hid the cause (eight "holders" at once). A holder now has to have changed
+  rows; the others are counted as waiting. Failed writes in the claim, notify
+  and ingest bookkeeping now roll back instead of leaving the transaction open.
+- **Fixed: memory cleanup no longer kills running agents.** Orphan cleanup
+  matched any process whose command line contained `threadkeeper.server`. A
+  spawn wrapper carries that text in its agent's MCP config, so once its host
+  exited the wrapper looked like an orphaned server and was stopped, taking
+  the agent with it. The test suite triggered this too: its tool sweep ran
+  `agent_memory_cleanup()` for real against the machine's processes, which
+  killed evolve appliers that were running the suite. Only a process that runs
+  `-m threadkeeper.server` itself now counts, and the sweep calls every tool
+  with `dry_run=True`.
+- **Fixed: a child-death alert shows the CLI's message, not raw JSON.** A
+  Claude CLI run ends with a JSON result line, and the alert body was that
+  line as is. It now shows the message inside it, for example "You've hit
+  your 5-hour limit · resets 8:10pm".
+- **Fixed: no "evolve_review loop failed" alert while an applier works.**
+  The reviewer cannot refresh the shared checkout while an applier is using
+  it. That is a normal wait, so the pass now records `repo_busy` and retries
+  on the short cadence instead of raising a failure notification.
+- **Fixed: a dead-lettered issue gets its `blocked` label.** The repository
+  had no `blocked` label, so adding it failed every time while the comment
+  still said it was applied. The applier now creates the label when it is
+  missing, and the comment states what really happened.
+- **Fixed: background loops come back right after an auto-update.** The
+  daemon host used to exit after an update, but it is also the process that
+  respawns a missing host, so the loops stopped until some new session
+  started one (32 to 47 minutes in recent days). The host now restarts itself
+  in place with the same pid, so its running child agents keep their parent.
+- **Fixed: a timed-out child is reported as a timeout and continued.** The
+  spawn watchdog now records the timeout before it stops the child. Before,
+  the child's own exit recorder wrote first, so a one-hour kill looked like an
+  ordinary crash with code -15, no timeout event was written and the
+  configured continuation never started. The recorder now keeps the timeout
+  code, and a child is not killed until the verdict is saved.
+- **Fixed: a working daemon host is no longer killed as wedged.** The
+  wedge check read only sessions labelled `daemon-host`, but a host whose
+  first background loop opened its session first was labelled with the
+  default client. Its fresh heartbeat was invisible, so the check killed a
+  healthy host every 10 to 17 minutes and could leave a machine without
+  background loops for hours. The check now reads the heartbeat of the pid in
+  `host.pid`, and the host sets its label before it starts any loop.
 - **Fixed: learning loops now see your dialog.** Most transcripts are stored
   `unresolved` because ingest can tie only a few of them to a repository, and
   the extract, shadow and candidate-review loops used the recall filter, so

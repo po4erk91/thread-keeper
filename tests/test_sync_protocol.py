@@ -346,3 +346,22 @@ def test_background_embedding_backfill_is_not_an_lww_write(
     finally:
         a.close()
         b.close()
+
+
+def test_apply_changes_rejects_column_names_the_table_lacks(fresh_mp, tmp_path):
+    import pytest
+    from threadkeeper.sync import migrate, protocol
+
+    conn = _open(_build_db(fresh_mp["db"], migrate, tmp_path / "A.sqlite"))
+    injected = "question) SELECT ?1, (SELECT group_concat(name) FROM sqlite_master) WHERE ?2 IS NOT NULL --"
+    change = {"tbl": "threads", "op": "put", "hlc": "9", "origin": "peer",
+              "row": {"id": "Tinjected", injected: "x"}}
+    try:
+        with pytest.raises(protocol.UnknownColumnError):
+            protocol.apply_changes(conn, [change])
+        conn.rollback()
+        stored = conn.execute(
+            "SELECT 1 FROM threads WHERE id='Tinjected'").fetchone()
+        assert stored is None
+    finally:
+        conn.close()

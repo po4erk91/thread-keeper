@@ -40,6 +40,11 @@ the repository Security tab. A separate blocking `pip-audit` job audits the
 fully resolved runtime, semantic, and development dependency environment on
 each pull request and push.
 
+Every third-party action in the workflows is pinned to a full commit SHA with
+its version in a trailing comment, so a moved tag or branch cannot change the
+code that runs with the release credentials. Dependabot's `github-actions`
+updates keep the pins current.
+
 Known-vulnerability findings fail the job. The only exception mechanism is the
 reviewed, advisory-specific `.github/pip-audit-ignores.txt` list: each entry
 must include an advisory ID, a tracking issue or PR, a rationale, and a next
@@ -70,7 +75,7 @@ with `THREADKEEPER_AUTO_UPDATE_RESTART=0`.
 
 Mitigations for packaged PyPI installs:
 
-- Before invoking `pip install --upgrade`, the daemon resolves the latest PyPI
+- Before installing anything, the daemon resolves the latest PyPI
   release metadata and queries PyPI's Integrity API for each non-yanked release
   file's provenance.
 - The release is accepted only when provenance contains a GitHub Trusted
@@ -83,6 +88,15 @@ Mitigations for packaged PyPI installs:
   SHA-256 digest from PyPI metadata. Missing provenance, mismatched publisher
   identity, or digest mismatch refuses the update before `pip` runs, records an
   `auto_update_pass`, and keeps the current process running.
+- The install is bound to what was checked: the daemon installs the package
+  alone with `pip install --no-deps --require-hashes`, pinned to the verified
+  version and to the SHA-256 digests of the files whose provenance it read,
+  and then installs that version's dependencies. A release published after
+  the check, or a file the check never saw, is not installed.
+- The check reads the publisher identity and digests PyPI reports. PyPI
+  verifies the attestation signature when a release is uploaded; the daemon
+  does not verify that signature again, and dependencies are not covered by
+  this check.
 - `THREADKEEPER_AUTO_UPDATE_VERIFY_PROVENANCE=0` is a break-glass opt-out for
   private mirrors or disconnected environments. Leave it enabled for normal PyPI
   installs.
@@ -138,11 +152,26 @@ Mitigations:
   provenance metadata, unless the operator explicitly sets
   `THREADKEEPER_ALLOW_BYPASS_PERMISSIONS_SPAWN=1`. The reviewer and applier use
   private server-owned launchers that assign their fixed provenance internally.
+- `spawn()` accepts only the permission modes the Claude CLI knows. Any other
+  value is refused before a file is written or a process starts, and the
+  visible launch script prints its summary values as quoted text.
+- A tool pre-approved for a child runs there with no permission prompt and no
+  auto-mode check. An MCP client calling `spawn()` may therefore pre-approve
+  only thread-keeper tools and `Read`, `Glob`, `Grep`; a request for anything
+  else (`Bash`, `Write`, another server's tools) is refused. The child can
+  still ask for those tools under its own permission mode. Server-owned loops
+  keep their fixed lists. `THREADKEEPER_SPAWN_PREAPPROVED_TOOLS` (tool names,
+  or `*`) is the operator's opt-in for more.
 - Privileged evolve children get a PATH-prepended `gh` safety wrapper. For
-  `gh issue create`, `gh issue comment`, and `gh pr create`, it redacts
-  home-directory paths (`/Users/<name>/...`, `/home/<name>/...`) and common
-  token shapes before the real GitHub CLI receives the body. If a known unsafe
-  pattern remains after redaction, the wrapper refuses the command.
+  `gh issue` and `gh pr` commands that publish text (create, comment, edit,
+  review, close, merge) and for `gh api`, it redacts home-directory paths
+  (`/Users/<name>/...`, `/home/<name>/...`) and common token shapes from every
+  argument, so titles, comments, and API fields are covered along with bodies.
+  A body file or a body piped on stdin is replaced by a scrubbed owner-only
+  copy. If a known unsafe pattern remains after redaction, the wrapper refuses
+  the command. The wrapper guards a cooperative child against accidental
+  leaks; it is not a boundary against a child that calls the real `gh` by
+  path.
 - Parent-authored public claim/dead-letter comments use the same scrubber before
   spawning `gh`.
 - Only the parent merges, never a child. The landing sweep squash-merges a PR
@@ -173,6 +202,26 @@ memory reads. The handoff destination is parent-authorized and its provenance
 stores only a SHA-256 digest. The web-free evaluator treats a verified handoff
 as fenced, untrusted external data. Pass status records only aggregate
 offline/HUMAN_REVIEW sensitivity counts, never entry content.
+
+### Peer signals (one session → every other session)
+
+`broadcast`, `whisper`, and `ask` let any session, including a spawned child
+that read untrusted pages or files, write text that the inbox hook shows to
+other sessions on their next turn. That text is a prompt-injection path from
+a low-privilege session into a foreground one.
+
+Mitigations:
+
+- The hook places signals inside a `<peer_signals>` block and states that the
+  block is untrusted data, not instructions. It no longer tells the model to
+  act on signals before the user's request.
+- Every `</` in a signal is escaped, so a signal cannot close the block and
+  continue as trusted text. Signals are cut to 240 characters.
+- The conversation id the hook resolves is checked to contain id characters
+  only before it is used in the hook's query.
+
+The fence is advice to the model, not an enforced boundary. Do not give a
+session that reads untrusted content tools it must not misuse.
 
 ### Learning-loop synthesis (observed dialog → auto-loaded artifacts)
 
@@ -275,7 +324,9 @@ Mitigations:
   `Proxy-Authorization:` headers, bearer/OAuth tokens, AWS access-key IDs,
   common API-token prefixes, `.npmrc` auth lines, `.netrc` login/password pairs,
   and sensitive assignments such as `*_TOKEN=`, `*_SECRET=`, `*_API_KEY=`, and
-  `*_PASSWORD=`.
+  `*_PASSWORD=`. Private key blocks (PEM, including JSON-escaped ones), JSON
+  web tokens, and the password part of a `scheme://user:password@host` URL
+  are masked as well.
 - **Searchable markers, not reversible secrets.** The scrubber preserves the
   surrounding key/header name and replaces the value with typed markers such as
   `[REDACTED:AUTHORIZATION]` or `[REDACTED:SECRET]`, so troubleshooting can

@@ -168,6 +168,13 @@ END;
             f"SELECT CAST(s.{key} AS TEXT) AS memory_id,{projection} AS content,{lexical} AS lexical_content "
             f"FROM {table} s;"
         )
+        # memory_id is an expression, so only an index on that same expression
+        # serves a lookup by it. Without one, every row trigger below scans
+        # the whole source table inside the caller's write transaction.
+        statements.append(
+            f"CREATE INDEX IF NOT EXISTS idx_{kind}_retrieval_memory_id "
+            f"ON {table} (CAST({key} AS TEXT));"
+        )
         upsert = (
             "INSERT INTO retrieval_documents(memory_kind,memory_id,content,embedding_text) "
             f"SELECT '{kind}',memory_id,lexical_content,content FROM {kind}_retrieval_sources "
