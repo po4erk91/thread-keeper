@@ -8,10 +8,32 @@ question. Below is the current work and the history behind it.
 
 ---
 
-## 2026-11-22 roadmap status
+## 2026-12-03 roadmap status
 
 This is the current status of the work below. Earlier dated audits retain the
 findings and plans from those dates.
+
+**Delivered since the previous status**
+
+- **Task log access, released in v0.30.3
+  ([#478](https://github.com/po4erk91/thread-keeper/issues/478)).** Log reads
+  require a registered task and stay inside its task spool. Unknown or invalid
+  task IDs and unsafe file or directory links are refused without changing
+  permissions. The project-access and log-memory follow-ups below remain open.
+- **Shared host settings, on main and unreleased.** The background host now
+  respects loop settings in the shared environment file even when the client
+  that starts it has different values. One client's settings no longer replace
+  the shared cadence for every session.
+- **Schedule after a restart, on main and unreleased.** The reviewer, Curator,
+  and probe now wait until their saved pass is due after a host restart. A check that
+  finds work is not due no longer adds a whole interval to that wait. This
+  scheduling fix leaves the safety-thread supervision follow-up below open.
+- **Public text redaction, on main and unreleased.** The GitHub wrapper now
+  covers titles, body files, piped text, edits, reviews, and API text fields.
+  The shell-startup gap in
+  [#453](https://github.com/po4erk91/thread-keeper/issues/453) remains open:
+  broader coverage inside the wrapper does not keep a login shell from
+  replacing its command route.
 
 **Completed in v0.30.2:** [#486](https://github.com/po4erk91/thread-keeper/issues/486)
 keeps one memory subscription per connection and URI. Unsubscribe and connection
@@ -214,12 +236,15 @@ before body-token similarity across GitHub history, the local ledger, and
 same-pass candidates, including closed `not_planned` issues. Verify that this
 case records a duplicate skip without sending a create request.
 
-The current research leads map to the existing outcome and forgetting
-evaluations (#347, #371), evidence links (#405), protocol conformance and
-read-only boundaries (#344, #348, #379), and immutable memory authority
-(#338). They do not require parallel roadmap issues. The legacy
-behavioral-inference suggestion now has its verified retention gap in #455;
-provider policy and inference-quality work remain covered by #74 and #339.
+The December research leads remain covered by existing work: separate evidence
+and answer scores with token and latency measurements (#71, #347), persistent
+poisoning and full-store forgetting checks (#338, #371), structured results and
+protocol compatibility (#67, #344, #379, #405), and private live memory resources
+with subscription cleanup (#345, #486). These leads do not require parallel
+roadmap issues. The brief-invalidation follow-up above remains open despite the
+implemented subscription support. The earlier behavioral-inference suggestion
+has its verified retention gap in #455; provider policy and inference-quality
+work remain covered by #74 and #339.
 
 **Capability follow-up after [#353](https://github.com/po4erk91/thread-keeper/issues/353)**
 
