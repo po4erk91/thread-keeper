@@ -73,6 +73,12 @@ version bumps follow semver per the policy in
   the subcommand, `pr comment`, `pr edit`, `pr review`, `issue edit`, and
   `gh api` fields used to reach GitHub unscrubbed.
 
+## v0.30.4 — 2026-12-04
+
+- **Clarified deployment and memory access limits (#491).** The architecture
+  now explains optional sync across trusted machines, existing local memory
+  controls, and the remaining limits on hosted users and task access.
+
 ## v0.30.3 — 2026-11-25
 
 - **Fixed: task log reads stay inside the registered task spool (#478).**
