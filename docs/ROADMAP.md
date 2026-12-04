@@ -8,7 +8,7 @@ question. Below is the current work and the history behind it.
 
 ---
 
-## 2026-12-03 roadmap status
+## 2026-12-04 roadmap status
 
 This is the current status of the work below. Earlier dated audits retain the
 findings and plans from those dates.
@@ -139,6 +139,12 @@ the project-owned diagnostic-guidance gap; no runtime environment dump was found
 
 **Remaining issue-backed work**
 
+- **Clarify deployment and access limits ([#491](https://github.com/po4erk91/thread-keeper/issues/491)).**
+  The architecture's final limits still say the product runs on one machine
+  and has no access controls. Reconcile that list with optional sync between
+  trusted machines and the current controls on memory access. Keep the
+  distinction from a hosted service for independent users, the equal-trust
+  sync model, and the task-access follow-ups clear.
 - **Keep approval-only queues on the normal schedule ([#365 follow-up](https://github.com/po4erk91/thread-keeper/issues/365#issuecomment-6876984665)).**
   People who record work without approving implementation can make Evolve
   check GitHub every hour instead of waiting for the configured daily or weekly
