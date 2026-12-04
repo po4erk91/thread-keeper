@@ -12,10 +12,18 @@ Cross-session memory, self-improving skill loops, and inter-agent signaling —
 one local MCP server turns parallel agent instances into a coordinated
 multi-agent system instead of N isolated chats.
 
-Every connected client (Claude Code, Claude Desktop, Codex CLI + desktop,
+On each machine, connected clients (Claude Code, Claude Desktop, Codex CLI + desktop,
 Antigravity CLI, Copilot, every MCP-aware VS Code extension)
-shares one SQLite store, one set of threads, one user model, and one learning
+share one SQLite store, one set of threads, one user model, and one learning
 loop that improves the skill library autonomously over time.
+
+The default is a local store for one user. Optional [peer sync](docs/sync.md)
+connects that user's trusted machines after an explicit migration and setup.
+Peers share a bearer token and have equal access to replicated data; use an
+encrypted private network or separate TLS. This is not a hosted service for
+independent users. Project memory scopes, child grants and tool profiles limit
+local access, but do not sandbox direct database access; task-content access
+has [remaining project-scope gaps](docs/ROADMAP.md#2026-12-04-roadmap-status).
 
 The brief format is dense — structural tags, opaque IDs, ~6 KB per
 session-start injection. Optimized for agent consumption, not human reading.

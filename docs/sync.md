@@ -97,7 +97,7 @@ A connection that stays silent for 30 seconds in the middle of a request is
 dropped, and a request with an unusable `Content-Length`, a body that is not
 a JSON object, or a malformed change gets a `400` answer.
 Transport is plain HTTP intended to run over an already-encrypted private
-network (WireGuard/OpenVPN/Tailscale or LAN); TLS can be fronted or added later
+network (for example, WireGuard/OpenVPN/Tailscale); TLS can be fronted or added later
 without protocol changes. NAT'd peers need a relay/rendezvous (future).
 Self-healing: an unreachable peer just retries next tick.
 
@@ -107,7 +107,10 @@ Self-healing: an unreachable peer just retries next tick.
 that holds the shared token can write **any** replicated row (LWW by HLC means a
 peer can also overwrite or tombstone rows another node authored). The mesh
 assumes all machines belong to the same user. Guard the token accordingly and
-run only over a private/encrypted network.
+use an encrypted private network or separate TLS. It does not provide hosted
+user identity or tenant isolation. The local [project scopes, child memory
+grants, and tool profiles](ARCHITECTURE.md#what-is-not-done) do not impose
+per-peer access restrictions on replicated rows.
 
 A pushed or pulled row may name only columns its table has. A changeset with
 any other column name is refused as a whole (`400 bad_changes` on

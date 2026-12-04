@@ -3104,8 +3104,20 @@ clients do not regress.
 
 ## What is NOT done
 
-- No authentication / access control (see ROADMAP.md).
-- No federation: one database file, one machine.
+- The default setup uses a local database for one user. Optional
+  [peer sync](sync.md) connects that user's trusted machines after an explicit
+  migration and configuration; it is off by default. It uses a shared bearer
+  token and equal-trust peers, with no per-table or per-row peer access control.
+  The HTTP transport needs a private, encrypted network or separate TLS;
+  public and wildcard binds require an explicit override. A hosted service for
+  independent users, including user identity and tenant isolation, remains a
+  separate [roadmap question](ROADMAP.md).
+- [Project namespaces](#project-namespaces-and-scopes) scope normal memory
+  recall, [child grants](#spawned-child-memory-capabilities) restrict child
+  memory access, and [tool profiles](#mcp-tool-profiles) limit the tools
+  exposed. These controls do not sandbox arbitrary code with direct database
+  access or provide hosted-user isolation. Project restrictions on task
+  prompts, status and logs still have [open follow-ups](ROADMAP.md#2026-12-04-roadmap-status).
 - Some legacy paths are still Claude-Code-specific: ppid walk, jsonl parser,
   settings.json hooks, ~/.claude.json as MCP-config template. Antigravity CLI
   (`agy`) is wired for MCP/instructions/skills/spawn and its conversation

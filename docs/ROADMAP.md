@@ -15,6 +15,12 @@ findings and plans from those dates.
 
 **Delivered since the previous status**
 
+- **Deployment and access limits, documented in v0.30.4
+  ([#491](https://github.com/po4erk91/thread-keeper/issues/491)).** The
+  architecture distinguishes optional equal-trust sync from hosted multi-user
+  access and describes the existing memory controls and their limits. The
+  task-access follow-ups below remain open.
+
 - **Task log access, released in v0.30.3
   ([#478](https://github.com/po4erk91/thread-keeper/issues/478)).** Log reads
   require a registered task and stay inside its task spool. Unknown or invalid
@@ -139,12 +145,6 @@ the project-owned diagnostic-guidance gap; no runtime environment dump was found
 
 **Remaining issue-backed work**
 
-- **Clarify deployment and access limits ([#491](https://github.com/po4erk91/thread-keeper/issues/491)).**
-  The architecture's final limits still say the product runs on one machine
-  and has no access controls. Reconcile that list with optional sync between
-  trusted machines and the current controls on memory access. Keep the
-  distinction from a hosted service for independent users, the equal-trust
-  sync model, and the task-access follow-ups clear.
 - **Keep approval-only queues on the normal schedule ([#365 follow-up](https://github.com/po4erk91/thread-keeper/issues/365#issuecomment-6876984665)).**
   People who record work without approving implementation can make Evolve
   check GitHub every hour instead of waiting for the configured daily or weekly
@@ -332,7 +332,7 @@ existing separation of web research and privileged writes.
   portability and federation entries below now reflect the existing adapters
   and sync service. Sync stays off until explicitly configured and migrated;
   it does not provide a hosted service for independent users. See the
-  [sync design](SYNC.md) and [deployment runbook](sync-deployment.md).
+  [sync design](sync.md) and [deployment runbook](sync-deployment.md).
 
 - **Authenticated upstream skill publishers ([#403](https://github.com/po4erk91/thread-keeper/issues/403)).**
   Source lock v2 records an immutable commit and whole-directory digest.
@@ -1027,9 +1027,9 @@ memory; they do not provide separate hosted-user accounts.
 **Cross-machine sync (former Phase 5).** Implemented as an opt-in peer mesh
 for one user's trusted machines, with offline writes, deterministic conflict
 resolution, and deletion tombstones. Setup requires the explicit sync
-migration, a separate identity for each writable replica, and a private or
-encrypted network. The [sync design](SYNC.md) records remaining learning-loop
-duplication, counter-merge, and transport follow-ups; the
+migration, a separate identity for each writable replica, and an encrypted
+private network or separate TLS. The [sync design](sync.md) records remaining
+learning-loop duplication, counter-merge, and transport follow-ups; the
 [deployment runbook](sync-deployment.md) covers operation and verification.
 This capability is separate from hosted multi-user access control.
 
