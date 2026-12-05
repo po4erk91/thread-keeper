@@ -34,6 +34,10 @@ version bumps follow semver per the policy in
   replayed the oldest endorsed pass first and applied nothing from it. Only
   the newest endorsed pass is eligible now, and Curator reports take turns
   with promoted suggestions.
+- **Changed: the brief counts every pending memory proposal.** It showed
+  skill proposals only, so lesson proposals from background agents waited
+  unseen. The line is now `memory_proposals pending=N` with skills, lessons
+  and other writes, limited to what the session may review.
 - **Changed: CI and release workflows pin every action to a commit.** The
   workflows referred to actions by tag or branch, which their owners can
   move. Each reference is now a full commit SHA with the version in a

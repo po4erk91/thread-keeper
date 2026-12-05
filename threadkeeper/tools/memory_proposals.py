@@ -8,7 +8,7 @@ import time
 from .._mcp import mcp, read_tool, write_tool
 from ..db import read_db, run_write
 from ..memory_access import PROPOSABLE_TOOLS, current_access, reviewing_proposal, proposal_scope_allowed
-from ..project_scope import recall_where
+from ..project_scope import reviewable_where
 
 
 @read_tool()
@@ -16,8 +16,7 @@ def memory_proposals(k: int = 20) -> str:
     """List pending generated-memory candidates for explicit review."""
     if current_access().child:
         return 'ERR memory_review_requires_foreground'
-    where, params = recall_where('memory_proposals')
-    where = f"({where}) OR memory_proposals.memory_scope='unresolved'"
+    where, params = reviewable_where('memory_proposals')
     with read_db() as conn:
         rows = conn.execute(
             f'SELECT id, tool_name, arguments FROM memory_proposals '
@@ -37,8 +36,7 @@ async def memory_proposal_decide(id: int, accept: bool = False) -> str:
     """
     if current_access().child:
         return 'ERR memory_review_requires_foreground'
-    where, params = recall_where('memory_proposals')
-    where = f"({where}) OR memory_proposals.memory_scope='unresolved'"
+    where, params = reviewable_where('memory_proposals')
 
     def claim(conn):
         row = conn.execute(

@@ -232,6 +232,13 @@ def learning_input_where(alias: str) -> tuple[str, tuple[str, ...]]:
     return f"{alias}.memory_scope IN ('project','global','shared','unresolved')", ()
 
 
+def reviewable_where(alias: str) -> tuple[str, tuple[str, ...]]:
+    """SQL predicate for queued proposals the current session may review:
+    its recallable scopes plus proposals no project has claimed."""
+    where, params = recall_where(alias)
+    return f"(({where}) OR {alias}.memory_scope='unresolved')", params
+
+
 def same_scope_where(alias: str, memory_scope: str | None,
                      project_id: str | None) -> tuple[str, tuple]:
     """SQL predicate for rows stored in exactly the given scope."""

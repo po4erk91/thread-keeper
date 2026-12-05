@@ -249,7 +249,40 @@ def test_brief_shows_pending_skill_proposals(gated, monkeypatch):
     from threadkeeper import brief
 
     rendered = brief.render_brief(gated["db"].get_db())
-    assert "skill_proposals pending=1" in rendered
+    assert "memory_proposals pending=1 (skills=1 lessons=0 other=0;" in rendered
+
+
+def test_brief_counts_every_kind_of_pending_proposal(gated):
+    """Lesson proposals from background agents waited unseen for weeks
+    because the brief counted skill proposals only."""
+    conn = gated["db"].get_db()
+    for tool_name in ("lesson_append", "lesson_patch", "dialectic_claim"):
+        conn.execute(
+            "INSERT INTO memory_proposals "
+            "(child_cid, tool_name, arguments, memory_scope, created_at) "
+            "VALUES ('child', ?, '{}', 'unresolved', 1)",
+            (tool_name,),
+        )
+    conn.commit()
+    from threadkeeper import brief
+
+    rendered = brief.render_brief(conn)
+
+    assert "memory_proposals pending=3 (skills=0 lessons=2 other=1;" in rendered
+
+
+def test_brief_leaves_out_proposals_of_another_project(gated):
+    conn = gated["db"].get_db()
+    conn.execute(
+        "INSERT INTO memory_proposals "
+        "(child_cid, tool_name, arguments, project_id, memory_scope, created_at) "
+        "VALUES ('child', 'lesson_append', '{}', 'prj_aaaaaaaaaaaaaaaaaaaa', "
+        "'project', 1)"
+    )
+    conn.commit()
+    from threadkeeper import brief
+
+    assert "memory_proposals pending=" not in brief.render_brief(conn)
 
 
 def test_child_proposals_keep_the_per_pass_create_limit(fresh_mp, monkeypatch):

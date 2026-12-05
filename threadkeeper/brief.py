@@ -26,7 +26,7 @@ from .task_spool import append_spool_text
 from . import identity
 from .identity import _detect_self_cid, _ensure_cursor
 from .retrieval import retrieve_notes
-from .project_scope import recall_where
+from .project_scope import recall_where, reviewable_where
 
 
 # Parallelism cue regex: matches user-language signals that work
@@ -132,17 +132,34 @@ def _lesson_reconciliation_candidates() -> list[tuple[str, str, str]]:
     return candidates
 
 
-def _pending_skill_proposals(conn: sqlite3.Connection) -> int:
-    """Pending skill_manage proposals; 0 when the queue is unreadable
-    (children are not authorized to read it)."""
+_LESSON_PROPOSAL_TOOLS = ("lesson_append", "lesson_patch")
+
+
+def _pending_proposal_counts(conn: sqlite3.Connection) -> dict[str, int]:
+    """Pending proposals this session may review, by tool. Empty when the
+    queue is unreadable (children are not authorized to read it)."""
+    where, params = reviewable_where("memory_proposals")
     try:
-        row = conn.execute(
-            "SELECT COUNT(*) FROM memory_proposals "
-            "WHERE status='pending' AND tool_name='skill_manage'"
-        ).fetchone()
+        rows = conn.execute(
+            "SELECT tool_name, COUNT(*) FROM memory_proposals "
+            f"WHERE status='pending' AND {where} GROUP BY tool_name",
+            params,
+        ).fetchall()
     except sqlite3.DatabaseError:
-        return 0
-    return int(row[0] if row else 0)
+        return {}
+    return {str(row[0]): int(row[1]) for row in rows}
+
+
+def _proposal_queue_line(counts: dict[str, int]) -> str:
+    total = sum(counts.values())
+    skills = counts.get("skill_manage", 0)
+    lessons = sum(counts.get(tool, 0) for tool in _LESSON_PROPOSAL_TOOLS)
+    other = total - skills - lessons
+    return (
+        f"memory_proposals pending={total} "
+        f"(skills={skills} lessons={lessons} other={other}; "
+        "review with memory_proposals, apply with memory_proposal_decide)"
+    )
 
 
 def render_brief(conn: sqlite3.Connection, query: str = "", k: int = 6,
@@ -540,15 +557,12 @@ def render_brief(conn: sqlite3.Connection, query: str = "", k: int = 6,
         out.append("")
         out.append(mem_nudge)
 
-    # Skill writes from loops and session agents wait as proposals; surface
-    # the queue so they do not sit unseen.
-    pending_skill_proposals = _pending_skill_proposals(conn)
-    if pending_skill_proposals:
+    # Memory writes from loops and session agents wait as proposals; surface
+    # the whole queue so no kind of proposal sits unseen.
+    pending_proposals = _pending_proposal_counts(conn)
+    if pending_proposals:
         out.append("")
-        out.append(
-            f"skill_proposals pending={pending_skill_proposals} "
-            "(review with memory_proposals, apply with memory_proposal_decide)"
-        )
+        out.append(_proposal_queue_line(pending_proposals))
 
     # ── skill_hint ────────────────────────────────────────────────────────
     # Behavioral nudge: after a rich thread closes, the lessons inside
