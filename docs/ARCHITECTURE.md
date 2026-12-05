@@ -775,8 +775,13 @@ moving the high-water forward; `force=True` bypasses this due gate.
   the validator prompt, then spawns one child behind `dialectic-validator.lock`
   plus the running validator-task check. Spawn failures release the just-claimed
   rows; parent crashes leave them under the normal stale-claim lease requeue.
-  Every requeue (stale lease TTL or a child that finished without resolving its
-  rows) increments the observation's `requeue_count`; once it reaches
+  A validator child cannot mark observations itself, so the host settles the
+  batch when the task ends: a clean exit marks every leased row processed
+  (`batch_settled` pass event), a failed task requeues them. The miner and the
+  validator read their input with the learning-loop scope predicate, so dialog
+  and observations that ingest could not tie to a project are included.
+  Every requeue (stale lease TTL or a failed child) increments the
+  observation's `requeue_count`; once it reaches
   `THREADKEEPER_DIALECTIC_OBS_MAX_REQUEUES` (default 3, 0 = uncapped) the row is
   terminally skipped as poison (`poison_skip` pass event) instead of respawning
   a fresh child against the same unresolvable batch every interval.

@@ -34,7 +34,7 @@ from .db import get_db
 from .helpers import daemon_sleep, single_flight_lock
 from . import daemon_state, identity
 from .identity import _ensure_session
-from .project_scope import recall_where
+from .project_scope import learning_input_where
 
 logger = logging.getLogger(__name__)
 
@@ -70,9 +70,8 @@ coherent cluster of them) choose exactly one action:
   5. (write nothing) -- the observation is chit-chat / noise / a one-off with no
      durable signal about who the user is.
 
-Then ALWAYS call dialectic_observation_resolve(id=<obs id>, note='...') for
-every observation you processed (including ones you deliberately skipped), so
-it is never re-interpreted.
+Every observation in this batch is marked processed when you finish, so
+handle each one now: none of them is shown to you again.
 
 WEIGHT (the `weight` arg, base trust in [0,1]; an automatic 0.5 review-fork
 discount is applied on top): use ~1.0 for an explicit user STATEMENT of
@@ -374,30 +373,64 @@ def _release_stale_claims(conn: sqlite3.Connection, now: int) -> int:
     return len(ids)
 
 
-def _release_finished_claims(conn: sqlite3.Connection, now: int) -> int:
-    """Requeue pending observations left behind by completed validator tasks."""
+def _finished_claims(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """Pending observations still claimed by a validator task that has ended."""
     try:
-        rows = conn.execute(
-            "SELECT o.id, o.claimed_by_task "
+        return conn.execute(
+            "SELECT o.id, o.claimed_by_task, t.return_code "
             "FROM dialectic_observations o "
             "JOIN tasks t ON t.id = o.claimed_by_task "
             "WHERE o.status='pending' AND o.claimed_by_task IS NOT NULL "
             "AND t.ended_at IS NOT NULL"
         ).fetchall()
     except sqlite3.OperationalError:
-        return 0
-    if not rows:
-        return 0
-    ids = [int(r["id"]) for r in rows]
-    task_count = len({str(r["claimed_by_task"]) for r in rows})
+        return []
+
+
+def _task_count(rows: list[sqlite3.Row]) -> int:
+    return len({str(r["claimed_by_task"]) for r in rows})
+
+
+def _settle_interpreted(conn: sqlite3.Connection, rows: list[sqlite3.Row],
+                        now: int) -> None:
+    conn.executemany(
+        "UPDATE dialectic_observations SET status='processed', processed_at=?, "
+        "claimed_at=NULL, claimed_by_task=NULL WHERE id=?",
+        [(now, int(r["id"])) for r in rows],
+    )
+    _record_pass(conn, now,
+                 f"batch_settled n={len(rows)} tasks={_task_count(rows)}")
+
+
+def _requeue_abandoned(conn: sqlite3.Connection, rows: list[sqlite3.Row],
+                       now: int) -> None:
     conn.executemany(
         "UPDATE dialectic_observations SET claimed_at=NULL, "
         "claimed_by_task=NULL, requeue_count=requeue_count+1 "
         "WHERE id=?",
-        [(oid,) for oid in ids],
+        [(int(r["id"]),) for r in rows],
     )
-    _record_pass(conn, now, f"claim_requeue_finished n={len(ids)} tasks={task_count}")
-    return len(ids)
+    _record_pass(
+        conn, now,
+        f"claim_requeue_finished n={len(rows)} tasks={_task_count(rows)}",
+    )
+
+
+def _release_finished_claims(conn: sqlite3.Connection, now: int) -> int:
+    """Close out the batches of validator tasks that have ended.
+
+    A validator child has no capability to mark an observation itself, so the
+    host settles its batch. A child that exited cleanly interpreted every row
+    it was shown, so those rows are processed. The rows of a failed child go
+    back to the queue."""
+    rows = _finished_claims(conn)
+    interpreted = [r for r in rows if r["return_code"] == 0]
+    abandoned = [r for r in rows if r["return_code"] != 0]
+    if interpreted:
+        _settle_interpreted(conn, interpreted, now)
+    if abandoned:
+        _requeue_abandoned(conn, abandoned, now)
+    return len(rows)
 
 
 def _oldest_pending_ts(conn: sqlite3.Connection, stale_cutoff: int) -> int:
@@ -418,7 +451,9 @@ def _collect_pending(conn: sqlite3.Connection) -> tuple[str, int, int, list[int]
     now = int(time.time())
     stale_cutoff = now - 30 * 86400
     limit = max(1, int(DIALECTIC_VALIDATE_BATCH_SIZE or 1))
-    observation_scope, observation_params = recall_where("dialectic_observations")
+    observation_scope, observation_params = learning_input_where(
+        "dialectic_observations"
+    )
     try:
         rows = conn.execute(
             "SELECT id, dialog_uuid, user_quote, context, source_cid, created_at "
@@ -582,8 +617,7 @@ def _spawn_validator_child(prompt: str, task_id: str) -> str:
             "mcp__thread-keeper__dialectic_claim,"
             "mcp__thread-keeper__dialectic_evidence,"
             "mcp__thread-keeper__dialectic_supersede,"
-            "mcp__thread-keeper__dialectic_review,"
-            "mcp__thread-keeper__dialectic_observation_resolve"
+            "mcp__thread-keeper__dialectic_review"
         ),
         task_id_override=task_id,
     )

@@ -19,7 +19,7 @@ from .db import get_db
 from .helpers import daemon_sleep, resolve_ingest_watermark
 from . import daemon_state, identity
 from .identity import _ensure_session, _emit
-from .project_scope import recall_where
+from .project_scope import learning_input_where
 
 logger = logging.getLogger(__name__)
 
@@ -365,7 +365,7 @@ def run_mine_pass(force: bool = False, *, scheduled: bool = False) -> str:
     from .harvest import harvest_exclusion_cte
 
     exclusion_cte, exclusion_params = harvest_exclusion_cte()
-    dialog_scope, dialog_scope_params = recall_where("dialog_messages")
+    dialog_scope, dialog_scope_params = learning_input_where("dialog_messages")
 
     rows = conn.execute(
         exclusion_cte +

@@ -17,6 +17,15 @@ version bumps follow semver per the policy in
   a whole interval.** After a not-due check these loops slept one full
   interval, so a weekly review could run up to a week late after each
   restart. They now sleep only until the pass falls due.
+- **Fixed: the user model learns from dialog that has no project.** The
+  dialectic miner and validator read their input with the recall filter, which
+  hides every row ingest could not tie to a repository, so almost no user
+  reply reached the model. Both now read every scope, like the extract and
+  shadow loops.
+- **Fixed: a finished validator batch is closed by the host.** A validator
+  child may not mark observations processed, so each batch was requeued three
+  times and then dropped. A clean exit now marks the batch processed and a
+  failed task requeues it.
 - **Changed: CI and release workflows pin every action to a commit.** The
   workflows referred to actions by tag or branch, which their owners can
   move. Each reference is now a full commit SHA with the version in a

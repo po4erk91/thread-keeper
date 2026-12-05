@@ -134,7 +134,7 @@ def test_spawn_validator_child_uses_restricted_spawn_kwargs(tmp_path, monkeypatc
     allowed = captured["extra_allowed_tools"]
     assert "dialectic_claim" in allowed
     assert "dialectic_evidence" in allowed
-    assert "dialectic_observation_resolve" in allowed
+    assert "dialectic_observation_resolve" not in allowed
     assert "Bash" not in allowed
 
 
@@ -615,7 +615,7 @@ def test_finished_task_claims_are_requeued(tmp_path, monkeypatch):
     conn.execute(
         "INSERT INTO tasks (id, pid, parent_cid, spawned_cid, cwd, prompt, "
         "started_at, ended_at, return_code) VALUES "
-        "('tk_done', 123, 'p', 'c', '/x', ?, ?, ?, 0)",
+        "('tk_done', 123, 'p', 'c', '/x', ?, ?, ?, 1)",
         (
             "You are a DIALECTIC VALIDATOR for thread-keeper's user model.",
             now - 120,
@@ -775,7 +775,7 @@ def test_requeued_claims_increment_requeue_count(tmp_path, monkeypatch):
     conn.execute(
         "INSERT INTO tasks (id, pid, parent_cid, spawned_cid, cwd, prompt, "
         "started_at, ended_at, return_code) VALUES "
-        "('tk_done', 123, 'p', 'c', '/x', ?, ?, ?, 0)",
+        "('tk_done', 123, 'p', 'c', '/x', ?, ?, ?, 1)",
         (
             "You are a DIALECTIC VALIDATOR for thread-keeper's user model.",
             now - 120,
@@ -863,3 +863,94 @@ def test_below_threshold_fresh_buffer_waits(tmp_path, monkeypatch):
 
     assert out == "below_threshold n=1"
     assert not captured
+
+
+# ── scope: the validator is a learning loop and reads every scope ───────
+
+def test_pending_observations_of_every_scope_are_collected(tmp_path, monkeypatch):
+    pkg = _bootstrap(tmp_path, monkeypatch, min_n="1", batch_size="10")
+    conn = pkg["db"].get_db()
+    _seed_obs(conn, "я всегда хочу короткие ответы без воды")
+    _seed_obs(conn, "никогда не коммить без моего подтверждения")
+    conn.execute(
+        "UPDATE dialectic_observations SET memory_scope='project', "
+        "project_id='prj_aaaaaaaaaaaaaaaaaaaa' WHERE user_quote LIKE 'я всегда%'"
+    )
+    conn.execute(
+        "UPDATE dialectic_observations SET memory_scope='unresolved' "
+        "WHERE user_quote LIKE 'никогда%'"
+    )
+    conn.commit()
+
+    _, _, total_pending, _ = pkg["dialectic_validator"]._collect_pending(conn)
+
+    assert total_pending == 2
+
+
+# ── a finished child cannot mark observations itself: the host settles ──
+
+def _claim_for_finished_task(conn, return_code):
+    now = int(time.time())
+    conn.execute(
+        "UPDATE dialectic_observations SET claimed_at=?, claimed_by_task='tk_done'",
+        (now - 60,),
+    )
+    conn.execute(
+        "INSERT INTO tasks (id, pid, parent_cid, spawned_cid, cwd, prompt, "
+        "started_at, ended_at, return_code) VALUES "
+        "('tk_done', 123, 'p', 'c', '/x', ?, ?, ?, ?)",
+        (
+            "You are a DIALECTIC VALIDATOR for thread-keeper's user model.",
+            now - 120,
+            now - 30,
+            return_code,
+        ),
+    )
+    conn.commit()
+    return now
+
+
+def test_batch_of_a_successful_child_is_marked_processed(tmp_path, monkeypatch):
+    pkg = _bootstrap(tmp_path, monkeypatch, min_n="1", batch_size="3")
+    conn = pkg["db"].get_db()
+    _seed_obs(conn, "наблюдение, которое агент уже разобрал", age_s=60)
+    now = _claim_for_finished_task(conn, return_code=0)
+
+    settled = pkg["dialectic_validator"]._release_finished_claims(conn, now)
+
+    row = conn.execute(
+        "SELECT status, processed_at, claimed_by_task, requeue_count "
+        "FROM dialectic_observations"
+    ).fetchone()
+    assert settled == 1
+    assert row["status"] == "processed"
+    assert row["processed_at"] == now
+    assert row["claimed_by_task"] is None
+    assert row["requeue_count"] == 0
+
+
+def test_batch_of_a_failed_child_is_requeued(tmp_path, monkeypatch):
+    pkg = _bootstrap(tmp_path, monkeypatch, min_n="1", batch_size="3")
+    conn = pkg["db"].get_db()
+    _seed_obs(conn, "наблюдение, на котором агент упал", age_s=60)
+    now = _claim_for_finished_task(conn, return_code=1)
+
+    released = pkg["dialectic_validator"]._release_finished_claims(conn, now)
+
+    row = conn.execute(
+        "SELECT status, claimed_by_task, requeue_count FROM dialectic_observations"
+    ).fetchone()
+    assert released == 1
+    assert row["status"] == "pending"
+    assert row["claimed_by_task"] is None
+    assert row["requeue_count"] == 1
+
+
+def test_validator_child_is_not_told_to_call_a_tool_it_is_denied(
+    tmp_path, monkeypatch,
+):
+    pkg = _bootstrap(tmp_path, monkeypatch)
+
+    prompt = pkg["dialectic_validator"].DIALECTIC_VALIDATOR_PROMPT
+
+    assert "dialectic_observation_resolve" not in prompt

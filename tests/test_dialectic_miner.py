@@ -362,3 +362,23 @@ def test_excludes_native_agent_parent_lineage(tmp_path, monkeypatch):
     assert [(r["source_cid"], r["user_quote"]) for r in rows] == [
         ("real-sess", "I prefer compact final summaries with no filler.")
     ]
+
+
+def test_user_dialog_not_tied_to_a_project_is_mined(tmp_path, monkeypatch):
+    """Ingest can tie only a few transcripts to a repository, so most of the
+    user's dialog is stored unresolved. The miner is a learning loop in the
+    owner's own process and must read it, like extract and shadow review."""
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    conn = pkg["db"].get_db()
+    now = int(time.time())
+    _seed(conn, "user", "всегда отвечай коротко и по делу", now - 40)
+    conn.execute("UPDATE dialog_messages SET memory_scope='unresolved'")
+    conn.commit()
+
+    out = pkg["dialectic_miner"].run_mine_pass(force=True)
+
+    assert "captured=1" in out
+    scope = conn.execute(
+        "SELECT memory_scope FROM dialectic_observations"
+    ).fetchone()["memory_scope"]
+    assert scope == "unresolved"
