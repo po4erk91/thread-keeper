@@ -32,7 +32,7 @@ import threading
 import time
 from pathlib import Path
 
-from .config import PROBE_INTERVAL_S, PROBE_COOLDOWN_S, TASK_LOG_DIR
+from .config import PROBE_INTERVAL_S, PROBE_COOLDOWN_S
 from .db import get_db
 from . import daemon_state, identity
 from .identity import _detect_self_cid
@@ -52,8 +52,13 @@ PROBE_PROMPT_PREFIX = "You are a PROBE RUNNER"
 
 
 def _answer_dir() -> Path:
-    d = TASK_LOG_DIR / "probe-answers"
-    return ensure_task_spool_dir(d)
+    """Where a probe child leaves its answer.
+
+    It sits inside the background workspace because that is the one directory
+    every CLI's child may write: a sandboxed child is refused anywhere else,
+    and a probe whose answer never arrives is spawned again on every pass."""
+    from . import config
+    return ensure_task_spool_dir(config.BACKGROUND_WORKSPACE_DIR / "probe-answers")
 
 
 def _last_probe_ts(conn: sqlite3.Connection) -> int:
@@ -191,7 +196,8 @@ def _spawn_probe_child(probe: sqlite3.Row) -> str:
         f"{PROBE_PROMPT_PREFIX} for category '{probe['category']}'.\n\n"
         "Attempt the TASK below as accurately as you can. Then write ONLY "
         "your final answer — no preamble, no explanation, no markdown "
-        f"fences — to this exact file using the Write tool:\n"
+        "fences — to this exact file, with your file-writing tool or a "
+        "shell redirect:\n"
         f"  {answer_path}\n\n"
         "The file's entire contents must be just the answer the task asks "
         "for. Do not write anything else anywhere.\n\n"

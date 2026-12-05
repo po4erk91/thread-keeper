@@ -769,7 +769,8 @@ moving the high-water forward; `force=True` bypasses this due gate.
   finished probe answers, then spawns at most one due objective probe runner
   behind `probe-daemon.lock` plus the running probe-child check. A busy lock
   reports `probe_child_running ... (single-flight lock)` and never blocks a
-  daemon tick.
+  daemon tick. The child writes its answer to a file in the background
+  workspace, the one directory a sandboxed child of any CLI may write.
 - **dialectic_validator** — once per `DIALECTIC_VALIDATE_INTERVAL_S` (default
   0 = off) leases a concrete batch of `dialectic_observations` before building
   the validator prompt, then spawns one child behind `dialectic-validator.lock`

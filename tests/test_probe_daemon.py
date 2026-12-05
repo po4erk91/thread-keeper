@@ -312,3 +312,38 @@ def test_finished_probe_pass_waits_a_whole_interval(tmp_path, monkeypatch):
     pkg = _bootstrap(tmp_path, monkeypatch, interval=str(day))
 
     assert pkg["pd"]._wait_after_pass("graded=0 no_due") == day
+
+
+# ── answer file location: every CLI's child must be able to write it ───
+
+def test_answer_file_lives_in_the_workspace_every_child_may_write(
+    tmp_path, monkeypatch,
+):
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    from threadkeeper import config
+
+    answer_dir = pkg["pd"]._answer_dir()
+
+    assert answer_dir.parent == config.BACKGROUND_WORKSPACE_DIR
+    assert answer_dir.is_dir()
+
+
+def test_probe_prompt_does_not_tie_the_answer_to_one_cli_tool(
+    tmp_path, monkeypatch,
+):
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    conn = pkg["db"].get_db()
+    _add_probe(conn, "P030", "date_arithmetic", grader="regex", pattern="42")
+    calls = {}
+
+    def _fake_spawn(**kw):
+        calls.update(kw)
+        return "ok task=tk_probe pid=4242 child_cid=deadbeef parent_cid=- perm=auto mode=headless"
+
+    import threadkeeper.tools.spawn as spawn_mod
+    monkeypatch.setattr(spawn_mod, "spawn", _fake_spawn)
+
+    pkg["pd"].run_probe_pass(force=True)
+
+    assert str(pkg["pd"]._answer_dir()) in calls["prompt"]
+    assert "using the Write tool" not in calls["prompt"]
