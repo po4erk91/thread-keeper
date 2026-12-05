@@ -8,6 +8,26 @@ question. Below is the current work and the history behind it.
 
 ---
 
+## 2026-12-05 reviewer audit
+
+**Review current code before filing findings ([#128 follow-up](https://github.com/po4erk91/thread-keeper/issues/128#issuecomment-7437700618)).**
+People relying on the roadmap audit can receive findings about code that has
+already changed. The managed repository stays at its provisioning pin, and a
+reviewer worktree starts there. The reviewer prompt asks for code/doc reads
+before it asks for current-main preparation; that preparation is part of the
+optional roadmap PR output. An audit that needs no docs branch can therefore
+keep reading the old snapshot.
+
+A paired disposable Git probe called the real worktree planning and creation
+helpers. The resulting worktree read the old synthetic file; selecting the
+existing remote-main ref made the control read the newer file. The probe
+launched no model worker and made no external request. Prepare and verify the
+isolated audit snapshot at the fetched configured base before any audit reads
+or issue filing, including passes that need no documentation change. Report
+preparation failures without silently using the old snapshot. Preserve the
+provisioning pin, operator-owned checkout safety, and existing roadmap PR reuse.
+Cover successful preparation and failure with a disposable Git fixture.
+
 ## 2026-12-04 roadmap status
 
 This is the current status of the work below. Earlier dated audits retain the
