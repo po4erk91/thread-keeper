@@ -30,6 +30,10 @@ version bumps follow semver per the policy in
   sat outside the directory a sandboxed child may write, so a probe routed to
   such a CLI was never graded and ran again on every pass. The file now lives
   in the background workspace.
+- **Fixed: stale Curator reports no longer block the applier.** The applier
+  replayed the oldest endorsed pass first and applied nothing from it. Only
+  the newest endorsed pass is eligible now, and Curator reports take turns
+  with promoted suggestions.
 - **Changed: CI and release workflows pin every action to a commit.** The
   workflows referred to actions by tag or branch, which their owners can
   move. Each reference is now a full commit SHA with the version in a

@@ -1898,7 +1898,11 @@ def _latest_complete_curator_report(
 def _manifest_pending_curator_reports(
     conn: sqlite3.Connection,
 ) -> list[Path] | None:
-    """All eligible reports from the oldest endorsed pass with a backlog.
+    """All eligible reports of the newest endorsed pass.
+
+    An older pass audited an inventory that has since changed, so its
+    unapplied reports are superseded: replaying them applies nothing and keeps
+    newer advice waiting behind them.
 
     ``None`` means this database predates the durable Curator manifest and
     keeps the legacy single-report compatibility path.  An empty list means
@@ -1912,10 +1916,7 @@ def _manifest_pending_curator_reports(
             return None
         current = conn.execute(
             "SELECT p.pass_id FROM curator_passes p WHERE p.endorsed_at IS NOT NULL "
-            "AND EXISTS (SELECT 1 FROM curator_batches b "
-            "WHERE b.pass_id=p.pass_id AND b.state='complete' "
-            "AND b.apply_state='unapplied') "
-            "ORDER BY p.endorsed_at ASC LIMIT 1"
+            "ORDER BY p.endorsed_at DESC, p.created_at DESC LIMIT 1"
         ).fetchone()
     except sqlite3.OperationalError:
         return None
@@ -4731,6 +4732,42 @@ def _record_transient_apply_pass(conn: sqlite3.Connection,
     _record_apply_pass(conn, _last_apply_ts(conn), outcome)
 
 
+_CURATOR_REPORT_PASS_PREFIX = "curator_report="
+_SUGGESTION_PASS_PREFIX = "id="
+
+
+def _last_maintenance_pass_was_a_report(conn: sqlite3.Connection) -> bool:
+    """Whether the newest dispatched maintenance pass applied a Curator report
+    rather than a promoted suggestion."""
+    try:
+        rows = conn.execute(
+            "SELECT summary FROM events WHERE kind='evolve_apply_pass' "
+            "ORDER BY id DESC LIMIT 200"
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return False
+    for row in rows:
+        summary = str(row["summary"] or "")
+        if _apply_pass_outcome(summary) != _APPLY_PASS_DISPATCHED:
+            continue
+        if summary.startswith(_CURATOR_REPORT_PASS_PREFIX):
+            return True
+        if summary.startswith(_SUGGESTION_PASS_PREFIX):
+            return False
+    return False
+
+
+def _report_takes_this_turn(conn: sqlite3.Connection, reports: list[Path],
+                            promoted: list[sqlite3.Row]) -> bool:
+    """Curator reports and promoted suggestions take turns.
+
+    One Curator pass can leave dozens of reports, so a fixed report-first
+    order would keep every promoted suggestion waiting behind them."""
+    if not reports or not promoted:
+        return bool(reports)
+    return not _last_maintenance_pass_was_a_report(conn)
+
+
 def _record_apply_outcome(conn: sqlite3.Connection, ts: int,
                           outcome: str) -> str:
     """Persist one pass using the applier's dispatch/empty/transient contract."""
@@ -4839,13 +4876,15 @@ def run_evolve_apply_pass(force: bool = False) -> str:
         issue_err = out
 
     reports = _pending_curator_reports(conn)
-    if reports:
+    pending = _promoted_unapplied(conn)
+    if _report_takes_this_turn(conn, reports, pending):
         report = reports[0]
         out = apply_curator_report(str(report))
-        _record_apply_outcome(conn, now_t, f"curator_report={report.name} {out}")
+        _record_apply_outcome(
+            conn, now_t, f"{_CURATOR_REPORT_PASS_PREFIX}{report.name} {out}"
+        )
         return out
 
-    pending = _promoted_unapplied(conn)
     if not pending:
         if label_skipped and not issue_err:
             out = (_format_label_skip(label_skipped)
@@ -4867,7 +4906,9 @@ def run_evolve_apply_pass(force: bool = False) -> str:
 
     top = pending[0]
     out = apply_evolve(top["id"])
-    _record_apply_outcome(conn, now_t, f"id={top['id']} {out}")
+    _record_apply_outcome(
+        conn, now_t, f"{_SUGGESTION_PASS_PREFIX}{top['id']} {out}"
+    )
     return out
 
 

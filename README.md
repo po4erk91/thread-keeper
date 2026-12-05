@@ -1350,7 +1350,10 @@ or `skill_manage(action='restore', name=...)`. Trash retention is bounded by
 trash writes. Advisory mode does not write snapshots. The existing Evolve
 applier is
 also the Curator apply worker: after the roadmap issue queue is empty, it
-enumerates every complete, unapplied report in the oldest endorsed Curator pass
+takes turns between Curator reports and promoted suggestions, so a long report
+queue cannot starve the suggestions. For reports it
+enumerates every complete, unapplied report in the newest endorsed Curator pass;
+the unapplied reports of older passes are superseded and never replayed
 (`CURATOR_PASS_COMPLETE` as a separate final line) whose path and current SHA-256 match an unapplied
 `curator_report_provenance` event, then spawns an `evolve_applier` child to
 apply only safe, still-current memory

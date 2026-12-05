@@ -4699,3 +4699,102 @@ def test_abandoned_wip_ignores_non_applier_branch(tmp_path, monkeypatch):
 
     assert recovered is False
     assert reason == "abandoned_wip_non_applier_branch=feature/operator-work"
+
+
+# ── stale Curator passes and the turn-taking between maintenance queues ──
+
+def _endorsed_pass_with_reports(pkg, conn, pass_id, endorsed_at, batch_count):
+    conn.execute(
+        "INSERT INTO curator_passes "
+        "(pass_id, inventory_fingerprint, expected_batches, mode, "
+        "audit_manifest_path, created_at, updated_at, completed_at, endorsed_at) "
+        "VALUES (?, 'a', ?, 'advisory', '/tmp/audit.json', ?, ?, ?, ?)",
+        (pass_id, batch_count, endorsed_at, endorsed_at, endorsed_at, endorsed_at),
+    )
+    conn.commit()
+    reports = [
+        _write_report(
+            pkg, name=f"REPORT-{pass_id}-batch-{index:03d}-of-{batch_count:03d}.md",
+        )
+        for index in range(1, batch_count + 1)
+    ]
+    for index, report in enumerate(reports, start=1):
+        conn.execute(
+            "INSERT INTO curator_batches "
+            "(pass_id, batch_index, report_name, state, completed_at, "
+            "provenance_sha256) VALUES (?, ?, ?, 'complete', ?, ?)",
+            (
+                pass_id, index, report.name, endorsed_at,
+                pkg["ea"].curator_report_sha256(report.read_text()),
+            ),
+        )
+    conn.commit()
+    return reports
+
+
+def test_only_the_newest_endorsed_curator_pass_has_pending_reports(
+    tmp_path, monkeypatch,
+):
+    """An older pass audited an inventory that has since changed. Replaying
+    its reports applies nothing and keeps newer advice waiting behind it."""
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    conn = pkg["db"].get_db()
+    now = int(time.time())
+    _endorsed_pass_with_reports(pkg, conn, "older-pass", now - 86400, 2)
+    newest = _endorsed_pass_with_reports(pkg, conn, "newest-pass", now, 1)
+
+    assert pkg["ea"]._pending_curator_reports(conn) == newest
+
+
+def test_superseded_curator_reports_stay_out_once_the_newest_pass_is_applied(
+    tmp_path, monkeypatch,
+):
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    conn = pkg["db"].get_db()
+    now = int(time.time())
+    _endorsed_pass_with_reports(pkg, conn, "older-pass", now - 86400, 2)
+    newest = _endorsed_pass_with_reports(pkg, conn, "newest-pass", now, 1)
+    digest = pkg["ea"].curator_report_sha256(newest[0].read_text())
+    assert pkg["ea"].mark_curator_report_applied(
+        conn, str(newest[0]), digest, "handled",
+    ).endswith("applied=1")
+
+    assert pkg["ea"]._pending_curator_reports(conn) == []
+
+
+def test_promoted_suggestion_takes_the_turn_after_a_curator_report(
+    tmp_path, monkeypatch,
+):
+    """A Curator pass can leave dozens of reports. Without turn-taking the
+    promoted suggestions behind them never run."""
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    conn = pkg["db"].get_db()
+    _add_evolve(conn, "older promoted code change", status="promoted",
+                created_at=1000)
+    report = _write_report(pkg)
+    calls = {}
+    _mock_spawn(monkeypatch, calls)
+
+    first = pkg["ea"].run_evolve_apply_pass(force=True)
+    second = pkg["ea"].run_evolve_apply_pass(force=True)
+
+    assert f"curator_report={report.name}" in first
+    assert "older promoted code change" in calls["prompt"], second
+
+
+def test_curator_report_takes_the_turn_after_a_promoted_suggestion(
+    tmp_path, monkeypatch,
+):
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    conn = pkg["db"].get_db()
+    _add_evolve(conn, "first promoted change", status="promoted", created_at=1000)
+    _add_evolve(conn, "second promoted change", status="promoted", created_at=2000)
+    report = _write_report(pkg)
+    calls = {}
+    _mock_spawn(monkeypatch, calls)
+
+    pkg["ea"].run_evolve_apply_pass(force=True)
+    pkg["ea"].run_evolve_apply_pass(force=True)
+    third = pkg["ea"].run_evolve_apply_pass(force=True)
+
+    assert f"curator_report={report.name}" in third
