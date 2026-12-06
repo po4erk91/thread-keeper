@@ -8,6 +8,32 @@ question. Below is the current work and the history behind it.
 
 ---
 
+## 2026-12-06 reviewer audit
+
+**Bound failed promoted-suggestion retries ([#365 follow-up](https://github.com/po4erk91/thread-keeper/issues/365#issuecomment-7453256131)).**
+
+People keeping improvement ideas in the promoted suggestion queue can pay for
+the same failed work on each scheduled pass while later ideas keep waiting.
+The automatic applier selects the oldest promoted, unapplied suggestion. A
+child that fails without recording PR completion leaves that item first in
+line, including when its requested change cannot fit the legacy worker's
+brief-renderer-only scope. The GitHub-issue retry guard from #82 is implemented;
+this lane has no per-suggestion attempt count, cooldown, or stop state.
+
+A disposable probe seeded two synthetic suggestions, intercepted worker
+launches, and advanced the clock beyond the apply interval after each failed
+child. Five normal passes selected the first item five times and never reached
+the second. Recording successful completion exposed the second item in the
+control. The probe launched no model worker and sent no GitHub request.
+
+Extend the existing retry work with durable per-suggestion attempts, a bounded
+cooldown and stop limit, safe failure status, and deliberate manual retry.
+Allow later ready suggestions to proceed while an earlier one waits for review.
+Keep launch refusals separate from finished attempts, preserve the worker's edit
+scope, and require PR completion before marking work applied. Cover terminal
+task reconciliation, a clean exit without completion, restart, later-item
+progress, admission refusal, and successful completion in focused tests.
+
 ## 2026-12-05 reviewer audit
 
 **Review current code before filing findings ([#128 follow-up](https://github.com/po4erk91/thread-keeper/issues/128#issuecomment-7437700618)).**
