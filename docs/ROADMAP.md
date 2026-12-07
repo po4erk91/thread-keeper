@@ -8,6 +8,34 @@ question. Below is the current work and the history behind it.
 
 ---
 
+## 2026-12-07 reviewer audit
+
+**Keep superseded Curator reports retired after cleanup
+([#349 follow-up](https://github.com/po4erk91/thread-keeper/issues/349#issuecomment-7475936661)).**
+
+People who enable audit cleanup can keep obsolete memory snapshots
+indefinitely. With age-only retention, advice replaced by a newer audit can
+also return to the automatic queue after the newer audit is deleted. The
+applier selects the newest endorsed pass, but leaves older batches marked
+unapplied. Retention protects those batches, and deleting the newer pass loses
+the evidence that kept the old reports out of the queue.
+
+A disposable synthetic probe selected only the newer report, marked it
+applied, and confirmed an empty queue. The two older reports and 4,800
+characters of frozen batch text remained. With a one-day retention window and
+count protection disabled, two later cleanup passes removed the newer pass;
+both older reports then became selectable again. The probe did not exercise
+the default count protection, launch a model worker, or send an external
+request.
+
+Record supersession separately from successful application, share that outcome
+between selection and cleanup, and preserve enough ordering evidence after
+newer pass records expire. Let obsolete bodies follow the configured retention
+window while protecting current pending work, active workers, retryable passes,
+and recovery material. Cover age-only and combined age/count policies,
+completion, cleanup, and restart in one cross-path regression. Keep the existing
+safe file boundaries, dry-run behavior, and deletion retries.
+
 ## 2026-12-06 reviewer audit
 
 **Bound failed promoted-suggestion retries ([#365 follow-up](https://github.com/po4erk91/thread-keeper/issues/365#issuecomment-7453256131)).**
