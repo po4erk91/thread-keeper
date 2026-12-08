@@ -8,6 +8,36 @@ question. Below is the current work and the history behind it.
 
 ---
 
+## 2026-12-08 reviewer audit
+
+**Preserve approved access during timeout recovery
+([#355 follow-up](https://github.com/po4erk91/thread-keeper/issues/355#issuecomment-7503806816)).**
+
+People expecting a timed-out worker to continue its assignment can receive a
+replacement that cannot finish or has broader tool access. Recovery restores
+the task's role but rebuilds only part of its approved launch policy. The
+documented read-only retry default correctly blocks durable writes, including
+the completion record required by an approved writer's assignment.
+
+A disposable probe used the real launch and authorization paths while
+intercepting process creation. An approved maintenance writer recorded
+completion, but its continuation received read-only memory access and the same
+completion tool refused it. A research continuation regained memory-search
+preapproval that its initial launch excluded. Its new identity also failed the
+pending digest's owner check. This verifies launch configuration and local
+authorization, not data export or a production incident. Eight existing focused
+launch, ownership, and watchdog tests passed without covering this combined
+recovery path.
+
+Recover the verified access, namespace, effective tool restriction, and pending
+handoff ownership for each continuation. Issue fresh child credentials, refuse
+the previous writer after ownership transfers, and retain read-only and proposal
+limits. Missing or inconsistent authority must refuse a retry before a worker
+starts. Cover real completion and handoff calls, old-owner rejection, accepted
+handoff replay, and Curator pass/batch/snapshot binding with intercepted launches.
+Keep timeout verdicts, retry caps, and admission checks. This extends the existing
+research boundary and task-grant work in #263, #366, and #385.
+
 ## 2026-12-07 reviewer audit
 
 **Keep superseded Curator reports retired after cleanup
