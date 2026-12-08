@@ -38,6 +38,30 @@ handoff replay, and Curator pass/batch/snapshot binding with intercepted launche
 Keep timeout verdicts, retry caps, and admission checks. This extends the existing
 research boundary and task-grant work in #263, #366, and #385.
 
+**Keep forgotten proposals from restoring erased text
+([#104 follow-up](https://github.com/po4erk91/thread-keeper/issues/104#issuecomment-7530664595)).**
+
+People who forget a session can still find the same text waiting for memory
+review. Approving that old proposal can restore it to active memory. The
+proposal queue added by #385 is outside the current erasure plan, even when
+the source conversation and its task are removed.
+
+A disposable probe called the real proposal, forget, and approval tools. It
+removed the synthetic source dialog and task, but the pending proposal kept
+its full arguments. The dry-run report did not count proposals. Approval after
+erasure succeeded and recreated the quote in verbatim memory. Six existing
+focused erasure and proposal-review tests passed without covering this sequence.
+The probe used a temporary database with background daemons disabled and
+launched no worker or external request.
+
+Extend the existing erasure plan to affected proposal arguments and results,
+including decided records. Resolve their source through child/task provenance,
+stop later approval from replaying erased proposals, and coordinate approvals
+already applying and source children still running. Preserve unrelated work and
+keep only bounded, content-free audit metadata where needed. Add the composed
+proposal, erasure, approval, and restart case to #371's lifecycle evaluation,
+with an unrelated-proposal control, and document the proposal-erasure boundary.
+
 ## 2026-12-07 reviewer audit
 
 **Keep superseded Curator reports retired after cleanup
