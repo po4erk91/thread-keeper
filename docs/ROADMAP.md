@@ -11,7 +11,10 @@ question. Below is the current work and the history behind it.
 ## 2026-12-09 reviewer audit
 
 **Report a timeout after its final retry
-([#257 follow-up](https://github.com/po4erk91/thread-keeper/issues/257#issuecomment-7538499881)).**
+([#501](https://github.com/po4erk91/thread-keeper/issues/501)).**
+
+This continues the remaining reporting work from
+[#257's completed notification feature](https://github.com/po4erk91/thread-keeper/issues/257#issuecomment-7538499881).
 
 People who enable background failure notices can miss a worker that stops
 after its last timeout retry. The task leaves running work, but neither a
@@ -37,7 +40,10 @@ retain the current retry limits and redaction.
 ## 2026-12-08 reviewer audit
 
 **Preserve approved access during timeout recovery
-([#355 follow-up](https://github.com/po4erk91/thread-keeper/issues/355#issuecomment-7503806816)).**
+([#502](https://github.com/po4erk91/thread-keeper/issues/502)).**
+
+This covers the recovery gap after
+[#355's completed research privacy fix](https://github.com/po4erk91/thread-keeper/issues/355#issuecomment-7503806816).
 
 People expecting a timed-out worker to continue its assignment can receive a
 replacement that cannot finish or has broader tool access. Recovery restores
@@ -65,7 +71,10 @@ Keep timeout verdicts, retry caps, and admission checks. This extends the existi
 research boundary and task-grant work in #263, #366, and #385.
 
 **Keep forgotten proposals from restoring erased text
-([#104 follow-up](https://github.com/po4erk91/thread-keeper/issues/104#issuecomment-7530664595)).**
+([#503](https://github.com/po4erk91/thread-keeper/issues/503)).**
+
+This extends the selective erasure already delivered in
+[#104](https://github.com/po4erk91/thread-keeper/issues/104#issuecomment-7530664595).
 
 People who forget a session can still find the same text waiting for memory
 review. Approving that old proposal can restore it to active memory. The
