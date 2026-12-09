@@ -1,9 +1,10 @@
 """Stable MCP Skills extension backed by the canonical skill store.
 
-The filesystem mirrors remain the compatibility path for hosts without MCP
-Skills support.  This module is a read-only transport view of the canonical
-``CLAUDE_SKILLS_DIR``: it never records skill usage and never activates a
-skill.  Hosts must still verify a manifest and apply their own approval flow.
+A host receives each skill by one path: a CLI with its own skills folder reads
+the files there, and every other host gets them over MCP.  This module is a
+read-only transport view of the canonical ``CLAUDE_SKILLS_DIR``: it never
+records skill usage and never activates a skill.  Hosts must still verify a
+manifest and apply their own approval flow.
 """
 from __future__ import annotations
 
@@ -208,8 +209,8 @@ def _skill_files(skill_dir: Path, name: str) -> tuple[SkillFile, ...] | None:
 def skill_catalog() -> tuple[SkillEntry, ...]:
     """List valid canonical skills in deterministic URI order.
 
-    Only the canonical root is published.  Mirrored copies are delivery
-    fallbacks for non-supporting hosts and must never become duplicate origins.
+    Only the canonical root is read.  Mirrored copies must never become
+    duplicate origins.
     """
     root = CLAUDE_SKILLS_DIR
     try:
@@ -249,10 +250,28 @@ def skill_catalog() -> tuple[SkillEntry, ...]:
     return tuple(sorted(entries, key=lambda entry: entry.uri))
 
 
+def host_reads_skill_files() -> bool:
+    """True when the CLI that launched this server lists skills from its own folder."""
+    from .adapters import get_adapter
+    from .identity import active_cli
+
+    adapter = get_adapter(active_cli() or "")
+    return adapter is not None and adapter.skills_dir() is not None
+
+
+def published_skills() -> tuple[SkillEntry, ...]:
+    """The skills this server delivers over MCP to the host that launched it.
+
+    A host with its own skills folder already lists every skill from there, so
+    a second copy over MCP would show each skill twice in every session.
+    """
+    return () if host_reads_skill_files() else skill_catalog()
+
+
 def resource_catalog() -> tuple[Resource, ...]:
     """Render published skill files as ordinary MCP resources."""
     resources: list[Resource] = []
-    for entry in skill_catalog():
+    for entry in published_skills():
         for item in entry.files:
             kwargs: dict[str, Any] = {
                 "uri": item.uri,
@@ -274,7 +293,7 @@ def read_skill_resource(uri: str) -> SkillFile:
     parsed = _safe_relative_path(uri)
     if parsed is None:
         raise ResourceNotFoundError(f"Unknown resource: {uri}")
-    for entry in skill_catalog():
+    for entry in published_skills():
         for item in entry.files:
             if item.uri == uri:
                 if warning := review_warning(skill_review_categories(CLAUDE_SKILLS_DIR / entry.name)):
@@ -298,7 +317,7 @@ def _cursor_offset(cursor: str | None, count: int) -> int:
 
 
 async def _list_skills(_ctx: object, params: ListSkillsParams) -> dict[str, Any]:
-    catalog = skill_catalog()
+    catalog = published_skills()
     offset = _cursor_offset(params.cursor, len(catalog))
     page = catalog[offset:offset + SKILL_LIST_PAGE_SIZE]
     next_offset = offset + len(page)
@@ -317,7 +336,7 @@ async def _get_skill(_ctx: object, params: GetSkillParams) -> dict[str, Any]:
     parsed = _safe_relative_path(params.uri)
     if parsed is None or parsed[1] != "SKILL.md":
         raise _invalid_params("uri must identify a served skill SKILL.md")
-    for entry in skill_catalog():
+    for entry in published_skills():
         if entry.uri == params.uri:
             return {
                 "resultType": "complete",

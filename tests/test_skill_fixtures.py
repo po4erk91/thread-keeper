@@ -44,7 +44,9 @@ def test_fixture_create_list_validate_and_mirrors(fresh_mp):
     assert {m["status"] for m in record["mirrors"]} <= {"canonical", "in_sync"}
 
 
-def test_fixture_discovery_routing_and_health_exclude_it(fresh_mp):
+def test_fixture_discovery_routing_and_health_exclude_it(fresh_mp, monkeypatch):
+    # A host with no skills folder of its own: the one that reads MCP skills.
+    monkeypatch.setenv("THREADKEEPER_ACTIVE_CLI", "copilot")
     from threadkeeper.candidate_reviewer import _active_skills_dump
     from threadkeeper.mcp_skills import skill_catalog, resource_catalog
     from threadkeeper.skill_audit import build_skill_audit

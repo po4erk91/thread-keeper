@@ -7,6 +7,11 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+- **Fixed: a skill is no longer listed twice in a session.** The server
+  published the skill library over MCP to hosts that already read it from
+  their own skills folder, so Claude Code showed every skill a second time as
+  `thread-keeper:<name>`. A server launched by Claude Code, Codex or
+  Antigravity now publishes no skills over MCP; other hosts still get them.
 - **Fixed: the reviewer can file new issues again.** The issue gate compared
   a whole new issue text with title-only ledger rows, so most new work was
   refused as a duplicate of an unrelated old issue and ended only in the

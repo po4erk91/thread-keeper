@@ -32,6 +32,19 @@ def _write_skill(pkg, name: str, *, extra_frontmatter: str = ""):
     return skill_dir
 
 
+@pytest.fixture(autouse=True)
+def _host_without_a_skills_folder(monkeypatch):
+    """Serve a host that receives skills only over MCP."""
+    monkeypatch.setenv("THREADKEEPER_ACTIVE_CLI", "copilot")
+
+
+def _serve_host(monkeypatch, cli: str) -> None:
+    from threadkeeper import identity
+
+    monkeypatch.setenv("THREADKEEPER_ACTIVE_CLI", cli)
+    monkeypatch.setattr(identity, "_active_cli", None)
+
+
 def _call_extension(pkg, method: str, params):
     entry = pkg["mcp"]._lowlevel_server._request_handlers[method]
     return asyncio.run(
@@ -185,3 +198,38 @@ def test_skill_delivery_is_side_effect_free_and_filesystem_mirrors_remain_fallba
     assert asyncio.run(fresh_mp["mcp"].read_resource(uri))[0].content.startswith(b"---")
     after = conn.execute("SELECT COUNT(*) AS count FROM events").fetchone()["count"]
     assert after == before
+
+
+@pytest.mark.parametrize("cli", ["claude", "codex", "antigravity"])
+def test_host_with_its_own_skills_folder_gets_no_second_copy_over_mcp(
+    fresh_mp, monkeypatch, cli,
+):
+    from threadkeeper.mcp_skills import GetSkillParams, ListSkillsParams, skill_catalog
+
+    _write_skill(fresh_mp, "listed-once")
+    uri = "skill://thread-keeper/listed-once/SKILL.md"
+    _serve_host(monkeypatch, cli)
+
+    listed = _call_extension(fresh_mp, "skills/list", ListSkillsParams())
+    resources = asyncio.run(fresh_mp["mcp"].list_resources())
+
+    assert [entry.name for entry in skill_catalog()] == ["listed-once"]
+    assert listed["skills"] == []
+    assert not [r for r in resources if str(r.uri).startswith("skill://")]
+    with pytest.raises(MCPError):
+        _call_extension(fresh_mp, "skills/get", GetSkillParams(uri=uri))
+    with pytest.raises(ResourceNotFoundError):
+        asyncio.run(fresh_mp["mcp"].read_resource(uri))
+
+
+def test_host_without_a_skills_folder_still_receives_skills_over_mcp(fresh_mp):
+    from threadkeeper.mcp_skills import ListSkillsParams
+
+    _write_skill(fresh_mp, "only-over-mcp")
+
+    listed = _call_extension(fresh_mp, "skills/list", ListSkillsParams())
+    resources = asyncio.run(fresh_mp["mcp"].list_resources())
+
+    uri = "skill://thread-keeper/only-over-mcp/SKILL.md"
+    assert [entry["uri"] for entry in listed["skills"]] == [uri]
+    assert uri in {str(r.uri) for r in resources}

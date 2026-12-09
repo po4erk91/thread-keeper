@@ -313,9 +313,12 @@ The manifest covers `SKILL.md` and every permitted file below `references/`,
 `sha256:<hex>` digest. Files are individually available through ordinary
 `resources/read`; traversal, undeclared files, and reads over 1 MiB are
 rejected. Hosts should compare both size and digest before using a retrieved
-file. The canonical directory is published once; the existing per-CLI
-filesystem mirrors remain the fallback for clients that do not implement the
-extension.
+file.
+
+A host receives each skill by one path. Claude Code, Codex and Antigravity
+list skills from their own skills folder, so a server they launch publishes no
+skills over MCP; a second copy would show every skill twice in each session.
+Every other host gets the canonical directory through the extension.
 
 Discovery and `resources/read` are delivery only. Reading `SKILL.md` does not
 activate it, approve its tools, record use telemetry, or approve supporting
