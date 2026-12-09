@@ -10,29 +10,11 @@ question. Below is the current work and the history behind it.
 
 ## 2026-12-09 reviewer audit
 
-**Report a timeout after its final retry
-([#257 follow-up](https://github.com/po4erk91/thread-keeper/issues/257#issuecomment-7538499881)).**
-
-People who enable background failure notices can miss a worker that stops
-after its last timeout retry. The task leaves running work, but neither a
-failure notice nor a recent-failure entry explains that it has no continuation.
-Status shows only a timeout count.
-
-A disposable synthetic probe called the real retry decision and failure
-scanners, with worker launches intercepted. Exhausted retries and disabled
-retries each produced a stop event and one timeout count, but no notifier or
-recent-failure result. A refused-launch control appeared in both failure
-views; a successful-continuation control stayed quiet. The probe killed no
-process, launched no worker, and made no external request.
-
-Complete the existing repeated-timeout reporting work by giving timeouts
-without a continuation an explicit terminal outcome. Share that outcome
-between notices and failure history, with a safe reason and the affected
-role. Preserve quiet handling for a successful continuation and work whose
-own loop still manages recovery. Cover retry exhaustion, disabled retries,
-restart, delayed polling, cooldowns, and notification controls in a composed
-watchdog-to-notifier/status regression. Keep status reads observational and
-retain the current retry limits and redaction.
+**Completed in v0.30.5: report a timeout after its final retry
+([#501](https://github.com/po4erk91/thread-keeper/issues/501)).**
+Stopped workers now appear in failure history and are eligible for a notice
+when retry chains are exhausted or disabled. Successful continuations and
+self-managed recovery remain quiet; existing notification controls apply.
 
 ## 2026-12-08 reviewer audit
 

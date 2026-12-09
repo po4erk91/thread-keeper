@@ -1047,9 +1047,8 @@ def _recent_failures(conn, now: int, limit: int = 10) -> list[dict[str, Any]]:
     from . import config
     from .notify import (
         _LOOP_PASS_KINDS,
-        _reason_from_summary,
+        _failure_event,
         _reason_from_task_log,
-        classify_summary,
     )
     from .spawn_budget import SPAWN_TIMEOUT_RETURN_CODE
 
@@ -1096,29 +1095,30 @@ def _recent_failures(conn, now: int, limit: int = 10) -> list[dict[str, Any]]:
     ph = ",".join("?" for _ in _LOOP_PASS_KINDS)
     try:
         erows = conn.execute(
-            f"SELECT id, kind, summary, created_at FROM events "
-            f"WHERE created_at>=? AND kind IN ({ph}) "
-            f"ORDER BY created_at DESC LIMIT ?",
+            f"SELECT e.id, e.kind, e.summary, e.target, e.created_at, t.role, t.prompt "
+            f"FROM events e LEFT JOIN tasks t ON t.id=e.target "
+            f"WHERE e.created_at>=? AND e.kind IN ({ph}) "
+            f"ORDER BY e.created_at DESC LIMIT ?",
             (floor, *_LOOP_PASS_KINDS, int(limit) * 3),
         ).fetchall()
     except Exception:
         erows = []
     for row in erows:
-        summary = row["summary"] or ""
-        if row["kind"] != "spawn_timeout_retry_failed" \
-                and classify_summary(summary) != "failure":
+        failure = _failure_event(row)
+        if failure is None:
             continue
-        loop_kind = row["kind"][:-5] if row["kind"].endswith("_pass") else row["kind"]
-        label = loop_kind.replace("_", " ")
+        label = failure["label"]
         created = int(row["created_at"] or now)
         age_s = max(0, now - created)
         results.append({
             "id": f"failev:{row['id']}",
-            "task_id": "",
+            "task_id": failure.get("task_id", ""),
             "kind": "failure",
+            "role": failure.get("role", ""),
+            "loop_id": failure.get("loop_id", ""),
             "loop_name": label,
             "title": f"{label} could not run",
-            "summary": _reason_from_summary(summary),
+            "summary": failure["reason"],
             "ended_at": created,
             "age_s": age_s,
             "age": fmt_age(age_s),

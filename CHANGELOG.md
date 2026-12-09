@@ -104,6 +104,13 @@ version bumps follow semver per the policy in
   the subcommand, `pr comment`, `pr edit`, `pr review`, `issue edit`, and
   `gh api` fields used to reach GitHub unscrubbed.
 
+## v0.30.5 — 2026-12-09
+
+- **Fixed: stopped workers now appear in failure history.** When a worker
+  times out and its retries are exhausted or disabled, its role and reason
+  are shown and it can trigger a failure notice. Successful continuations and
+  recovery managed by the worker's own loop stay quiet.
+
 ## v0.30.4 — 2026-12-04
 
 - **Clarified deployment and memory access limits (#491).** The architecture

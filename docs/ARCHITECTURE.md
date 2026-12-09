@@ -1707,7 +1707,12 @@ optional 24h spawned-child token and dollar ceilings when
   the watchdog immediately launches a continuation retry unless
   `SPAWN_TIMEOUT_RETRY_LIMIT` is exhausted or disabled; retry rows keep
   `retry_of`, `retry_root`, and `retry_attempt`, while the killed row records
-  `timeout_respawned_as` when spawn succeeds. The retry prompt points at the
+  `timeout_respawned_as` when spawn succeeds. Exhausted or disabled retries
+  emit a durable stopped event; the notifier and recent-failure history share
+  its role and safe reason. Retry launch failures are reported as well.
+  Self-managed recovery and successful continuations stay quiet. Notification
+  toggles, cursor and per-role cooldown still apply; status reads do not write.
+  The retry prompt points at the
   previous task/cid/log and tells the new child to inspect current state,
   preserve completed work, repair partial work, and continue. The kill is
   observable: `mp_dashboard` reports `tasks_timed_out` and `agent_status` reports

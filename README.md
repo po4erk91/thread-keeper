@@ -513,7 +513,10 @@ and is instructed to inspect current workspace state, preserve completed work,
 repair partial work, and continue rather than restart blindly.
 `THREADKEEPER_SPAWN_TIMEOUT_RETRY_LIMIT` (default 3; 0 disables) bounds the
 retry chain, with `THREADKEEPER_SPAWN_TIMEOUT_RETRY_DELAY_S` available for a
-non-zero delay. Timed-out children are surfaced as `tasks_timed_out` in
+non-zero delay. When retries are exhausted or disabled, the stopped task
+appears in recent failures and is eligible for a failure notice. A successful
+continuation and a role whose own loop manages recovery remain quiet.
+Timed-out children are surfaced as `tasks_timed_out` in
 `mp_dashboard` and `timed_out` in `agent_status`. `agent_status` and
 `tk-agent-status` are observation-only and never terminate or respawn a
 child; timeout enforcement and the continuation retry live solely in the
@@ -1744,7 +1747,9 @@ Three detection sources per tick:
 
 1. **Admission failures / terminal timeouts** — a `<loop>_pass` event whose
    summary is a spawn/budget failure (e.g. `token_budget_exceeded`,
-   `claude_cli_not_found`), plus `spawn_timeout_retry_failed`. A budget
+   `claude_cli_not_found`), plus terminal timeout retries that fail to launch,
+   are exhausted, or are disabled. The affected role and safe reason are shown.
+   Self-managed recovery and successful continuations are not terminal. A budget
    refusal names the local cap that refused the child — the spawn memory
    budget or the daily token/cost budget — not the CLI subscription.
 2. **Dead children** — a `tasks` row that ended with a non-zero, non-timeout
