@@ -1417,3 +1417,19 @@ def test_audit_prompt_sends_remaining_work_to_an_issue_not_only_the_roadmap(
 
     assert "The applier reads open issues only." in prompt
 
+
+def test_reviewer_sees_why_the_applier_returned_a_suggestion(tmp_path, monkeypatch):
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    conn = pkg["db"].get_db()
+    conn.execute(
+        "INSERT INTO evolve (suggestion, rationale, applied, status, "
+        "review_reason, created_at) VALUES "
+        "('add a detector', NULL, 0, 'pending', "
+        "'applier declined: already exists', 1)"
+    )
+    conn.commit()
+
+    queue = pkg["ed"]._legacy_queue_text(pkg["ed"]._pending(conn))
+
+    assert "returned by the applier: applier declined: already exists" in queue
+    assert "Never promote it again" in pkg["ed"].EVOLVE_AUDIT_PROMPT

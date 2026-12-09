@@ -178,7 +178,10 @@ Run from the repo root:
     `state_reason` for duplicate review.
   - Review pending legacy evolve suggestions below. For each clear suggestion,
     create or link a GitHub issue; then call evolve_decide(promote|dismiss) only
-    when that helps keep the legacy queue honest.
+    when that helps keep the legacy queue honest. A suggestion marked
+    `returned by the applier` could not be landed as a brief change.
+    Never promote it again: file it as an issue when work remains, or
+    dismiss it with the reason.
 
 OUTPUTS
 -------
@@ -391,7 +394,7 @@ def _pending(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     """Pending suggestions: not applied, not yet triaged."""
     try:
         return conn.execute(
-            "SELECT id, suggestion, rationale FROM evolve "
+            "SELECT id, suggestion, rationale, review_reason FROM evolve "
             "WHERE applied=0 AND COALESCE(status,'pending')='pending' "
             "ORDER BY created_at ASC"
         ).fetchall()
@@ -1470,6 +1473,22 @@ def _spawn_research(repo_root: Path, now_t: int) -> str:
     )
 
 
+def _legacy_queue_entry(row: sqlite3.Row) -> str:
+    entry = f"#{row['id']}: {row['suggestion']}"
+    if row["rationale"]:
+        entry += f"\n    rationale: {row['rationale']}"
+    if "review_reason" in row.keys() and row["review_reason"]:
+        entry += f"\n    returned by the applier: {row['review_reason']}"
+    return entry
+
+
+def _legacy_queue_text(pending: list) -> str:
+    """The pending suggestions as the audit child reads them."""
+    if not pending:
+        return "(none)"
+    return "\n".join(_legacy_queue_entry(row) for row in pending)
+
+
 def _spawn_audit(
     repo_root: Path,
     pending: list,
@@ -1479,14 +1498,7 @@ def _spawn_audit(
     """Phase 2: privileged repo-audit + GitHub-write child. bypassPermissions +
     Bash/Edit/Write but NO web tools; it consumes the phase-1 digest as a fenced
     DATA block it must never execute."""
-    queue = (
-        "\n".join(
-            f"#{r['id']}: {r['suggestion']}"
-            + (f"\n    rationale: {r['rationale']}" if r["rationale"] else "")
-            for r in pending
-        )
-        if pending else "(none)"
-    )
+    queue = _legacy_queue_text(pending)
     roadmap_branch, roadmap_pr_context = _roadmap_doc_pr_context(
         repo_root, int(time.time())
     )

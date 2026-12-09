@@ -4798,3 +4798,84 @@ def test_curator_report_takes_the_turn_after_a_promoted_suggestion(
     third = pkg["ea"].run_evolve_apply_pass(force=True)
 
     assert f"curator_report={report.name}" in third
+
+
+# ── a suggestion the applier cannot land returns to the reviewer ────────
+
+def _finish_attempt(pkg, conn, final_line):
+    """Record the mocked implementer child as finished with one final line."""
+    import threadkeeper.config as cfg
+
+    cfg.TASK_LOG_DIR.mkdir(parents=True, exist_ok=True)
+    (cfg.TASK_LOG_DIR / "tk_ap.log").write_text(
+        "  EVOLVE_APPLY_ABORTED reason=<why>   (could not complete safely).\n"
+        "work log\n" + final_line + "\n",
+        encoding="utf-8",
+    )
+    now = int(time.time())
+    conn.execute(
+        "INSERT OR REPLACE INTO tasks (id, pid, parent_cid, spawned_cid, cwd, "
+        "prompt, started_at, ended_at, return_code) "
+        "VALUES ('tk_ap', 1, 'p', 'c', '/x', 'done', ?, ?, 0)",
+        (now - 60, now),
+    )
+    conn.commit()
+
+
+def _suggestion_state(conn, suggestion_id):
+    return conn.execute(
+        "SELECT status, review_reason FROM evolve WHERE id=?", (suggestion_id,),
+    ).fetchone()
+
+
+def test_suggestion_the_child_declined_returns_to_the_reviewer(
+    tmp_path, monkeypatch,
+):
+    """The child can only open a pull request. A suggestion that is already
+    implemented used to be dispatched again on every turn, forever."""
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    conn = pkg["db"].get_db()
+    declined = _add_evolve(conn, "already built change", status="promoted",
+                           created_at=1000)
+    _add_evolve(conn, "next promoted change", status="promoted", created_at=2000)
+    calls = {}
+    _mock_spawn(monkeypatch, calls)
+    pkg["ea"].run_evolve_apply_pass(force=True)
+    _finish_attempt(
+        pkg, conn, "EVOLVE_APPLY_ABORTED reason=Requested workflow already exists",
+    )
+
+    pkg["ea"].run_evolve_apply_pass(force=True)
+
+    state = _suggestion_state(conn, declined)
+    assert state["status"] == "pending"
+    assert "Requested workflow already exists" in state["review_reason"]
+    assert "next promoted change" in calls["prompt"]
+
+
+def test_suggestion_without_a_result_returns_after_the_attempt_limit(
+    tmp_path, monkeypatch,
+):
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    conn = pkg["db"].get_db()
+    silent = _add_evolve(conn, "change that never lands", status="promoted")
+    _mock_spawn(monkeypatch, {})
+    attempt_cap = int(pkg["ea"].ROADMAP_ISSUE_MAX_ATTEMPTS)
+    for _ in range(attempt_cap):
+        pkg["ea"].run_evolve_apply_pass(force=True)
+        assert _suggestion_state(conn, silent)["status"] == "promoted"
+    _finish_attempt(pkg, conn, "the child stopped without a final line")
+
+    pkg["ea"].run_evolve_apply_pass(force=True)
+
+    state = _suggestion_state(conn, silent)
+    assert state["status"] == "pending"
+    assert f"{attempt_cap} applier attempts" in state["review_reason"]
+
+
+def test_prompt_echo_of_the_abort_line_is_not_a_verdict(tmp_path, monkeypatch):
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    conn = pkg["db"].get_db()
+    _finish_attempt(pkg, conn, "EVOLVE_APPLY_COMPLETE pr=https://example.test/pr/1")
+
+    assert pkg["ea"]._abort_reason("tk_ap") == ""

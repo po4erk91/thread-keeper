@@ -1352,7 +1352,12 @@ trash writes. Advisory mode does not write snapshots. The existing Evolve
 applier is
 also the Curator apply worker: after the roadmap issue queue is empty, it
 takes turns between Curator reports and promoted suggestions, so a long report
-queue cannot starve the suggestions. For reports it
+queue cannot starve the suggestions. A promoted suggestion is never retried
+forever and never parked: when its child declines it (already implemented, or
+not a brief change), or no pull request appears after
+`THREADKEEPER_ROADMAP_ISSUE_MAX_ATTEMPTS` attempts, the applier returns it to
+the reviewer with the reason, and the reviewer files it as an issue or
+dismisses it. For reports it
 enumerates every complete, unapplied report in the newest endorsed Curator pass;
 the unapplied reports of older passes are superseded and never replayed
 (`CURATOR_PASS_COMPLETE` as a separate final line) whose path and current SHA-256 match an unapplied
