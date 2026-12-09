@@ -10,7 +10,7 @@ stopped. This daemon watches the already-emitted signals and tells the user.
 Three detection sources, read-only (no LLM spawn, no credit cost):
 
   1. Admission failures / terminal timeouts — `<loop>_pass` events whose summary
-     is a spawn/budget failure (classify_summary), plus `spawn_timeout_retry_failed`.
+     is a spawn/budget failure (classify_summary), plus terminal retry events.
   2. Dead children — `tasks` rows that ended with a non-zero, non-timeout
      return_code. This is what catches "subscription ran out mid-run": spawn()
      returns `ok task=…` at LAUNCH, so the *_pass summary is a false success; the
@@ -54,15 +54,14 @@ logger = logging.getLogger(__name__)
 _started = False
 
 # SOURCE 1 — loop-pass kinds whose failure summaries we surface. Their pass
-# summaries embed the spawn/budget outcome. `spawn_timeout_retry_failed` is a
-# terminal timeout (transient `spawn_timeout`/`retry_skipped` are excluded — they
-# retry).
+# summaries embed the spawn/budget outcome. Terminal retry events are included;
+# transient timeouts and self-managed retry skips are excluded.
 _LOOP_PASS_KINDS = (
     "shadow_review_pass", "candidate_review_pass", "curator_pass",
     "probe_pass", "extract_pass", "dialectic_validate_pass",
     "model_router_pass",
     "evolve_review_pass", "evolve_apply_pass", "auto_update_pass",
-    "skill_update_pass", "spawn_timeout_retry_failed",
+    "skill_update_pass", "spawn_timeout_retry_failed", "spawn_timeout_retry_stopped",
 )
 # SOURCE 3 — positive materialization event kinds, split by toggle.
 _SKILL_KINDS = ("skill_materialized", "skill_create")
@@ -278,6 +277,33 @@ def _dispatch_recorded(conn: sqlite3.Connection, source: str,
 
 # ── scans ───────────────────────────────────────────────────────────────────
 
+_TERMINAL_TIMEOUT_KINDS = frozenset({
+    "spawn_timeout_retry_failed", "spawn_timeout_retry_stopped",
+})
+
+
+def _failure_event(row) -> dict | None:
+    """Classify an event once for both the notifier and status history."""
+    kind = row["kind"]
+    summary = row["summary"] or ""
+    if kind in _TERMINAL_TIMEOUT_KINDS:
+        from .agent_status import _task_classification
+        role, loop_id, label = _task_classification(row["role"], row["prompt"])
+        if kind == "spawn_timeout_retry_stopped":
+            reason = ("timeout retry disabled" if summary.startswith("disabled ")
+                      else "timeout retries exhausted")
+        else:
+            reason = _reason_from_summary(summary)
+        return {"kind": f"child:{label}", "role": role,
+                "loop_id": loop_id, "label": label, "task_id": row["target"] or "",
+                "reason": reason, "source": f"event:{row['id']}"}
+    if classify_summary(summary) != "failure":
+        return None
+    loop = kind[:-5] if kind.endswith("_pass") else kind
+    return {"kind": loop, "label": loop.replace("_", " "),
+            "reason": _reason_from_summary(summary), "source": f"event:{row['id']}"}
+
+
 def _scan_failures(conn: sqlite3.Connection, ev_floor: int,
                    ev_ceil: int) -> list[dict]:
     """SOURCE 1: loop-pass failures in (ev_floor, ev_ceil]."""
@@ -285,20 +311,17 @@ def _scan_failures(conn: sqlite3.Connection, ev_floor: int,
     ph = ",".join("?" for _ in _LOOP_PASS_KINDS)
     try:
         rows = conn.execute(
-            f"SELECT id, kind, summary FROM events "
-            f"WHERE id > ? AND id <= ? AND kind IN ({ph}) ORDER BY id",
+            f"SELECT e.id, e.kind, e.summary, e.target, t.role, t.prompt "
+            f"FROM events e LEFT JOIN tasks t ON t.id=e.target "
+            f"WHERE e.id > ? AND e.id <= ? AND e.kind IN ({ph}) ORDER BY e.id",
             (ev_floor, ev_ceil, *_LOOP_PASS_KINDS),
         ).fetchall()
     except sqlite3.OperationalError:
         return out
-    for r in rows:
-        summary = r["summary"] or ""
-        # spawn_timeout_retry_failed is itself terminal; classify others.
-        if r["kind"] == "spawn_timeout_retry_failed" or \
-                classify_summary(summary) == "failure":
-            loop = r["kind"][:-5] if r["kind"].endswith("_pass") else r["kind"]
-            out.append({"kind": loop, "reason": _reason_from_summary(summary),
-                        "source": f"event:{r['id']}"})
+    for row in rows:
+        failure = _failure_event(row)
+        if failure is not None:
+            out.append(failure)
     return out
 
 
@@ -423,7 +446,8 @@ def _dispatch(title: str, body: str) -> None:
 
 
 def _fmt_failure(f: dict) -> tuple[str, str]:
-    return (f"Thread-keeper: {f['kind']} loop failed", f["reason"][:200])
+    label = f["label"] if "role" in f else f["kind"]
+    return (f"Thread-keeper: {label} loop failed", f["reason"][:200])
 
 
 def _fmt_child(c: dict) -> tuple[str, str]:

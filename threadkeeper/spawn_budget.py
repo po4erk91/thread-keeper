@@ -500,11 +500,13 @@ def _parse_spawned_task_id(result: str) -> Optional[str]:
 _SELF_RETRYING_ROLES = frozenset({"model_router"})
 
 
-def _record_retry_skipped(conn, task_id: str, summary: str) -> None:
+def _record_retry_skipped(conn, task_id: str, summary: str, *, terminal: bool = False) -> None:
     try:
         from .identity import _emit, _ensure_session
         _ensure_session(conn)
         _emit(conn, "spawn_timeout_retry_skipped", target=task_id, summary=summary)
+        if terminal:
+            _emit(conn, "spawn_timeout_retry_stopped", target=task_id, summary=summary)
         conn.commit()
     except Exception:
         pass
@@ -518,13 +520,13 @@ def _respawn_timed_out(conn, row, age: int) -> None:
     continue from the workspace state it finds. A hard retry cap prevents an
     infinite kill/restart loop on pathological prompts.
     """
-    if SPAWN_TIMEOUT_RETRY_LIMIT <= 0:
-        _record_retry_skipped(conn, row["id"], "disabled limit=0")
-        return
-
     role = str(_row_get(row, "role", "") or "")
     if role in _SELF_RETRYING_ROLES:
         _record_retry_skipped(conn, row["id"], f"loop_retries_itself role={role}")
+        return
+
+    if SPAWN_TIMEOUT_RETRY_LIMIT <= 0:
+        _record_retry_skipped(conn, row["id"], "disabled limit=0", terminal=True)
         return
 
     current_attempt = int(_row_get(row, "retry_attempt", 0) or 0)
@@ -535,6 +537,7 @@ def _respawn_timed_out(conn, row, age: int) -> None:
             row["id"],
             f"attempts_exhausted attempt={current_attempt} "
             f"limit={SPAWN_TIMEOUT_RETRY_LIMIT}",
+            terminal=True,
         )
         return
 

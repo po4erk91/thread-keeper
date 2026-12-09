@@ -635,3 +635,101 @@ def test_watchdog_leaves_model_router_retry_to_its_loop(mp_with_cid, monkeypatch
     assert event is not None
     assert "model_router" in event["summary"]
 
+
+
+@pytest.mark.parametrize("case", ["exhausted", "disabled", "refused", "continued", "self_managed", "self_managed_disabled"])
+def test_terminal_timeout_reaches_failure_views(mp_with_cid, monkeypatch, case):
+    monkeypatch.setenv("THREADKEEPER_SPAWN_MAX_RUNTIME_S", "60")
+    monkeypatch.setenv("THREADKEEPER_SPAWN_TIMEOUT_RETRY_LIMIT", "0" if case in {"disabled", "self_managed_disabled"} else "1")
+    monkeypatch.setenv("THREADKEEPER_NOTIFY_POLL_S", "30")
+    pkg = mp_with_cid(_FAKE_CID)
+    from threadkeeper import agent_status, notify, spawn_budget as sb
+    import threadkeeper.tools.spawn as spawn_mod
+
+    delivered = []
+    monkeypatch.setattr(notify, "_dispatch", lambda *args: delivered.append(args))
+    monkeypatch.setattr(sb, "_terminate_tree", lambda *_: None)
+    result = "ERR token_budget_exceeded" if case == "refused" else "ok task=tk_continuation"
+    monkeypatch.setattr(spawn_mod, "_spawn_impl", lambda **kwargs: result)
+    assert notify.run_notify_pass(force=True) == "seed"
+    conn = _insert_running(pkg, "tk_case", os.getpid(), int(time.time()) - 200)
+    role = "model_router" if case.startswith("self_managed") else "custom_worker"
+    conn.execute("UPDATE tasks SET role=?, retry_attempt=? WHERE id='tk_case'",
+                 (role, 1 if case == "exhausted" else 0))
+    conn.commit()
+    sb._refresh_all_running(conn)
+    sb._refresh_all_running(conn)
+
+    failures = agent_status._recent_failures(conn, int(time.time()))
+    terminal = case in {"exhausted", "disabled", "refused"}
+    assert len(failures) == int(terminal)
+    if terminal:
+        assert failures[0]["role"] == role
+        assert failures[0]["task_id"] == "tk_case"
+        assert failures[0]["notify"] is True
+        if case == "exhausted":
+            assert "exhaust" in failures[0]["summary"]
+        if case == "disabled":
+            assert "disabled" in failures[0]["summary"]
+    assert notify.run_notify_pass(force=True) == f"ok fired={int(terminal)}"
+    assert len(delivered) == int(terminal)
+    if terminal:
+        assert role in delivered[0][0]
+    assert notify.run_notify_pass(force=True) == "ok fired=0"
+
+
+def test_terminal_timeout_polling_restart_and_cooldown(mp_with_cid, monkeypatch):
+    import importlib
+
+    monkeypatch.setenv("THREADKEEPER_SPAWN_MAX_RUNTIME_S", "60")
+    monkeypatch.setenv("THREADKEEPER_NOTIFY_POLL_S", "30")
+    pkg = mp_with_cid(_FAKE_CID)
+    from threadkeeper import agent_status, notify, spawn_budget as sb
+
+    delivered = []
+    monkeypatch.setattr(sb, "_terminate_tree", lambda *_: None)
+    monkeypatch.setattr(notify, "_dispatch", lambda *args: delivered.append(args))
+    assert notify.run_notify_pass(force=True) == "seed"
+    conn = _insert_running(pkg, "tk_delayed", os.getpid(), int(time.time()) - 200)
+    conn.execute("UPDATE tasks SET role='worker' WHERE id='tk_delayed'")
+    conn.commit()
+    sb._refresh_all_running(conn)
+    before = conn.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+    first = agent_status._recent_failures(conn, int(time.time()))
+    assert agent_status._recent_failures(conn, int(time.time())) == first
+    assert conn.execute("SELECT COUNT(*) FROM events").fetchone()[0] == before
+    conn.close()
+
+    # A fresh module and database connection consume the durable event after a delay.
+    notify = importlib.reload(notify)
+    monkeypatch.setattr(notify, "_dispatch", lambda *args: delivered.append(args))
+    assert notify.run_notify_pass(force=True) == "ok fired=1"
+    assert notify.run_notify_pass(force=True) == "ok fired=0"
+    conn = _insert_running(pkg, "tk_again", os.getpid(), int(time.time()) - 200)
+    conn.execute("UPDATE tasks SET role='worker' WHERE id='tk_again'")
+    conn.commit()
+    sb._refresh_all_running(conn)
+    assert len(agent_status._recent_failures(conn, int(time.time()))) == 2
+    assert notify.run_notify_pass(force=True) == "ok fired=0"
+    assert len(delivered) == 1
+
+
+def test_terminal_timeout_with_failure_notices_disabled(mp_with_cid, monkeypatch):
+    monkeypatch.setenv("THREADKEEPER_SPAWN_MAX_RUNTIME_S", "60")
+    monkeypatch.setenv("THREADKEEPER_NOTIFY_POLL_S", "30")
+    monkeypatch.setenv("THREADKEEPER_NOTIFY_LOOP_FAILURE", "false")
+    pkg = mp_with_cid(_FAKE_CID)
+    from threadkeeper import agent_status, notify, spawn_budget as sb
+
+    delivered = []
+    monkeypatch.setattr(sb, "_terminate_tree", lambda *_: None)
+    monkeypatch.setattr(notify, "_dispatch", lambda *args: delivered.append(args))
+    assert notify.run_notify_pass(force=True) == "seed"
+    conn = _insert_running(pkg, "tk_silent", os.getpid(), int(time.time()) - 200)
+    sb._refresh_all_running(conn)
+    failures = agent_status._recent_failures(conn, int(time.time()))
+    assert len(failures) == 1 and failures[0]["notify"] is False
+    assert notify.run_notify_pass(force=True) == "ok fired=0"
+    monkeypatch.setattr(notify, "NOTIFY_LOOP_FAILURE", True)
+    assert notify.run_notify_pass(force=True) == "ok fired=0"
+    assert delivered == []
