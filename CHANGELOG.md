@@ -7,6 +7,18 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+- **Changed: the lesson index lists only lessons in use.** The index is loaded
+  into every session and grew with every lesson (about 51 000 characters for
+  760 lessons). It now lists a lesson while it is new (30 days), pinned, or
+  was opened within `THREADKEEPER_LESSON_INDEX_IDLE_DAYS` (60). The other
+  lessons stay in the store, the header says how many, `lesson_list` finds
+  them, and opening one puts it back. Every lesson stays listed until the
+  recorded opens cover the window; 0 keeps the old behaviour.
+- **Fixed: a skill is no longer listed twice in a session.** The server
+  published the skill library over MCP to hosts that already read it from
+  their own skills folder, so Claude Code showed every skill a second time as
+  `thread-keeper:<name>`. A server launched by Claude Code, Codex or
+  Antigravity now publishes no skills over MCP; other hosts still get them.
 - **Fixed: the reviewer can file new issues again.** The issue gate compared
   a whole new issue text with title-only ledger rows, so most new work was
   refused as a duplicate of an unrelated old issue and ended only in the

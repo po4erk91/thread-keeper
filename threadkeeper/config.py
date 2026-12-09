@@ -479,6 +479,9 @@ class Settings(BaseSettings):
     # is memory-insufficient: recommend an active guard (hook) instead (#228).
     lesson_violation_threshold: int = Field(default=3, ge=1)
     lesson_violation_window_days: int = Field(default=90, ge=1)
+    # The lesson index is loaded into every session, so it lists a lesson only
+    # while it is new or was opened within this many days. 0 lists them all.
+    lesson_index_idle_days: int = Field(default=60, ge=0)
     learning_loop_skill_create_limit: int = 2
     # ── Skill quality gates ──────────────────────────────────────────────────
     # Master switch for the write-time skill quality gates below (template,
@@ -1047,6 +1050,7 @@ def _derive_constants(s: "Settings") -> dict:
         "CANDIDATE_REVIEW_BATCH_SIZE": int(s.candidate_review_batch_size),
         "LESSON_VIOLATION_THRESHOLD": int(s.lesson_violation_threshold),
         "LESSON_VIOLATION_WINDOW_DAYS": int(s.lesson_violation_window_days),
+        "LESSON_INDEX_IDLE_DAYS": int(s.lesson_index_idle_days),
         "LEARNING_LOOP_SKILL_CREATE_LIMIT": s.learning_loop_skill_create_limit,
         "SKILL_QUALITY_GATES": bool(s.skill_quality_gates),
         "SKILL_DUPLICATE_THRESHOLD": float(s.skill_duplicate_threshold),

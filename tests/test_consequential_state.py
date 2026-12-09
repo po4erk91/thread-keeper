@@ -157,6 +157,8 @@ def test_existing_protected_lesson_warns_without_mutation_and_owner_can_repair(t
 
 
 def test_protected_skill_warning_covers_curator_protocol_and_watcher(tmp_path, monkeypatch):
+    # A host with no skills folder of its own: the one that reads MCP skills.
+    monkeypatch.setenv("THREADKEEPER_ACTIVE_CLI", "copilot")
     pkg = _bootstrap(tmp_path, monkeypatch)
     manage = pkg["skills"].skill_manage
     assert manage("create", "network-recovery", UNSAFE, description="Recovery").startswith("ok")
@@ -198,6 +200,8 @@ def test_telemetry_contains_only_category_and_fingerprint(tmp_path, monkeypatch)
 
 
 def test_support_file_edit_warns_and_owner_repair_clears_delivery(tmp_path, monkeypatch):
+    # A host with no skills folder of its own: the one that reads MCP skills.
+    monkeypatch.setenv("THREADKEEPER_ACTIVE_CLI", "copilot")
     pkg = _bootstrap(tmp_path, monkeypatch)
     manage = pkg["skills"].skill_manage
     assert manage("create", "network-recovery", "Inspect the proxy.", description="Recovery").startswith("ok")

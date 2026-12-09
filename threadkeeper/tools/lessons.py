@@ -85,6 +85,7 @@ from ..lessons import (
     patch_lesson_summary,
     valid_lesson_summary,
     record_lesson_access,
+    relist_opened_lesson,
     remove_lesson,
     restore_lesson_section,
 )
@@ -1295,8 +1296,10 @@ def lesson_get(slug: str) -> str:
             ).fetchone()
             if blocked:
                 return f"ERR invalidated slug={slug}"
-            record_lesson_access(conn, it, kind="use")
+            was_counted = record_lesson_access(conn, it, kind="use")
             conn.commit()
+            if was_counted:
+                relist_opened_lesson(slug)
             warnings = verification_warnings(conn, it)
             owner_warning = owner_review_warning(it["body"])
             if owner_warning:

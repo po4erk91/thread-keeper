@@ -19,7 +19,10 @@ self-managed recovery remain quiet; existing notification controls apply.
 ## 2026-12-08 reviewer audit
 
 **Preserve approved access during timeout recovery
-([#355 follow-up](https://github.com/po4erk91/thread-keeper/issues/355#issuecomment-7503806816)).**
+([#502](https://github.com/po4erk91/thread-keeper/issues/502)).**
+
+This covers the recovery gap after
+[#355's completed research privacy fix](https://github.com/po4erk91/thread-keeper/issues/355#issuecomment-7503806816).
 
 People expecting a timed-out worker to continue its assignment can receive a
 replacement that cannot finish or has broader tool access. Recovery restores
@@ -47,7 +50,10 @@ Keep timeout verdicts, retry caps, and admission checks. This extends the existi
 research boundary and task-grant work in #263, #366, and #385.
 
 **Keep forgotten proposals from restoring erased text
-([#104 follow-up](https://github.com/po4erk91/thread-keeper/issues/104#issuecomment-7530664595)).**
+([#503](https://github.com/po4erk91/thread-keeper/issues/503)).**
+
+This extends the selective erasure already delivered in
+[#104](https://github.com/po4erk91/thread-keeper/issues/104#issuecomment-7530664595).
 
 People who forget a session can still find the same text waiting for memory
 review. Approving that old proposal can restore it to active memory. The

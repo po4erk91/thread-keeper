@@ -36,6 +36,7 @@ import time
 from pathlib import Path
 from typing import Callable, Iterator, Optional
 
+from . import config
 from .config import WRITE_ORIGIN
 
 
@@ -178,6 +179,8 @@ def _lessons_file_lock(path: Path) -> Iterator[None]:
 
 
 LESSON_INDEX_NAME = "lesson-index.md"
+LESSON_INDEX_NEW_DAYS = 30
+_DAY_S = 86400
 
 _INDEX_HEADER = """\
 # thread-keeper lessons ({count})
@@ -187,40 +190,116 @@ title applies with lesson_get(slug); usually none, sometimes one or two.
 
 """
 
+_INDEX_UNLISTED_NOTE = """\
+This list holds the lessons that are new or were opened in the last {days}
+days. The other {unlisted} are stored too: when a task is in an area this list
+does not cover, find them with lesson_list(query=...).
+
+"""
+
 
 def lesson_index_path(path: Optional[Path] = None) -> Path:
     """The lesson index file that sits next to lessons.md."""
     return (path or _LESSONS_PATH).with_name(LESSON_INDEX_NAME)
 
 
-def render_lesson_index(slugs: list[str]) -> str:
-    return _INDEX_HEADER.format(count=len(slugs)) + "".join(
-        f"{slug}\n" for slug in sorted(slugs)
+def lesson_is_listed(item: dict, usage: dict, *, now: int, idle_days: int) -> bool:
+    """Whether the index shows this lesson: pinned, new, or opened recently."""
+    if int(usage.get("pinned") or 0):
+        return True
+    written_at = max(int(item.get("ts") or 0), int(usage.get("created_at") or 0)) or now
+    is_new = now - written_at < LESSON_INDEX_NEW_DAYS * _DAY_S
+    was_opened_recently = now - int(usage.get("last_used_at") or 0) < idle_days * _DAY_S
+    return is_new or was_opened_recently
+
+
+def _opens_span_window(usage: dict[str, dict], now: int, idle_days: int) -> bool:
+    """True when recorded opens go back far enough to tell an idle lesson."""
+    opens = [int(row["last_used_at"]) for row in usage.values() if row.get("last_used_at")]
+    return bool(opens) and now - min(opens) >= idle_days * _DAY_S
+
+
+def listed_lessons(
+    items: list[dict], usage: dict[str, dict], *, now: int, idle_days: int,
+) -> list[dict]:
+    """The lessons the index shows; every lesson while use cannot be judged."""
+    if idle_days <= 0 or not _opens_span_window(usage, now, idle_days):
+        return list(items)
+    return [
+        item for item in items
+        if lesson_is_listed(item, usage.get(item["slug"], {}), now=now, idle_days=idle_days)
+    ]
+
+
+def render_lesson_index(listed: list[str], total: int, idle_days: int) -> str:
+    unlisted = total - len(listed)
+    count = f"{len(listed)} of {total}" if unlisted else str(total)
+    note = _INDEX_UNLISTED_NOTE.format(days=idle_days, unlisted=unlisted) if unlisted else ""
+    titles = "".join(f"{slug}\n" for slug in sorted(listed))
+    return _INDEX_HEADER.format(count=count) + note + titles
+
+
+def _recorded_usage() -> dict[str, dict]:
+    """Lesson use counters; empty when the database cannot be read."""
+    from .db import read_db
+
+    try:
+        with read_db() as conn:
+            return lesson_usage_map(conn)
+    except sqlite3.Error:
+        return {}
+
+
+def _index_text(path: Path) -> str:
+    items = list(iter_lessons(path))
+    idle_days = int(config.LESSON_INDEX_IDLE_DAYS)
+    listed = listed_lessons(
+        items, _recorded_usage(), now=int(time.time()), idle_days=idle_days,
     )
+    return render_lesson_index([item["slug"] for item in listed], len(items), idle_days)
 
 
 def refresh_lesson_index(path: Optional[Path] = None) -> bool:
-    """Rewrite the lesson index when lessons.md is newer; True when written.
+    """Rewrite the lesson index when it is out of date; True when written.
 
-    The managed instructions import the index, so every session sees each
-    stored rule by its title and opens the ones that apply. Agents rarely
-    search lessons on their own, and a ranked search by the prompt's
-    embedding was measured too noisy to inject automatically.
+    The managed instructions import the index, so every session sees the
+    listed rules by title and opens the ones that apply. Agents rarely search
+    lessons on their own, and a ranked search by the prompt's embedding was
+    measured too noisy to inject automatically. The index costs context in
+    every session, so it lists the lessons that are new or in use and leaves
+    the rest to lesson_list.
     """
     fp = path or _LESSONS_PATH
     index = lesson_index_path(fp)
     try:
         if not fp.exists():
             return False
-        if index.exists() and index.stat().st_mtime >= fp.stat().st_mtime:
+        text = _index_text(fp)
+        if index.exists() and index.read_text() == text:
             return False
-        text = render_lesson_index([item["slug"] for item in iter_lessons(fp)])
         staged = index.with_name(f"{index.name}.{os.getpid()}.tmp")
         staged.write_text(text)
         os.replace(staged, index)
     except OSError:
         return False
     return True
+
+
+def _lesson_is_in_index(slug: str, path: Path) -> bool:
+    try:
+        return slug in lesson_index_path(path).read_text().splitlines()
+    except OSError:
+        return False
+
+
+def relist_opened_lesson(slug: str, path: Optional[Path] = None) -> None:
+    """Put a lesson that was just opened back in the index."""
+    fp = path or _LESSONS_PATH
+    if _lesson_is_in_index(slug, fp):
+        return
+    # Leaving the lock refreshes the index.
+    with _lessons_file_lock(fp):
+        pass
 
 
 LESSON_DECAY_TAU_DAYS = 45
@@ -627,8 +706,8 @@ def record_lesson_access(
     *,
     kind: str,
     now: Optional[int] = None,
-) -> None:
-    """Bump access telemetry for a lesson.
+) -> bool:
+    """Bump access telemetry for a lesson; True when the access was counted.
 
     kind='view' records that the lesson appeared in lesson_list output.
     kind='use' records that lesson_get returned the lesson body.
@@ -641,15 +720,15 @@ def record_lesson_access(
         raise ValueError(f"unknown lesson access kind: {kind}")
     slug = item.get("slug") or ""
     if not slug:
-        return
+        return False
     from .curator import is_curator_audit_reader
 
     if is_curator_audit_reader(conn):
-        return
+        return False
     now_t = int(now or time.time())
     from .memory_access import resolve_access
     if resolve_access(conn).access != "write":
-        return
+        return False
     ensure_lesson_usage(conn, item, now=now_t)
     if kind == "view":
         conn.execute(
@@ -665,6 +744,7 @@ def record_lesson_access(
             "WHERE slug=?",
             (now_t, slug),
         )
+    return True
 
 
 def lesson_usage_map(conn: sqlite3.Connection) -> dict[str, dict]:
