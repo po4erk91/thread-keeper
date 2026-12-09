@@ -1356,3 +1356,80 @@ def test_transient_blocker_still_retries_on_the_short_cadence(
     wait_s = pkg["ed"]._wait_after_pass("repo_busy n=1")
 
     assert wait_s == pkg["ed"]._TRANSIENT_OUTCOME_RETRY_S
+
+
+# ── issue gate: a ledger row keeps only a title ─────────────────────────
+
+_OLD_LEDGER_TITLE = (
+    "Retry transient Evolve applier failures without consuming the apply interval"
+)
+
+
+def test_new_issue_is_not_a_duplicate_of_an_old_title_its_body_mentions(
+    tmp_path, monkeypatch,
+):
+    """A long body contains most words of some short old title. Matching the
+    whole text against a title-only ledger row refused every new issue."""
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    candidate = {
+        "title": "Extend Evolve retry limits to failed promoted suggestions",
+        "body": (
+            "A promoted suggestion whose applier child stops is dispatched "
+            "again on every apply interval. Transient failures already retry "
+            "without consuming the interval, but nothing limits repeated "
+            "attempts on one suggestion, so the rest of the queue waits."
+        ),
+    }
+    ledger = [{"number": 365, "title": _OLD_LEDGER_TITLE, "state": "filed"}]
+
+    accepted, skipped = pkg["ed"].dedupe_candidate_issues(
+        [candidate], existing_issues=[], ledger_issues=ledger,
+    )
+
+    assert [item["title"] for item in accepted] == [candidate["title"]]
+    assert skipped == []
+
+
+def test_issue_with_the_title_of_a_ledger_row_is_still_a_duplicate(
+    tmp_path, monkeypatch,
+):
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    candidate = {
+        "title": _OLD_LEDGER_TITLE,
+        "body": "The same request, described again in other words.",
+    }
+    ledger = [{"number": 365, "title": _OLD_LEDGER_TITLE, "state": "filed"}]
+
+    accepted, skipped = pkg["ed"].dedupe_candidate_issues(
+        [candidate], existing_issues=[], ledger_issues=ledger,
+    )
+
+    assert accepted == []
+    assert skipped[0]["match"]["number"] == 365
+
+
+def test_audit_prompt_sends_remaining_work_to_an_issue_not_only_the_roadmap(
+    tmp_path, monkeypatch,
+):
+    pkg = _bootstrap(tmp_path, monkeypatch)
+
+    prompt = pkg["ed"].EVOLVE_AUDIT_PROMPT
+
+    assert "The applier reads open issues only." in prompt
+
+
+def test_reviewer_sees_why_the_applier_returned_a_suggestion(tmp_path, monkeypatch):
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    conn = pkg["db"].get_db()
+    conn.execute(
+        "INSERT INTO evolve (suggestion, rationale, applied, status, "
+        "review_reason, created_at) VALUES "
+        "('add a detector', NULL, 0, 'pending', "
+        "'applier declined: already exists', 1)"
+    )
+    conn.commit()
+
+    queue = pkg["ed"]._legacy_queue_text(pkg["ed"]._pending(conn))
+
+    assert "returned by the applier: applier declined: already exists" in queue
+    assert "Never promote it again" in pkg["ed"].EVOLVE_AUDIT_PROMPT

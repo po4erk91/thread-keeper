@@ -7,6 +7,16 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+- **Fixed: the reviewer can file new issues again.** The issue gate compared
+  a whole new issue text with title-only ledger rows, so most new work was
+  refused as a duplicate of an unrelated old issue and ended only in the
+  roadmap document. Ledger rows are now matched title to title, and the audit
+  files remaining work as an issue because the applier reads open issues only.
+- **Fixed: a promoted suggestion the applier cannot land goes back to the
+  reviewer.** The applier child can only open a pull request for a brief
+  change, so a suggestion that was already implemented or needed other code
+  was dispatched again on every turn and held the queue. It now returns to the
+  reviewer with the reason and becomes an issue or is dismissed.
 - **Fixed: the daemon host takes loop settings from the shared env-file, not
   from the client that started it.** The host inherited the whole environment
   of the session that spawned it, so one client's env block could silently

@@ -4757,6 +4757,109 @@ def _last_maintenance_pass_was_a_report(conn: sqlite3.Connection) -> bool:
     return False
 
 
+_SUGGESTION_ATTEMPT_RE = re.compile(r"^id=(\d+) .*?\btask=(\S+)")
+_APPLY_ABORTED_PREFIX = "EVOLVE_APPLY_ABORTED reason="
+_VERDICT_TAIL_BYTES = 64 * 1024
+EVOLVE_RETURNED_KIND = "evolve_returned"
+
+
+def _attempt_tasks(conn: sqlite3.Connection) -> dict[int, list[str]]:
+    """Task ids of the implementer children dispatched per promoted
+    suggestion, oldest first."""
+    try:
+        rows = conn.execute(
+            "SELECT summary FROM events WHERE kind='evolve_apply_pass' "
+            "AND summary LIKE ? ORDER BY id",
+            (_SUGGESTION_PASS_PREFIX + "%",),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return {}
+    tasks: dict[int, list[str]] = {}
+    for row in rows:
+        summary = str(row["summary"] or "")
+        match = _SUGGESTION_ATTEMPT_RE.match(summary)
+        if match and _apply_pass_outcome(summary) == _APPLY_PASS_DISPATCHED:
+            tasks.setdefault(int(match.group(1)), []).append(match.group(2))
+    return tasks
+
+
+def _task_ended(conn: sqlite3.Connection, task_id: str) -> bool:
+    """A task whose row is gone was pruned after it ended."""
+    row = conn.execute(
+        "SELECT ended_at FROM tasks WHERE id=?", (task_id,)
+    ).fetchone()
+    return row is None or row["ended_at"] is not None
+
+
+def _abort_reason(task_id: str) -> str:
+    """Reason on the child's own final `EVOLVE_APPLY_ABORTED` line, or ''.
+
+    The log also echoes the prompt, where that line is indented, so only an
+    unindented line counts and the last one wins."""
+    from .config import TASK_LOG_DIR
+    from .task_spool import open_spool_binary_read
+
+    try:
+        with open_spool_binary_read(TASK_LOG_DIR / f"{task_id}.log") as log:
+            log.seek(0, os.SEEK_END)
+            log.seek(max(0, log.tell() - _VERDICT_TAIL_BYTES))
+            tail = log.read().decode("utf-8", errors="replace")
+    except (OSError, ValueError):
+        return ""
+    reason = ""
+    for line in tail.splitlines():
+        if line.startswith(_APPLY_ABORTED_PREFIX):
+            reason = line[len(_APPLY_ABORTED_PREFIX):].strip()
+    return reason
+
+
+def _unlandable_reason(conn: sqlite3.Connection, task_ids: list[str]) -> str:
+    """Why the applier stops trying a promoted suggestion, or '' to go on."""
+    if not _task_ended(conn, task_ids[-1]):
+        return ""
+    declined = _abort_reason(task_ids[-1])
+    if declined:
+        return f"applier declined: {declined}"
+    attempt_cap = int(ROADMAP_ISSUE_MAX_ATTEMPTS)
+    if 0 < attempt_cap <= len(task_ids):
+        return f"no pull request after {len(task_ids)} applier attempts"
+    return ""
+
+
+def _return_unlandable_suggestions(conn: sqlite3.Connection) -> list[int]:
+    """Send promoted suggestions the applier cannot land back to the reviewer.
+
+    The implementer child can only open a pull request for a brief change. A
+    suggestion that is already implemented, or needs other code, used to be
+    dispatched again on every turn. It now goes back to the reviewer's queue
+    with the reason, where it becomes an issue or is dismissed, so nothing is
+    retried forever and nothing is parked."""
+    attempts = _attempt_tasks(conn)
+    now = int(time.time())
+    returned: list[int] = []
+    for row in _promoted_unapplied(conn):
+        suggestion_id = int(row["id"])
+        task_ids = attempts.get(suggestion_id)
+        reason = _unlandable_reason(conn, task_ids) if task_ids else ""
+        if not reason:
+            continue
+        conn.execute(
+            "UPDATE evolve SET status='pending', reviewed_at=?, review_reason=? "
+            "WHERE id=?",
+            (now, reason[:300], suggestion_id),
+        )
+        conn.execute(
+            "INSERT INTO events (session_id, kind, target, summary, created_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (identity._session_id or "", EVOLVE_RETURNED_KIND,
+             str(suggestion_id), reason[:300], now),
+        )
+        returned.append(suggestion_id)
+    if returned:
+        conn.commit()
+    return returned
+
+
 def _report_takes_this_turn(conn: sqlite3.Connection, reports: list[Path],
                             promoted: list[sqlite3.Row]) -> bool:
     """Curator reports and promoted suggestions take turns.
@@ -4876,6 +4979,7 @@ def run_evolve_apply_pass(force: bool = False) -> str:
         issue_err = out
 
     reports = _pending_curator_reports(conn)
+    _return_unlandable_suggestions(conn)
     pending = _promoted_unapplied(conn)
     if _report_takes_this_turn(conn, reports, pending):
         report = reports[0]
