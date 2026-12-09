@@ -193,6 +193,14 @@ OUTPUTS
    The issue body must contain: Problem, Proposed direction, Acceptance
    criteria, Test/docs impact, and Sources if a finding below informed it (cite
    its source URLs after verifying them).
+   The applier reads open issues only. Work that exists only in
+   docs/ROADMAP.md or in a comment on a closed issue is never implemented.
+   When the gate skips a candidate as a duplicate of a CLOSED issue and your
+   audit proved that work remains, file the remaining work as a new issue:
+   give it a title that names the remaining gap and cite the closed issue in
+   the body. Do the same for actionable docs/ROADMAP.md entries that have no
+   open issue, newest first and at most three per pass, and link the new
+   issue from the entry.
    A thread-keeper `gh` safety wrapper is prepended to PATH for this privileged
    child. It mechanically redacts home-directory paths and common token shapes
    from `gh issue create`, `gh issue comment`, and `gh pr create` bodies before
@@ -631,6 +639,7 @@ def _issue_record(
         "fingerprint": fp,
         "content_hash": content_hash,
         "tokens": _issue_tokens(title, body),
+        "title_tokens": _issue_tokens(title),
     }
 
 
@@ -654,6 +663,15 @@ def _ledger_records(conn: sqlite3.Connection) -> list[dict]:
     return out
 
 
+def _comparable_tokens(candidate: dict, item: dict) -> set[str]:
+    """Candidate tokens to compare with one existing record.
+
+    A ledger row keeps only its title. A whole issue text contains most words
+    of some short old title, so comparing it with a title-only record matched
+    new work to unrelated issues. Titles are compared with titles."""
+    return candidate["tokens"] if item["body"] else candidate["title_tokens"]
+
+
 def _duplicate_match(candidate: dict, existing: list[dict]) -> dict | None:
     best: tuple[float, dict] | None = None
     for item in existing:
@@ -666,7 +684,7 @@ def _duplicate_match(candidate: dict, existing: list[dict]) -> dict | None:
         ):
             return {"reason": "content_hash", "match": item, "score": 1.0}
         overlap, jaccard, shared = _issue_similarity(
-            candidate["tokens"], item["tokens"]
+            _comparable_tokens(candidate, item), item["tokens"]
         )
         if shared < EVOLVE_ISSUE_MIN_SHARED_TOKENS:
             continue

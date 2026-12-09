@@ -1441,7 +1441,10 @@ view of **open and closed** issues, treats closed `not_planned` issues as
 duplicate/rejected work, and records reviewer-filed issue fingerprints in the
 local `evolve_issues` ledger. Duplicate candidates are skipped with telemetry,
 so deduplication is not limited to the newest 50 open issues or to the current
-reviewer pass.
+reviewer pass. A ledger row keeps only its title, so it is compared with the
+candidate's title, not with the whole issue text. The applier reads open
+issues only, so the audit files remaining work as an issue instead of leaving
+it in `docs/ROADMAP.md` or in a comment on a closed issue.
 
 To avoid completing the **lethal trifecta** — private-data access + untrusted
 web content + exfiltration — inside one privileged child (#79), the reviewer
