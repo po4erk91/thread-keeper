@@ -8,6 +8,114 @@ question. Below is the current work and the history behind it.
 
 ---
 
+## 2026-12-09 reviewer audit
+
+**Report a timeout after its final retry
+([#257 follow-up](https://github.com/po4erk91/thread-keeper/issues/257#issuecomment-7538499881)).**
+
+People who enable background failure notices can miss a worker that stops
+after its last timeout retry. The task leaves running work, but neither a
+failure notice nor a recent-failure entry explains that it has no continuation.
+Status shows only a timeout count.
+
+A disposable synthetic probe called the real retry decision and failure
+scanners, with worker launches intercepted. Exhausted retries and disabled
+retries each produced a stop event and one timeout count, but no notifier or
+recent-failure result. A refused-launch control appeared in both failure
+views; a successful-continuation control stayed quiet. The probe killed no
+process, launched no worker, and made no external request.
+
+Complete the existing repeated-timeout reporting work by giving timeouts
+without a continuation an explicit terminal outcome. Share that outcome
+between notices and failure history, with a safe reason and the affected
+role. Preserve quiet handling for a successful continuation and work whose
+own loop still manages recovery. Cover retry exhaustion, disabled retries,
+restart, delayed polling, cooldowns, and notification controls in a composed
+watchdog-to-notifier/status regression. Keep status reads observational and
+retain the current retry limits and redaction.
+
+## 2026-12-08 reviewer audit
+
+**Preserve approved access during timeout recovery
+([#355 follow-up](https://github.com/po4erk91/thread-keeper/issues/355#issuecomment-7503806816)).**
+
+People expecting a timed-out worker to continue its assignment can receive a
+replacement that cannot finish or has broader tool access. Recovery restores
+the task's role but rebuilds only part of its approved launch policy. The
+documented read-only retry default correctly blocks durable writes, including
+the completion record required by an approved writer's assignment.
+
+A disposable probe used the real launch and authorization paths while
+intercepting process creation. An approved maintenance writer recorded
+completion, but its continuation received read-only memory access and the same
+completion tool refused it. A research continuation regained memory-search
+preapproval that its initial launch excluded. Its new identity also failed the
+pending digest's owner check. This verifies launch configuration and local
+authorization, not data export or a production incident. Eight existing focused
+launch, ownership, and watchdog tests passed without covering this combined
+recovery path.
+
+Recover the verified access, namespace, effective tool restriction, and pending
+handoff ownership for each continuation. Issue fresh child credentials, refuse
+the previous writer after ownership transfers, and retain read-only and proposal
+limits. Missing or inconsistent authority must refuse a retry before a worker
+starts. Cover real completion and handoff calls, old-owner rejection, accepted
+handoff replay, and Curator pass/batch/snapshot binding with intercepted launches.
+Keep timeout verdicts, retry caps, and admission checks. This extends the existing
+research boundary and task-grant work in #263, #366, and #385.
+
+**Keep forgotten proposals from restoring erased text
+([#104 follow-up](https://github.com/po4erk91/thread-keeper/issues/104#issuecomment-7530664595)).**
+
+People who forget a session can still find the same text waiting for memory
+review. Approving that old proposal can restore it to active memory. The
+proposal queue added by #385 is outside the current erasure plan, even when
+the source conversation and its task are removed.
+
+A disposable probe called the real proposal, forget, and approval tools. It
+removed the synthetic source dialog and task, but the pending proposal kept
+its full arguments. The dry-run report did not count proposals. Approval after
+erasure succeeded and recreated the quote in verbatim memory. Six existing
+focused erasure and proposal-review tests passed without covering this sequence.
+The probe used a temporary database with background daemons disabled and
+launched no worker or external request.
+
+Extend the existing erasure plan to affected proposal arguments and results,
+including decided records. Resolve their source through child/task provenance,
+stop later approval from replaying erased proposals, and coordinate approvals
+already applying and source children still running. Preserve unrelated work and
+keep only bounded, content-free audit metadata where needed. Add the composed
+proposal, erasure, approval, and restart case to #371's lifecycle evaluation,
+with an unrelated-proposal control, and document the proposal-erasure boundary.
+
+## 2026-12-07 reviewer audit
+
+**Keep superseded Curator reports retired after cleanup
+([#349 follow-up](https://github.com/po4erk91/thread-keeper/issues/349#issuecomment-7475936661)).**
+
+People who enable audit cleanup can keep obsolete memory snapshots
+indefinitely. With age-only retention, advice replaced by a newer audit can
+also return to the automatic queue after the newer audit is deleted. The
+applier selects the newest endorsed pass, but leaves older batches marked
+unapplied. Retention protects those batches, and deleting the newer pass loses
+the evidence that kept the old reports out of the queue.
+
+A disposable synthetic probe selected only the newer report, marked it
+applied, and confirmed an empty queue. The two older reports and 4,800
+characters of frozen batch text remained. With a one-day retention window and
+count protection disabled, two later cleanup passes removed the newer pass;
+both older reports then became selectable again. The probe did not exercise
+the default count protection, launch a model worker, or send an external
+request.
+
+Record supersession separately from successful application, share that outcome
+between selection and cleanup, and preserve enough ordering evidence after
+newer pass records expire. Let obsolete bodies follow the configured retention
+window while protecting current pending work, active workers, retryable passes,
+and recovery material. Cover age-only and combined age/count policies,
+completion, cleanup, and restart in one cross-path regression. Keep the existing
+safe file boundaries, dry-run behavior, and deletion retries.
+
 ## 2026-12-06 reviewer audit
 
 **Bound failed promoted-suggestion retries ([#365 follow-up](https://github.com/po4erk91/thread-keeper/issues/365#issuecomment-7453256131)).**
