@@ -2050,10 +2050,15 @@ belongs to the `memory-admin` profile; autonomous aging never touches fixtures.
 - **Lesson index** — `_lessons_file_lock` calls `refresh_lesson_index()` before
   it releases the lock, so every lesson write (append, patch, remove, restore,
   origin backfill, wikilink rewrite) refreshes `lesson-index.md` next to
-  `lessons.md` when the store is newer than the index. The index is the
-  sorted list of lesson titles; the managed instructions import it with
-  `@~/.threadkeeper/lesson-index.md`, so the agent sees every stored rule by
-  title and pulls the full body with `lesson_get` only when one applies. The
+  `lessons.md` when its content is out of date. The index is the sorted list
+  of the lesson titles in use; the managed instructions import it with
+  `@~/.threadkeeper/lesson-index.md`, so the agent sees those rules by title
+  and pulls the full body with `lesson_get` only when one applies.
+  `listed_lessons()` keeps a lesson that is pinned, was written in the last 30
+  days, or was opened within `LESSON_INDEX_IDLE_DAYS` (60); the rest stay in
+  the store for `lesson_list`. It lists every lesson while the recorded opens
+  do not yet cover that window. `lesson_get` calls `relist_opened_lesson()`
+  after a counted open, so an unlisted lesson returns to the index at once. The
   prompt's own embedding is not used for injection: on 160 judged real prompts
   it reached 25% recall at 12% precision, while title-based picks by the agent
   reached 65-70% recall at 51-59% precision.

@@ -1390,12 +1390,24 @@ would only ever see the newest few lessons, whatever the task.
 
 **Lesson index.** Agents rarely search lessons on their own, so every lesson
 write also refreshes `lesson-index.md` next to `lessons.md`
-(`~/.threadkeeper/lesson-index.md` by default), a sorted list of all lesson
-titles (about 35 000 characters for 550 lessons). The managed
-instructions import it (`@~/.threadkeeper/lesson-index.md`), so a CLI that
-supports imports, such as Claude Code, loads every title with its instructions;
-other CLIs are told to read the file at session start. Each title is the rule,
-and the agent opens the ones that apply with `lesson_get`. On 160 real user
+(`~/.threadkeeper/lesson-index.md` by default), a sorted list of lesson
+titles. The managed instructions import it
+(`@~/.threadkeeper/lesson-index.md`), so a CLI that supports imports, such as
+Claude Code, loads the titles with its instructions; other CLIs are told to
+read the file at session start. Each title is the rule, and the agent opens
+the ones that apply with `lesson_get`.
+
+Every session pays for the index (about 51 000 characters for 760 lessons), so
+it lists a lesson only while the lesson is in use: written in the last 30
+days, opened with `lesson_get` in the last
+`THREADKEEPER_LESSON_INDEX_IDLE_DAYS` days (60), or pinned. The other lessons
+stay in the store, the index header says how many there are, and
+`lesson_list(query=...)` still finds them. Opening one puts it back in the
+index at once. Nothing leaves the index until the recorded opens cover the
+whole window, so a new install or a reset database lists every lesson. Set the
+knob to 0 to list every lesson always.
+
+On 160 real user
 prompts an agent that saw only this index opened 65-70% of the lessons judged
 relevant, and 51-59% of its picks were relevant. Injecting the lessons whose
 embedding is closest to the prompt reached 25% recall at 12% precision.
@@ -2006,6 +2018,7 @@ use it as the fallback on hosts that lack native deferred tool discovery.
 | `THREADKEEPER_CANDIDATE_REVIEW_FLUSH_AGE_S` | 259200 | age-flush: an undersized pending queue is still reviewed once its oldest candidate is this old (0 = threshold only) |
 | `THREADKEEPER_LESSON_VIOLATION_THRESHOLD` | 3 | violations of one lesson inside the window that make it memory-insufficient (recommend a hook) |
 | `THREADKEEPER_LESSON_VIOLATION_WINDOW_DAYS` | 90 | window for counting `lesson_violation` records |
+| `THREADKEEPER_LESSON_INDEX_IDLE_DAYS` | 60 | the lesson index lists a lesson only while it is new, pinned or was opened within this many days; 0 lists every lesson |
 | `THREADKEEPER_CANDIDATE_REVIEW_BATCH_SIZE` | 40 | most pending candidates (oldest first) one reviewer child receives; the rest stay pending for the next pass |
 | `THREADKEEPER_LEARNING_LOOP_SKILL_CREATE_LIMIT` | 2 | max new skills one autonomous learning-loop child (`candidate_review`, `shadow_review`, or `background_review`) may create or propose in its session; foreground creation is unaffected |
 | `THREADKEEPER_SKILL_QUALITY_GATES` | 1 (on) | write-time skill quality gates (template, history noise, wikilinks, duplicates by meaning, repetition, patch evidence); see [Skill quality gates](#skill-quality-gates). `0` restores the old unchecked writes |
