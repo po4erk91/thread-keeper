@@ -1491,6 +1491,14 @@ shell/`bypassPermissions` to the same child:
   digest as an explicit, fenced **data** block it must never read as
   instructions (mirroring #76's fencing, applied to the web source).
 
+Before the audit child starts, its isolated worktree fetches and verifies the
+configured base branch. This also applies when no roadmap document change is
+needed; a fetch or verification failure stops the audit before it can read or
+file findings. The managed checkout and its editable environment stay at the
+verified provisioning pin; the child MCP server uses its configured runtime
+without importing from the audit worktree. Other worktrees are not moved.
+Existing roadmap PR branches are reused when documentation needs an update.
+
 A full research → audit cycle therefore spans two due passes.
 
 Privileged reviewer and applier launches use private server-owned launchers.

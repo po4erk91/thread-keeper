@@ -1582,6 +1582,14 @@ back explicitly and are treated the same. The host process itself does not
 `cwd` — the Evolve reviewer, researcher, and applier use the managed checkout —
 are unchanged.
 
+The Evolve audit launcher fetches the configured base into a task-specific ref
+and verifies the isolated worktree at that commit before starting the reviewer.
+It refuses the launch on fetch, checkout, cleanliness, or verification failure,
+including audit-only passes. The managed checkout and its editable environment
+stay at the verified provisioning pin, while the child MCP server uses its
+configured runtime without importing from the audit worktree. Other worktrees
+are not reset; roadmap-document branch reuse remains separate.
+
 ### Internal spawn-result contract
 
 The public `spawn()` tool preserves its human-readable text response for MCP

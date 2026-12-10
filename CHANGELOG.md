@@ -116,6 +116,12 @@ version bumps follow semver per the policy in
   the subcommand, `pr comment`, `pr edit`, `pr review`, `issue edit`, and
   `gh api` fields used to reach GitHub unscrubbed.
 
+## v0.30.7 — 2026-12-10
+
+- **Fixed: roadmap audits review current code.** Before a reviewer starts, it
+  fetches and verifies the configured base in its isolated worktree. A failed
+  preparation stops the audit, while the verified provisioning checkout stays pinned.
+
 ## v0.30.6 — 2026-12-10
 
 - **Fixed: replaced Curator advice stays retired after cleanup (#506).** Older

@@ -4,6 +4,8 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import pytest
+
 
 _FAKE_CID = "aaaa0000-bbbb-1111-cccc-222233334444"
 
@@ -136,3 +138,145 @@ def test_failed_launch_keeps_owned_cleanup_retry(mp_with_cid, monkeypatch):
     consolidate = pkg["mcp"]._tool_manager._tools["consolidate"].fn
     assert "worktrees_removed=1" in consolidate(dry_run=False)
     assert not Path(claim["path"]).exists()
+
+
+def _audit_repo(tmp_path: Path) -> tuple[Path, Path, str]:
+    upstream = _init_repo(tmp_path)
+    _git(upstream, "checkout", "-b", "stable")
+    old = _git(upstream, "rev-parse", "HEAD")
+    clone = tmp_path / "pinned"
+    subprocess.run(["git", "clone", "--quiet", str(upstream), str(clone)], check=True)
+    _git(clone, "checkout", "--detach", old)
+    (upstream / "tracked.txt").write_text("current\n", encoding="utf-8")
+    _git(upstream, "add", "tracked.txt")
+    _git(upstream, "commit", "-m", "current")
+    return upstream, clone, old
+
+
+def _audit_launch(monkeypatch, pkg, repo, base="stable", failure=""):
+    import threadkeeper.evolve_daemon as daemon
+
+    spawn_mod = _configure_spawn(monkeypatch, pkg)
+    monkeypatch.setattr(daemon, "_base_branch_name", lambda: base)
+    monkeypatch.setattr(daemon, "_roadmap_doc_pr_context", lambda *_: (
+        "docs/roadmap-audit-existing", "existing open PR"))
+    monkeypatch.setattr(
+        spawn_mod, "_install_gh_safety_wrapper", lambda _: (pkg["tmp"], "gh")
+    )
+    launches = []
+    git_result = spawn_mod._git_result
+
+    def failing_git(args, cwd):
+        is_resolve = args[:2] == ["rev-parse", "--verify"]
+        if failure == "unresolved" and is_resolve and "refs/threadkeeper/audit/" in args[-1]:
+            return "", "injected unresolved base"
+        status_cmd = ["status", "--porcelain", "--untracked-files=all", "--ignored=matching"]
+        if failure == "unsafe" and args == status_cmd:
+            return "?? local-work", ""
+        if failure == "checkout" and args[:2] == ["reset", "--hard"]:
+            return "", "injected checkout failure"
+        head_cmd = ["rev-parse", "--verify", "HEAD^{commit}"]
+        if failure == "verification" and args == head_cmd:
+            return "", "injected verification failure"
+        return git_result(args, cwd)
+
+    if failure:
+        monkeypatch.setattr(spawn_mod, "_git_result", failing_git)
+
+    class FakePopen:
+        def __init__(self, _args, **kwargs):
+            cwd = Path(kwargs["cwd"])
+            launches.append((cwd, (cwd / "tracked.txt").read_text()))
+            self.pid = 4201
+
+    monkeypatch.setattr(spawn_mod.subprocess, "Popen", FakePopen)
+    result = daemon._spawn_audit(repo, [], "")
+    return spawn_mod, launches, result
+
+
+def test_audit_launch_reads_fetched_configured_base(mp_with_cid, monkeypatch):
+    pkg = mp_with_cid(_FAKE_CID)
+    upstream, repo, old = _audit_repo(pkg["tmp"])
+    _git(upstream, "branch", "docs/roadmap-audit-existing")
+    other = pkg["tmp"] / "other-worktree"
+    _git(repo, "worktree", "add", "--detach", str(other), old)
+    spawn_mod, launches, result = _audit_launch(monkeypatch, pkg, repo)
+    assert result.startswith("spawned audit"), result
+    assert len(launches) == 1
+    audit, contents = launches[0]
+    assert contents == "current\n"
+    assert spawn_mod._git_result(["rev-parse", "HEAD"], audit)[0] == (
+        spawn_mod._git_result(["rev-parse", "stable"], upstream)[0]
+    )
+    assert spawn_mod._git_result(["rev-parse", "HEAD"], repo)[0] == old
+    assert spawn_mod._git_result(["rev-parse", "HEAD"], other)[0] == old
+    assert (repo / "tracked.txt").read_text() == "base\n"
+    prompt = pkg["db"].get_db().execute(
+        "SELECT prompt FROM tasks ORDER BY started_at DESC LIMIT 1"
+    ).fetchone()[0]
+    assert "git checkout docs/roadmap-audit-existing" in prompt
+    assert not spawn_mod._git_result(["for-each-ref", "refs/threadkeeper/audit"], repo)[0]
+    from threadkeeper.task_worktrees import inspect_worktree
+    conn = pkg["db"].get_db()
+    conn.execute("UPDATE tasks SET ended_at=1")
+    row = dict(conn.execute("SELECT * FROM task_worktrees").fetchone())
+    result = inspect_worktree(conn, row, pkg["config"].TASK_LOG_DIR, {row["task_id"]})
+    assert result["status"] == "candidate", result
+    # Execute the actual prompt's branch-reuse recipe against the remote branch.
+    import textwrap
+    recipe = prompt.split("   branch when it already exists:\n", 1)[1].split(
+        "   Do not implement product/code fixes", 1
+    )[0]
+    monkeypatch.setattr(spawn_mod.subprocess, "Popen", spawn_mod._GIT_POPEN)
+    subprocess.run(["sh", "-c", textwrap.dedent(recipe)], cwd=audit, check=True)
+    assert _git(audit, "branch", "--show-current") == "docs/roadmap-audit-existing"
+    assert _git(other, "rev-parse", "HEAD") == old
+
+
+def test_audit_launch_fails_before_reads_when_base_fetch_fails(mp_with_cid, monkeypatch):
+    pkg = mp_with_cid(_FAKE_CID)
+    _, repo, old = _audit_repo(pkg["tmp"])
+    spawn_mod, launches, result = _audit_launch(monkeypatch, pkg, repo, base="missing")
+    assert result.startswith("spawn_error:") and "audit_snapshot_fetch_failed" in result
+    assert launches == []
+    assert spawn_mod._git_result(["rev-parse", "HEAD"], repo)[0] == old
+    assert pkg["db"].get_db().execute("SELECT COUNT(*) FROM tasks").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("failure", ["unresolved", "unsafe", "checkout", "verification"])
+def test_audit_preparation_failure_never_launches_reader(mp_with_cid, monkeypatch, failure):
+    pkg = mp_with_cid(_FAKE_CID)
+    _, repo, old = _audit_repo(pkg["tmp"])
+    spawn_mod, launches, result = _audit_launch(monkeypatch, pkg, repo, failure=failure)
+    assert result.startswith("spawn_error:") and "audit_snapshot_" in result
+    assert launches == []
+    assert spawn_mod._git_result(["rev-parse", "HEAD"], repo)[0] == old
+    assert pkg["db"].get_db().execute("SELECT COUNT(*) FROM tasks").fetchone()[0] == 0
+
+
+def test_audit_preparation_rejects_unverifiable_and_unsafe_worktrees(mp_with_cid, monkeypatch):
+    pkg = mp_with_cid(_FAKE_CID)
+    _, repo, _ = _audit_repo(pkg["tmp"])
+    spawn_mod = _configure_spawn(monkeypatch, pkg)
+    plan, error = spawn_mod._spawn_worktree_plan(str(repo), "tk_audit_verify")
+    assert not error
+    assert not spawn_mod._create_spawn_worktree(plan)
+    (plan.path / "untracked").write_text("local work")
+    assert "audit_snapshot_unsafe" in spawn_mod._prepare_audit_worktree(plan, "stable")
+    (plan.path / "untracked").unlink()
+    excludes = pkg["tmp"] / "excludes"
+    excludes.write_text("ignored-work\n")
+    assert not spawn_mod._git_result(["config", "core.excludesFile", str(excludes)], repo)[1]
+    (plan.path / "ignored-work").write_text("keep this work")
+    assert "audit_snapshot_unsafe" in spawn_mod._prepare_audit_worktree(plan, "stable")
+    assert (plan.path / "ignored-work").read_text() == "keep this work"
+    (plan.path / "ignored-work").unlink()
+    git_result = spawn_mod._git_result
+
+    def fail_verification(args, cwd):
+        if args == ["rev-parse", "--verify", "HEAD^{commit}"]:
+            return "", "injected verification failure"
+        return git_result(args, cwd)
+
+    monkeypatch.setattr(spawn_mod, "_git_result", fail_verification)
+    assert "audit_snapshot_verification_failed" in spawn_mod._prepare_audit_worktree(plan, "stable")
