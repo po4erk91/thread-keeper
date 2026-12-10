@@ -65,6 +65,18 @@ _DAEMON_STARTERS = [
 ]
 
 
+# These starters have lifecycles outside the evented/safety-thread supervisor.
+_SUPERVISION_EXCLUSIONS = {
+    ("search_proxy", "start_search_proxy"): "Per-process peer request service.",
+    ("skill_watcher", "start_skill_watcher"): "Filesystem observer lifecycle.",
+    ("config_watcher", "start_config_watcher"): "Configuration observer lifecycle.",
+    ("daemon_supervisor", "start_daemon_supervisor"): "Cannot supervise itself.",
+    ("notify", "start_notify_daemon"): "Notification polling service.",
+    ("sync.server", "start_server"): "HTTP listener lifecycle.",
+    ("sync.daemon", "start_sync_daemon"): "Peer reconciliation lifecycle.",
+}
+
+
 def start_daemons() -> list[str]:
     """Start every background loop once, in THIS process. Mirrors the block
     that used to live in identity._ensure_session; each starter is idempotent

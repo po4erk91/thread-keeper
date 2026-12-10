@@ -7,6 +7,12 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.30.8 — 2026-12-10
+
+- **Fixed: safety checks recover when their thread exits.** The shared host
+  observes and restarts enabled spawn watchdog and memory guard threads, and
+  their health appears in status without starting work from a status read.
+
 - **Added: memory proposals are decided automatically.** Writes proposed by
   background and session agents waited for `memory_proposal_decide`, which
   nobody ran, so the queue only grew. A new proposal-reviewer loop

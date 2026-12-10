@@ -126,3 +126,112 @@ def test_supervisor_restarts_dead_thread_and_clears_stale(mp_with_cid, monkeypat
         if thread is not None:
             thread.join(timeout=1)
         extract._started = False
+
+
+def test_host_starters_are_supervised_or_explicitly_excluded():
+    from threadkeeper.agent_status import _DAEMON_BINDINGS, _LOOP_DEFS
+    from threadkeeper.host import _DAEMON_STARTERS, _SUPERVISION_EXCLUSIONS
+
+    assert {loop["id"] for loop in _LOOP_DEFS} == set(_DAEMON_BINDINGS)
+    assert ("ingest", "_start_background_ingester") in {
+        (module, starter) for _, module, starter in _DAEMON_BINDINGS.values()
+    }
+    supervised = {(module, starter) for _, module, starter in _DAEMON_BINDINGS.values()}
+    starters = set(_DAEMON_STARTERS)
+    assert starters == (supervised & starters) | set(_SUPERVISION_EXCLUSIONS)
+    assert not (supervised & set(_SUPERVISION_EXCLUSIONS))
+    assert all(_SUPERVISION_EXCLUSIONS.values())
+
+
+def test_safety_enable_conditions(mp_with_cid, monkeypatch):
+    pkg = mp_with_cid("33334444-5555-6666-7777-888899990000")
+    from threadkeeper.agent_status import _LOOP_DEFS, daemon_enabled
+
+    cfg = pkg["config"]
+    monkeypatch.setattr(cfg, "BACKGROUND_DAEMONS_ALLOWED", True)
+    for loop in (item for item in _LOOP_DEFS if item.get("enable_any")):
+        monkeypatch.setattr(cfg, loop["interval"], 10)
+        for name in loop["enable_any"]:
+            monkeypatch.setattr(cfg, name, 0)
+        assert not daemon_enabled(loop, cfg)
+        for name in loop["enable_any"]:
+            monkeypatch.setattr(cfg, name, 1)
+            assert daemon_enabled(loop, cfg)
+            monkeypatch.setattr(cfg, name, 0)
+        monkeypatch.setattr(cfg, loop["enable_any"][0], 1)
+        monkeypatch.setattr(cfg, loop["interval"], 0)
+        assert not daemon_enabled(loop, cfg)
+        monkeypatch.setattr(cfg, loop["interval"], 10)
+        monkeypatch.setattr(cfg, "BACKGROUND_DAEMONS_ALLOWED", False)
+        assert not daemon_enabled(loop, cfg)
+        monkeypatch.setattr(cfg, "BACKGROUND_DAEMONS_ALLOWED", True)
+
+
+def test_safety_supervisor_recovers_stale_flags_and_status_is_passive(mp_with_cid, monkeypatch):
+    import importlib
+
+    pkg = mp_with_cid("33334444-5555-6666-7777-888899990000")
+    from threadkeeper import agent_status, daemon_supervisor
+
+    cfg = pkg["config"]
+    monkeypatch.setattr(cfg, "BACKGROUND_DAEMONS_ALLOWED", True)
+    monkeypatch.setattr(cfg, "DAEMON_HOST_ENABLED", True)
+    monkeypatch.setattr(cfg, "PROCESS_ROLE", "server")
+    safety = [loop for loop in agent_status._LOOP_DEFS if loop.get("enable_any")]
+    monkeypatch.setattr(agent_status, "_LOOP_DEFS", tuple(safety))
+    alive = {loop["id"]: False for loop in safety}
+    calls = []
+    now = int(time.time())
+    for loop in safety:
+        module = importlib.import_module("threadkeeper." + loop["starter_module"])
+        monkeypatch.setattr(cfg, loop["interval"], 10)
+        monkeypatch.setattr(module, loop["interval"], 10)
+        monkeypatch.setattr(module, "BACKGROUND_DAEMONS_ALLOWED", True)
+        monkeypatch.setattr(module, "_started", True)
+        for key in loop["enable_any"]:
+            monkeypatch.setattr(cfg, key, 0)
+            monkeypatch.setattr(module, key, 0)
+        key = loop["enable_any"][-1]
+        monkeypatch.setattr(cfg, key, 1)
+        monkeypatch.setattr(module, key, 1)
+        monkeypatch.setattr(module, "daemon_thread_alive", lambda name: alive[name])
+        def start(name, target):
+            calls.append(name)
+            alive[name] = True
+        monkeypatch.setattr(module, "start_daemon_thread", start)
+
+    monkeypatch.setattr(daemon_supervisor, "daemon_thread_status", lambda name: {
+        "thread_alive": alive[name], "thread_started_at": now if alive[name] else None,
+    })
+    monkeypatch.setattr(agent_status, "daemon_thread_status", lambda name: {
+        "thread_alive": False, "thread_started_at": None,
+    })
+    before = agent_status.agent_status_snapshot(refresh=False)
+    assert all(_loop(before, loop["id"])["verdict"] == "dead" for loop in safety)
+    assert calls == []
+    assert daemon_supervisor.supervise_once(now=now)["restarted"] == 2
+    after = agent_status.agent_status_snapshot(refresh=False)
+    assert all(_loop(after, loop["id"])["verdict"] == "ok" for loop in safety)
+    assert daemon_supervisor.supervise_once(now=now)["restarted"] == 0
+    for loop in safety:
+        module = importlib.import_module("threadkeeper." + loop["starter_module"])
+        getattr(module, loop["starter_name"])()
+    conn = pkg["db"].get_db()
+    try:
+        events = conn.execute(
+            "SELECT target FROM events WHERE kind='daemon_restarted' ORDER BY target"
+        ).fetchall()
+        assert [row["target"] for row in events] == ["memory_guard", "spawn_budget"]
+    finally:
+        conn.close()
+    assert sorted(calls) == ["memory_guard", "spawn_budget"]
+    for loop in safety:
+        alive[loop["id"]] = False
+        monkeypatch.setattr(cfg, loop["enable_any"][-1], 0)
+        module = importlib.import_module("threadkeeper." + loop["starter_module"])
+        monkeypatch.setattr(module, loop["enable_any"][-1], 0)
+        getattr(module, loop["starter_name"])()
+    assert daemon_supervisor.supervise_once(now=now)["restarted"] == 0
+    disabled = agent_status.agent_status_snapshot(refresh=False)
+    assert all(_loop(disabled, loop["id"])["verdict"] == "disabled" for loop in safety)
+    assert len(calls) == 2

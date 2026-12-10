@@ -600,7 +600,19 @@ thread that exits can be started again. The daemon host's lightweight
 supervisor (`THREADKEEPER_DAEMON_SUPERVISOR_INTERVAL_S`, default 30 s; `0`
 disables it) persists one mutable `daemon_health` row per loop and emits a
 `daemon_restarted` event when it revives one. This avoids a heartbeat event
-stream while allowing thin MCP servers to report host-owned thread state.
+stream while allowing thin MCP servers to report host-owned thread state. The
+spawn-budget watchdog is enabled when its poll interval and either its RSS or
+runtime limit are positive; the memory guard needs a positive poll interval and
+at least one per-process or aggregate threshold. Both also require background
+daemons to be allowed. Their status reports thread liveness, not pass staleness,
+because they do not emit successful-pass events. Status reads never restart them.
+
+The host starter coverage test requires every starter to be supervised or listed
+as an intentional exclusion. Search proxy, skill and config watchers,
+notifications, and sync use separate service/observer lifecycles; the supervisor
+cannot supervise itself. Initial ingest is a one-shot startup operation, while
+the ongoing ingester is supervised. These exclusions are recorded in
+`host._SUPERVISION_EXCLUSIONS` and do not claim automatic recovery.
 
 `agent_status` JSON, `mp_health()`, and `mp_dashboard()` expose each loop's
 `thread_alive`, latest successful-pass age, and `ok` / `stale` / `dead` /

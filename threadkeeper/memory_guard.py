@@ -35,6 +35,7 @@ from .config import (
     TASK_LOG_DIR,
 )
 from .db import get_db
+from .daemon_liveness import daemon_thread_alive, start_daemon_thread
 from .helpers import daemon_sleep
 from . import process_health
 from .task_spool import append_spool_text
@@ -723,7 +724,7 @@ def _daemon_loop() -> None:
 def start_memory_guard_daemon() -> None:
     """Idempotent daemon starter. Runs only in foreground parent processes."""
     global _started
-    if _started:
+    if _started and daemon_thread_alive("memory_guard"):
         return
     if MEMORY_GUARD_POLL_S <= 0:
         return
@@ -736,8 +737,5 @@ def start_memory_guard_daemon() -> None:
         return
     if not BACKGROUND_DAEMONS_ALLOWED:
         return
-    t = threading.Thread(
-        target=_daemon_loop, name="memory_guard", daemon=True,
-    )
-    t.start()
+    start_daemon_thread("memory_guard", _daemon_loop)
     _started = True

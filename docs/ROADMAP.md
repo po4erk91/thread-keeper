@@ -10,7 +10,7 @@ question. Below is the current work and the history behind it.
 
 ## 2026-12-10 reviewer audit
 
-Six verified follow-ups were recorded; four remain open. Their earlier roadmap
+Six verified follow-ups were recorded; three remain open. Their earlier roadmap
 entries linked only to comments on closed issues, which the automatic
 implementer does not pick up:
 
@@ -22,12 +22,10 @@ implementer does not pick up:
   ([#507](https://github.com/po4erk91/thread-keeper/issues/507)).** The audit
   verifies a freshly fetched configured base in its isolated worktree before
   launch, while the managed provisioning checkout remains pinned.
-- **Recover exited safety threads
+- **Completed in v0.30.8: recover exited safety threads
   ([#508](https://github.com/po4erk91/thread-keeper/issues/508)).** The shared
-  host's supervisor omits the spawn watchdog and memory guard. A disposable
-  probe confirmed that neither was observed or requested for restart; a
-  registered learning-loop control requested recovery. Cover both safety
-  threads with their full enable conditions and keep status reads passive.
+  host now monitors and restarts the spawn watchdog and memory guard when
+  enabled. Status reports their liveness without starting work.
 
 - **Keep research workers within their approved access
   ([#511](https://github.com/po4erk91/thread-keeper/issues/511)).** The Codex
@@ -231,8 +229,8 @@ findings and plans from those dates.
   the shared cadence for every session.
 - **Schedule after a restart, on main and unreleased.** The reviewer, Curator,
   and probe now wait until their saved pass is due after a host restart. A check that
-  finds work is not due no longer adds a whole interval to that wait. This
-  scheduling fix leaves the safety-thread supervision follow-up below open.
+  finds work is not due no longer adds a whole interval to that wait. The
+  safety-thread supervision follow-up below was completed in v0.30.8.
 - **Public text redaction, on main and unreleased.** The GitHub wrapper now
   covers titles, body files, piped text, edits, reviews, and API text fields.
   The shell-startup gap in
@@ -244,7 +242,7 @@ findings and plans from those dates.
 keeps one memory subscription per connection and URI. Unsubscribe and connection
 teardown now release the matching subscriptions.
 
-**Safety-daemon supervision follow-up
+**Safety-daemon supervision follow-up (completed in v0.30.8)
 ([#508](https://github.com/po4erk91/thread-keeper/issues/508), remaining work after
 [#114](https://github.com/po4erk91/thread-keeper/issues/114#issuecomment-7020468533))**
 
