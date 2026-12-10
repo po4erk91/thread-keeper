@@ -7,6 +7,12 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.30.8 — 2026-12-10
+
+- **Fixed: safety checks recover when their thread exits.** The shared host
+  observes and restarts enabled spawn watchdog and memory guard threads, and
+  their health appears in status without starting work from a status read.
+
 - **Changed: the lesson index lists only lessons in use.** The index is loaded
   into every session and grew with every lesson (about 51 000 characters for
   760 lessons). It now lists a lesson while it is new (30 days), pinned, or

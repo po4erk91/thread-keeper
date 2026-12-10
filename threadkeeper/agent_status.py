@@ -272,12 +272,29 @@ _LOOP_DEFS: tuple[dict[str, Any], ...] = (
         "backlog_sql": "SELECT COUNT(*) FROM skill_usage WHERE classification='production'",
         "backlog_label": "tracked skills",
     },
+    {
+        "id": "spawn_budget", "name": "Spawn watchdog",
+        "event": "spawn_budget_pass", "interval": "SPAWN_BUDGET_POLL_S",
+        "enable_any": ("SPAWN_BUDGET_MB", "SPAWN_MAX_RUNTIME_S"),
+        "liveness_only": True,
+        "work": "Monitors child memory and runtime limits",
+    },
+    {
+        "id": "memory_guard", "name": "Memory guard",
+        "event": "memory_guard_pass", "interval": "MEMORY_GUARD_POLL_S",
+        "enable_any": ("MEMORY_GUARD_WARN_MB", "MEMORY_GUARD_KILL_MB",
+                       "MEMORY_GUARD_AGG_WARN_MB", "MEMORY_GUARD_AGG_KILL_MB"),
+        "liveness_only": True,
+        "work": "Monitors server memory limits",
+    },
 )
 
 # This is the daemon registry as well as the status-loop registry.  Imports
 # remain lazy in the supervisor so merely rendering status never imports every
 # daemon module (or starts a background loop as a side effect).
 _DAEMON_BINDINGS: dict[str, tuple[str, str, str]] = {
+    "spawn_budget": ("spawn_budget", "spawn_budget", "start_budget_daemon"),
+    "memory_guard": ("memory_guard", "memory_guard", "start_memory_guard_daemon"),
     "ingest": ("thread-keeper-live-ingest", "ingest", "_start_background_ingester"),
     "retention": ("retention", "retention", "start_retention_daemon"),
     "shadow_review": ("shadow_review", "shadow_review", "start_shadow_daemon"),
@@ -309,6 +326,19 @@ for _loop_def in _LOOP_DEFS:
         starter_module=_module_name,
         starter_name=_start_name,
     )
+
+
+def daemon_enabled(loop: dict[str, Any], settings: Any) -> bool:
+    """Apply the registry's interval and optional safety enable conditions."""
+    if float(getattr(settings, loop["interval"], 0) or 0) <= 0:
+        return False
+    conditions = loop.get("enable_any")
+    if conditions is None:
+        return True
+    return bool(settings.BACKGROUND_DAEMONS_ALLOWED and any(
+        float(getattr(settings, name, 0) or 0) > 0 for name in conditions
+    ))
+
 
 _RESULT_WINDOW_S = 3600
 _RESULT_SUMMARY_LIMIT = 240
@@ -598,8 +628,9 @@ def _daemon_health(
     conn, loop: dict[str, Any], interval_s: float, now: int
 ) -> dict[str, Any]:
     """Return local-or-host daemon liveness plus a non-destructive verdict."""
-    enabled = interval_s > 0
     from . import config
+
+    enabled = daemon_enabled(loop, config)
 
     local = daemon_thread_status(loop["thread_name"])
     observed_at = None
@@ -649,7 +680,12 @@ def _daemon_health(
     else:
         intervals = max(1, int(getattr(config, "DAEMON_STALE_INTERVALS", 3) or 3))
         stale_after_s = max(1.0, interval_s) * intervals
-        verdict = "stale" if success_age_s is not None and success_age_s > stale_after_s else "ok"
+        stale = (
+            not loop.get("liveness_only")
+            and success_age_s is not None
+            and success_age_s > stale_after_s
+        )
+        verdict = "stale" if stale else "ok"
     return {
         "thread_alive": bool(local["thread_alive"]),
         "thread_started_at": started_at,
@@ -734,6 +770,7 @@ def _loop_status(
     from . import config
 
     interval_s = float(getattr(config, loop["interval"], 0) or 0)
+    enabled = daemon_enabled(loop, config)
     threshold = int(getattr(config, loop.get("threshold", ""), 0) or 0)
     ready_backlog_min = int(loop.get("ready_backlog_min", 0) or 0)
     backlog = _backlog_count(conn, loop, now, allow_external=allow_external)
@@ -742,7 +779,7 @@ def _loop_status(
     running = agents_by_role.get(loop.get("role", ""), [])
     rss_mb = sum(a["rss_mb"] for a in running)
     due = False
-    if interval_s > 0:
+    if enabled and not loop.get("liveness_only"):
         last_at = last["at"]
         if last_at is None:
             due = loop.get("event") != "ingest_pass"
@@ -751,7 +788,7 @@ def _loop_status(
 
     if running:
         status = "running"
-    elif interval_s <= 0:
+    elif not enabled:
         status = "off"
     elif loop.get("ready_on_due") and due:
         status = "ready"
@@ -785,7 +822,7 @@ def _loop_status(
         "name": loop["name"],
         "description": loop.get("description", loop["work"]),
         "status": status,
-        "enabled": interval_s > 0,
+        "enabled": enabled,
         "due": due,
         "interval_s": interval_s,
         "threshold": threshold,
