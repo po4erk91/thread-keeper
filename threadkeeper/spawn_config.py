@@ -21,8 +21,8 @@ decision (`model_routes.active_route`); all three values then come from that
 decision. Without one, `auto` keeps the active-CLI meaning.
 
 Roles map to LLM-backed spawn() call-sites: shadow_observer, archivist,
-candidate_reviewer, curator, dialectic_validator, probe_runner,
-evolve_researcher, evolve_reviewer, and evolve_applier. Mechanical extract and
+candidate_reviewer, proposal_verifier, curator, dialectic_validator,
+probe_runner, evolve_researcher, evolve_reviewer, and evolve_applier. Mechanical extract and
 other deterministic jobs are intentionally excluded. Resolution is
 case-insensitive.
 """

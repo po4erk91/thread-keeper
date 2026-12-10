@@ -43,6 +43,7 @@ _DAEMON_STARTERS = [
     ("curator", "start_curator_daemon"),
     ("extract_daemon", "start_extract_daemon"),
     ("candidate_reviewer", "start_candidate_reviewer_daemon"),
+    ("proposal_reviewer", "start_proposal_reviewer_daemon"),
     ("probe_daemon", "start_probe_daemon"),
     ("evolve_daemon", "start_evolve_daemon"),
     ("evolve_applier", "start_evolve_applier_daemon"),
@@ -62,6 +63,18 @@ _DAEMON_STARTERS = [
     ("sync.server", "start_server"),
     ("sync.daemon", "start_sync_daemon"),
 ]
+
+
+# These starters have lifecycles outside the evented/safety-thread supervisor.
+_SUPERVISION_EXCLUSIONS = {
+    ("search_proxy", "start_search_proxy"): "Per-process peer request service.",
+    ("skill_watcher", "start_skill_watcher"): "Filesystem observer lifecycle.",
+    ("config_watcher", "start_config_watcher"): "Configuration observer lifecycle.",
+    ("daemon_supervisor", "start_daemon_supervisor"): "Cannot supervise itself.",
+    ("notify", "start_notify_daemon"): "Notification polling service.",
+    ("sync.server", "start_server"): "HTTP listener lifecycle.",
+    ("sync.daemon", "start_sync_daemon"): "Peer reconciliation lifecycle.",
+}
 
 
 def start_daemons() -> list[str]:

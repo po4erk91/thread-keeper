@@ -98,8 +98,13 @@ def skill_context(conn: sqlite3.Connection, name: str, skill: Path) -> dict[str,
     return {"source": source, "text": excerpt, "revision": revision}
 
 
+def evaluation_configured() -> bool:
+    """Whether this host has a behavioural skill evaluation set up."""
+    return CURATOR_CALIPER_DIR is not None
+
+
 def context_revision(conn: sqlite3.Connection, name: str, skill: Path) -> str | None:
-    context = skill_context(conn, name, skill) if CURATOR_CALIPER_DIR else None
+    context = skill_context(conn, name, skill) if evaluation_configured() else None
     return context["revision"] if context else None
 
 

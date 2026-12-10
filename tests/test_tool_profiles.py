@@ -62,6 +62,7 @@ def test_full_profile_preserves_the_complete_registry(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("profile", [
     "coordination", "memory-admin", "learning-loops", "model-router", "curator-research",
+    "proposal-review",
 ])
 def test_named_profile_membership_is_pinned(tmp_path, monkeypatch, profile):
     pkg = _load_profile(tmp_path, monkeypatch, profile)
@@ -122,6 +123,7 @@ def test_child_profile_is_intersected_with_its_parent_surface():
     ("memory_admin", "memory-admin"),
     ("model_router", "model-router"),
     ("curator_researcher", "curator-research"),
+    ("proposal_verifier", "proposal-review"),
 ])
 def test_spawn_roles_choose_their_smallest_profile(role, profile):
     from threadkeeper.tool_profiles import child_profile_for_role

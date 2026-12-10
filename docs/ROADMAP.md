@@ -10,7 +10,7 @@ question. Below is the current work and the history behind it.
 
 ## 2026-12-10 reviewer audit
 
-Six verified follow-ups were recorded; five remain open. Their earlier roadmap
+Nine verified follow-ups were recorded; six remain open. Their earlier roadmap
 entries linked only to comments on closed issues, which the automatic
 implementer does not pick up:
 
@@ -18,19 +18,14 @@ implementer does not pick up:
   ([#506](https://github.com/po4erk91/thread-keeper/issues/506)).** Replaced
   reports stay out of the queue after cleanup, and their frozen bodies can
   expire while pending work and recovery material remain protected.
-- **Review current code before filing findings
-  ([#507](https://github.com/po4erk91/thread-keeper/issues/507)).** An isolated
-  audit starts from the managed checkout's old provisioning snapshot, even
-  when a newer remote base is available. Prepare and verify the current audit
-  snapshot before reading code or filing issues, including audits that need no
-  document change. Preserve the verified execution environment and existing
-  roadmap pull-request reuse.
-- **Recover exited safety threads
+- **Completed in v0.30.7: review current code before filing findings
+  ([#507](https://github.com/po4erk91/thread-keeper/issues/507)).** The audit
+  verifies a freshly fetched configured base in its isolated worktree before
+  launch, while the managed provisioning checkout remains pinned.
+- **Completed in v0.30.8: recover exited safety threads
   ([#508](https://github.com/po4erk91/thread-keeper/issues/508)).** The shared
-  host's supervisor omits the spawn watchdog and memory guard. A disposable
-  probe confirmed that neither was observed or requested for restart; a
-  registered learning-loop control requested recovery. Cover both safety
-  threads with their full enable conditions and keep status reads passive.
+  host now monitors and restarts the spawn watchdog and memory guard when
+  enabled. Status reports their liveness without starting work.
 
 - **Keep research workers within their approved access
   ([#511](https://github.com/po4erk91/thread-keeper/issues/511)).** The Codex
@@ -48,6 +43,21 @@ implementer does not pick up:
   and logs can cross the existing project boundary, including under a saved
   read-only child grant. Apply the current scope limits before returning
   content or opening logs; keep whole-system capacity counts content-free.
+- **Let read-only workers read cached status
+  ([#517](https://github.com/po4erk91/thread-keeper/issues/517)).** The status
+  tool and resource try to set up a database table during a read. A valid
+  read-only child grant refuses that operation. Read the existing budget
+  state without schema setup and keep the same access limits.
+- **Avoid missing-file warnings for examples and application files
+  ([#518](https://github.com/po4erk91/thread-keeper/issues/518)).** Explicitly
+  illustrative paths and files rooted in the target application are still
+  checked as bundled skill inputs. Recognize these contexts while keeping
+  real missing inputs and ambiguous references visible.
+- **Keep unapproved work on the normal schedule
+  ([#519](https://github.com/po4erk91/thread-keeper/issues/519)).** A successful
+  check with only unapproved or untrusted work schedules an hourly retry when
+  its result includes diagnostic details. Keep those details and approval
+  rules, but consume the configured interval after the completed check.
 
 The December 6 legacy-suggestion retry finding is resolved on current main:
 an explicit abort or the finished-attempt limit returns the suggestion to the
@@ -76,6 +86,12 @@ control preserved completion output at about 0.13 MiB. The scope probe exposed
 an unrelated project's synthetic task prompt and log; the existing recall
 predicate selected only the allowed task. These probes launched no workers or
 external requests and used temporary databases with background daemons disabled.
+
+Further checks reproduced the status-read and reference-classification gaps,
+plus the extra retry for missing approval, untrusted authors, and both together.
+All five disposable probes passed their paired controls, and 37 existing focused
+regressions passed. The probes used synthetic data, temporary databases, and
+disabled background daemons; they launched no workers or external requests.
 
 ## 2026-12-09 reviewer audit
 
@@ -192,6 +208,7 @@ pass on current main.
 **Review current code before filing findings
 ([#507](https://github.com/po4erk91/thread-keeper/issues/507), remaining work after
 [#128](https://github.com/po4erk91/thread-keeper/issues/128#issuecomment-7437700618)).**
+Completed in v0.30.7; the original finding follows.
 People relying on the roadmap audit can receive findings about code that has
 already changed. The managed repository stays at its provisioning pin, and a
 reviewer worktree starts there. The reviewer prompt asks for code/doc reads
@@ -233,8 +250,8 @@ findings and plans from those dates.
   the shared cadence for every session.
 - **Schedule after a restart, on main and unreleased.** The reviewer, Curator,
   and probe now wait until their saved pass is due after a host restart. A check that
-  finds work is not due no longer adds a whole interval to that wait. This
-  scheduling fix leaves the safety-thread supervision follow-up below open.
+  finds work is not due no longer adds a whole interval to that wait. The
+  safety-thread supervision follow-up below was completed in v0.30.8.
 - **Public text redaction, on main and unreleased.** The GitHub wrapper now
   covers titles, body files, piped text, edits, reviews, and API text fields.
   The shell-startup gap in
@@ -246,7 +263,7 @@ findings and plans from those dates.
 keeps one memory subscription per connection and URI. Unsubscribe and connection
 teardown now release the matching subscriptions.
 
-**Safety-daemon supervision follow-up
+**Safety-daemon supervision follow-up (completed in v0.30.8)
 ([#508](https://github.com/po4erk91/thread-keeper/issues/508), remaining work after
 [#114](https://github.com/po4erk91/thread-keeper/issues/114#issuecomment-7020468533))**
 
@@ -311,7 +328,9 @@ the earlier handoff work remains complete.
   returned only the allowed task. Apply the existing restrictions before
   returning task content or opening logs, including completion and failure
   details. Keep whole-system capacity counts free of private content.
-- **Let read-only workers read cached status ([#348 follow-up](https://github.com/po4erk91/thread-keeper/issues/348#issuecomment-6974248923)).**
+- **Let read-only workers read cached status
+  ([#517](https://github.com/po4erk91/thread-keeper/issues/517), remaining work
+  after [#348](https://github.com/po4erk91/thread-keeper/issues/348#issuecomment-6974248923)).**
   The real status tool and resource fail under a valid read-only child grant
   because their GitHub budget view attempts schema setup. A paired disposable
   probe succeeded after changing only that view to read the existing schema
@@ -323,7 +342,9 @@ recognizes explicit instructions to create a file in the target skill as
 outputs. Missing bundled inputs and ambiguous or mixed references remain
 checked in skill validation and the Curator manifest.
 
-**Resource-reference follow-up after [#382](https://github.com/po4erk91/thread-keeper/issues/382#issuecomment-6956231571)**
+**Resource-reference follow-up
+([#518](https://github.com/po4erk91/thread-keeper/issues/518), remaining work
+after [#382](https://github.com/po4erk91/thread-keeper/issues/382#issuecomment-6956231571))**
 
 People reviewing skills still see missing-file warnings for an explicitly
 illustrative asset and a path anchored to the target application repository.
@@ -334,8 +355,8 @@ genuinely missing bundled input was reported correctly.
 Extend the existing reference classification to recognize these two contexts
 without hiding ambiguous or mixed input uses. Keep skill validation and Curator
 manifests consistent, preserve protected sources, and cover the examples and
-real bundled inputs with paired regression cases. The existing tracker holds
-this remaining gap; #466's generated-output fix remains complete.
+real bundled inputs with paired regression cases. Issue #518 now tracks this
+remaining gap; #466's generated-output fix remains complete.
 
 **Completed in v0.30.0:** [#469](https://github.com/po4erk91/thread-keeper/issues/469)
 lets reviewers repair a lesson summary with an exact expected value. The body
@@ -350,7 +371,9 @@ the project-owned diagnostic-guidance gap; no runtime environment dump was found
 
 **Remaining issue-backed work**
 
-- **Keep approval-only queues on the normal schedule ([#365 follow-up](https://github.com/po4erk91/thread-keeper/issues/365#issuecomment-6876984665)).**
+- **Keep approval-only queues on the normal schedule
+  ([#519](https://github.com/po4erk91/thread-keeper/issues/519), remaining work
+  after [#365](https://github.com/po4erk91/thread-keeper/issues/365#issuecomment-6876984665)).**
   People who record work without approving implementation can make Evolve
   check GitHub every hour instead of waiting for the configured daily or weekly
   interval. A completed no-work check becomes a transient failure when its
@@ -359,8 +382,8 @@ the project-owned diagnostic-guidance gap; no runtime environment dump was found
   classifier in a test bench restored the normal interval while preserving
   retries for actual failures. Classify the outcome independently of its
   display details, keep both approval gates and diagnostics, and verify the
-  saved cursor, next retry, and next scheduler wake. The existing tracker
-  holds this follow-up to its completed retry-cadence work.
+  saved cursor, next retry, and next scheduler wake. Issue #519 tracks this
+  remaining diagnostic case after the completed retry-cadence work.
 - **Expire copied behavioral observations ([#455](https://github.com/po4erk91/thread-keeper/issues/455)).**
   People who enable conversation expiry can still have the same raw text kept
   in the behavioral-inference buffer. A synthetic probe deleted two expired
@@ -576,7 +599,7 @@ existing separation of web research and privileged writes.
 ## Spawned-child durable-memory access (#385)
 
 ✅ DONE. Public children default to read-only memory; proposal mode queues
-supported writes for foreground review. Private Curator/Evolve launchers own
+supported writes for the proposal reviewer. Private Curator/Evolve launchers own
 direct-write capabilities. Durable tools and storage enforce task-bound grants,
 child/proposal content remains observed, and SQL candidate selection respects
 the launch namespace. Schema v6 preserves existing memory scopes.

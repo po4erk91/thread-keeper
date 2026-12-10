@@ -7,6 +7,35 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.30.8 — 2026-12-10
+
+- **Fixed: safety checks recover when their thread exits.** The shared host
+  observes and restarts enabled spawn watchdog and memory guard threads, and
+  their health appears in status without starting work from a status read.
+
+- **Added: memory proposals are decided automatically.** Writes proposed by
+  background and session agents waited for `memory_proposal_decide`, which
+  nobody ran, so the queue only grew. A new proposal-reviewer loop
+  (`THREADKEEPER_PROPOSAL_REVIEW_INTERVAL_S`, default 900; 0 = off) hands
+  pending proposals, with the evidence they cite, to an independent verifier
+  child that can only record `memory_proposal_verdict`. The server then
+  applies each verdict through the original tool and its gates, at the
+  proposer's authority and in the proposal's own project. Queue-closing
+  `reject_candidate` proposals are applied without a verifier. A proposal
+  skipped twice, or left half-applied by a dead process, is closed as failed.
+  New tool `proposal_review_run(force, dry_run)`; new role
+  `proposal_verifier`.
+- **Fixed: user-model proposals cite a message that exists.** The validator
+  showed its child only the first 20 characters of a message id, so most
+  proposed claims and evidence named a source that could not be found and
+  would have been refused. The whole id is shown now, and a pending proposal
+  whose cut id starts exactly one stored message gets the whole id.
+- **Fixed: Curator promotions no longer wait for an evaluation that is not
+  set up.** The verifier was told to test every promotion and skill repair
+  with the behaviour evaluation. Without `THREADKEEPER_CURATOR_CALIPER_DIR`
+  that evaluation cannot run, so each pass left the change waiting for it.
+  The verifier now decides from the full text and the cited sources, and is
+  not given the evaluation tool.
 - **Changed: the lesson index lists only lessons in use.** The index is loaded
   into every session and grew with every lesson (about 51 000 characters for
   760 lessons). It now lists a lesson while it is new (30 days), pinned, or
@@ -115,6 +144,12 @@ version bumps follow semver per the policy in
   Titles, the short `-F` body-file flag, piped bodies, flags placed before
   the subcommand, `pr comment`, `pr edit`, `pr review`, `issue edit`, and
   `gh api` fields used to reach GitHub unscrubbed.
+
+## v0.30.7 — 2026-12-10
+
+- **Fixed: roadmap audits review current code.** Before a reviewer starts, it
+  fetches and verifies the configured base in its isolated worktree. A failed
+  preparation stops the audit, while the verified provisioning checkout stays pinned.
 
 ## v0.30.6 — 2026-12-10
 

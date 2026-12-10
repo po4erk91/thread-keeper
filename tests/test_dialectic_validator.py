@@ -954,3 +954,14 @@ def test_validator_child_is_not_told_to_call_a_tool_it_is_denied(
     prompt = pkg["dialectic_validator"].DIALECTIC_VALIDATOR_PROMPT
 
     assert "dialectic_observation_resolve" not in prompt
+
+
+def test_observation_rows_show_the_whole_message_id(tmp_path, monkeypatch):
+    """A cut id cannot be cited: the write that names it is refused on apply."""
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    message = "f6f88177-997a-4acf-a111-222233334444"
+    row = {"id": 7, "dialog_uuid": message, "user_quote": "keep it short",
+           "context": "", "source_cid": "c1"}
+
+    shown = pkg["dialectic_validator"]._format_observation_rows([(3, row)], 1)
+    assert f"#7 dialog={message} cid=c1 score=3" in shown

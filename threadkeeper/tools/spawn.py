@@ -766,6 +766,44 @@ def _create_spawn_worktree(worktree: _SpawnWorktree) -> str:
     return ""
 
 
+def _prepare_audit_worktree(worktree: _SpawnWorktree, base_branch: str) -> str:
+    """Fetch and verify the audit source without moving the provisioning checkout."""
+    _, err = _git_result(["check-ref-format", "--branch", base_branch], worktree.path)
+    if err:
+        return f"ERR audit_snapshot_invalid_base={err}"
+    ref = f"refs/threadkeeper/audit/{worktree.path.name}"
+    try:
+        _, err = _git_result(
+            ["fetch", "--no-tags", "origin",
+             f"+refs/heads/{base_branch}:{ref}",
+             f"+refs/heads/{base_branch}:refs/remotes/origin/{base_branch}"],
+            worktree.path,
+        )
+        if err:
+            return f"ERR audit_snapshot_fetch_failed={err}"
+        commit, err = _git_result(["rev-parse", "--verify", f"{ref}^{{commit}}"], worktree.path)
+        if err:
+            return f"ERR audit_snapshot_unresolved={err}"
+        status_cmd = ["status", "--porcelain", "--untracked-files=all", "--ignored=matching"]
+        dirty, err = _git_result(status_cmd, worktree.path)
+        if err or dirty:
+            return f"ERR audit_snapshot_unsafe={err or 'dirty worktree'}"
+        # This branch was just created for this task and checked clean above.
+        # Keep it attached so the owned-worktree cleanup can verify its owner.
+        _, err = _git_result(["reset", "--hard", commit], worktree.path)
+        if err:
+            return f"ERR audit_snapshot_checkout_failed={err}"
+        head, err = _git_result(["rev-parse", "--verify", "HEAD^{commit}"], worktree.path)
+        if err or head != commit:
+            return f"ERR audit_snapshot_verification_failed={err or 'HEAD mismatch'}"
+        dirty, err = _git_result(status_cmd, worktree.path)
+        if err or dirty or not worktree.child_cwd.is_dir():
+            return f"ERR audit_snapshot_verification_failed={err or 'unsafe checkout'}"
+        return ""
+    finally:
+        _git_result(["update-ref", "-d", ref], worktree.path)
+
+
 def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
                 model: str = "", effort: str = "",
                 permission_mode: str = "auto",
@@ -791,7 +829,8 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
                 _bypass_capability: object | None = None,
                 _curator_launch: object | None = None,
                 memory_access: str = "read_only",
-                _memory_capability: object | None = None) -> str:
+                _memory_capability: object | None = None,
+                _audit_base_branch: str = "") -> str:
     """Launch a NEW claude session in parallel — your primary parallelism primitive.
 
     REACH FOR THIS WHEN:
@@ -978,7 +1017,10 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
         return "ERR memory_access_escalation"
     sys_extra += f"\n\nDurable-memory access: {memory_access}. "
     if memory_access == "propose":
-        sys_extra += "Memory-writing calls create pending proposals for foreground review."
+        sys_extra += (
+            "Memory-writing calls create pending proposals; an independent "
+            "verifier accepts or rejects each one."
+        )
     elif memory_access == "read_only":
         sys_extra += "Report findings through the coordination channels."
     memory_token = secrets.token_urlsafe(32)
@@ -1293,7 +1335,14 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
         worktree_create_err = _create_spawn_worktree(worktree)
         if worktree_create_err:
             return _release(worktree_create_err)
+        if _audit_base_branch:
+            audit_err = _prepare_audit_worktree(worktree, _audit_base_branch)
+            if audit_err:
+                _remove_spawn_worktree(worktree)
+                return _release(audit_err)
         cwd = str(worktree.child_cwd)
+    elif _audit_base_branch:
+        return _release("ERR audit_snapshot_worktree_required")
     try:
         if visible:
             # Build a self-contained .command shell script that Terminal.app
@@ -1517,7 +1566,7 @@ def _spawn_evolve_reviewer(prompt: str, cwd: str = "", append_system: str = "",
                            extra_allowed_tools: str = "",
                            capture_output: bool = True,
                            visible: bool = True,
-                           slim: bool = True) -> str:
+                           slim: bool = True, audit_base_branch: str = "") -> str:
     """Launch the privileged reviewer through a server-owned capability."""
     from ..memory_access import TRUSTED_LAUNCH
     return _spawn_impl(
@@ -1536,6 +1585,7 @@ def _spawn_evolve_reviewer(prompt: str, cwd: str = "", append_system: str = "",
         memory_access="write",
         _memory_capability=TRUSTED_LAUNCH,
         _bypass_capability=_EVOLVE_BYPASS_CAPABILITY,
+        _audit_base_branch=audit_base_branch,
     )
 
 
@@ -1563,6 +1613,34 @@ def _spawn_evolve_applier(prompt: str, cwd: str = "", append_system: str = "",
         memory_access="write",
         _memory_capability=TRUSTED_LAUNCH,
         _bypass_capability=_EVOLVE_BYPASS_CAPABILITY,
+    )
+
+
+def _spawn_proposal_verifier(prompt: str) -> str:
+    """Launch the proposal verifier for the proposal-review loop.
+
+    It writes no memory and its only thread-keeper tool records a verdict;
+    a Claude child also gets no file, shell or web tool. The launch grant
+    carries the origin that lets it record verdicts, so only this
+    server-owned launcher can create a child whose verdicts the loop applies.
+    """
+    from ..memory_access import TRUSTED_LAUNCH, current_access
+    from ..proposal_reviewer import VERDICT_TOOL, VERIFIER_ROLE
+    from .memory_proposals import PROPOSAL_REVIEW_ORIGIN
+    if current_access().child:
+        return "ERR proposal_verifier_requires_trusted_launcher"
+    return _spawn_impl(
+        prompt=prompt,
+        permission_mode="auto",
+        capture_output=True,
+        visible=False,
+        role=VERIFIER_ROLE,
+        write_origin=PROPOSAL_REVIEW_ORIGIN,
+        slim=True,
+        memory_access="read_only",
+        allowed_tools_override=(VERDICT_TOOL,),
+        native_tools_override=("ToolSearch",),
+        _memory_capability=TRUSTED_LAUNCH,
     )
 
 
@@ -1608,7 +1686,7 @@ def spawn(prompt: str, cwd: str = "", append_system: str = "",
     `write_origin` labels ordinary child provenance; neither grants elevated
     permissions. Privileged Evolve children use private server-owned launchers.
     Children default to `memory_access="read_only"`; `propose` queues memory
-    writes for foreground review. Public callers cannot select `write`.
+    writes for the proposal reviewer. Public callers cannot select `write`.
     Watchdog continuation retries use `_spawn_impl` so retry lineage/config
     fields do not leak into the normal tool contract.
 

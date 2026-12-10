@@ -20,7 +20,7 @@ _started = False
 
 def supervise_once(now: int | None = None) -> dict[str, int]:
     """Persist liveness for registered daemons and revive dead enabled ones."""
-    from .agent_status import _LOOP_DEFS
+    from .agent_status import _LOOP_DEFS, daemon_enabled
     from .db import get_db
 
     at = int(time.time() if now is None else now)
@@ -29,8 +29,7 @@ def supervise_once(now: int | None = None) -> dict[str, int]:
     conn = get_db()
     try:
         for loop in _LOOP_DEFS:
-            interval_s = float(getattr(config, loop["interval"], 0) or 0)
-            enabled = interval_s > 0
+            enabled = daemon_enabled(loop, config)
             before = daemon_thread_status(loop["thread_name"])
             after = before
             if enabled and not before["thread_alive"]:

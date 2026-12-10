@@ -51,7 +51,6 @@ from .evolve_applier import (
     ROADMAP_DOC_BRANCH_PREFIX,
     ROADMAP_DOC_PR_MARKER,
     _base_branch_name,
-    _base_ref,
     _ensure_repo_ready,
     _fetch_open_issues,
     _git_worktree_precondition,
@@ -228,9 +227,8 @@ OUTPUTS
    - Include this marker in any roadmap-doc PR body so future passes can
      identify it:
        {roadmap_marker}
-   Start from an up-to-date mainline, reusing the deterministic branch when it
-   already exists:
-     git fetch origin {base_branch}
+   The audit started at the verified fetched base. Reuse the deterministic
+   branch when it already exists:
      git fetch origin {roadmap_branch}:refs/remotes/origin/{roadmap_branch} || true
      if git show-ref --verify --quiet refs/heads/{roadmap_branch}; then
        git checkout {roadmap_branch}
@@ -240,7 +238,7 @@ OUTPUTS
      elif git show-ref --verify --quiet refs/remotes/origin/{roadmap_branch}; then
        git checkout -b {roadmap_branch} --track origin/{roadmap_branch}
      else
-       git checkout -b {roadmap_branch} {base_ref}
+       git checkout -b {roadmap_branch} HEAD
      fi
    Do not implement product/code fixes in reviewer; only roadmap documentation
    changes are allowed.
@@ -1503,8 +1501,6 @@ def _spawn_audit(
         repo_root, int(time.time())
     )
     prompt = EVOLVE_AUDIT_PROMPT.format(
-        base_branch=_base_branch_name(),
-        base_ref=_base_ref(),
         roadmap_branch=roadmap_branch,
         roadmap_marker=ROADMAP_DOC_PR_MARKER,
         roadmap_pr_context=roadmap_pr_context,
@@ -1520,6 +1516,7 @@ def _spawn_audit(
         visible=False,
         capture_output=True,
         slim=True,
+        audit_base_branch=_base_branch_name(),
         extra_allowed_tools=(
             "Bash,Edit,Write,Read,Glob,Grep,"
             "mcp__thread-keeper__evolve_review,"

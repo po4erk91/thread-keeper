@@ -58,6 +58,7 @@ DELETE_CLASS_TOOLS = {
 WRITE_TOOLS = {
     "accept_candidate", "ask", "auto_review_trigger", "broadcast",
     "candidate_review_run", "claim_pickup", "close_thread", "config_reload",
+    "memory_proposal_verdict", "proposal_review_run",
     "convene_panel", "core_set", "curator_merge_verdict",
     "curator_evaluate_skill", "curator_verify_lesson",
     "curator_report_write", "curator_research_write", "curator_review",

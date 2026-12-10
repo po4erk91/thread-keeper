@@ -54,6 +54,7 @@ from .config import (
     SPAWN_TIMEOUT_RETRY_DELAY_S,
     TASK_LOG_DIR,
 )
+from .daemon_liveness import daemon_thread_alive, start_daemon_thread
 from .helpers import daemon_sleep
 from .db import get_db
 from .helpers import alive
@@ -497,7 +498,7 @@ def _parse_spawned_task_id(result: str) -> Optional[str]:
 
 # Roles whose loop re-runs a failed child itself (with the pass identity a
 # blind continuation would lack); a watchdog continuation would double-spawn.
-_SELF_RETRYING_ROLES = frozenset({"model_router"})
+_SELF_RETRYING_ROLES = frozenset({"model_router", "proposal_verifier"})
 
 
 def _record_retry_skipped(conn, task_id: str, summary: str, *, terminal: bool = False) -> None:
@@ -698,7 +699,7 @@ def _daemon_loop() -> None:
 def start_budget_daemon() -> None:
     """Idempotent daemon starter. Runs only in foreground parent processes."""
     global _started
-    if _started:
+    if _started and daemon_thread_alive("spawn_budget"):
         return
     if SPAWN_BUDGET_POLL_S <= 0:
         return
@@ -706,8 +707,5 @@ def start_budget_daemon() -> None:
         return  # both RSS budget and wall-clock watchdog (#80) off — nothing to do
     if not BACKGROUND_DAEMONS_ALLOWED:
         return
-    t = threading.Thread(
-        target=_daemon_loop, name="spawn_budget", daemon=True,
-    )
-    t.start()
+    start_daemon_thread("spawn_budget", _daemon_loop)
     _started = True
