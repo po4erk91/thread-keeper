@@ -91,6 +91,33 @@ def test_bootstrap_adds_schema_table_missing_from_current_version_db(fresh_mp):
         conn.close()
 
 
+def test_v6_upgrade_retires_older_unapplied_reports(fresh_mp):
+    db = fresh_mp["db"]
+    conn = db.get_db()
+    for pass_id, timestamp in (("older", 100), ("newer", 200)):
+        conn.execute(
+            "INSERT INTO curator_passes (pass_id,inventory_fingerprint,expected_batches,"
+            "mode,audit_manifest_path,created_at,updated_at,endorsed_at) "
+            "VALUES (?, 'fingerprint', 1, 'advisory', '', ?, ?, ?)",
+            (pass_id, timestamp, timestamp, timestamp),
+        )
+        conn.execute(
+            "INSERT INTO curator_batches (pass_id,batch_index,report_name,state) "
+            "VALUES (?,1,?,'complete')", (pass_id, f"REPORT-{pass_id}.md"),
+        )
+    conn.execute("DROP TABLE curator_report_retirements")
+    conn.execute("PRAGMA user_version=6")
+    conn.commit()
+    conn.close()
+    db.bootstrap_db(force=True)
+    conn = db.get_db()
+    assert [tuple(row) for row in conn.execute(
+        "SELECT pass_id,report_name,superseded_by FROM curator_report_retirements"
+    )] == [("older", "REPORT-older.md", "newer")]
+    assert conn.execute("SELECT apply_state FROM curator_batches WHERE pass_id='older'").fetchone()[0] == "unapplied"
+    conn.close()
+
+
 def test_non_duplicate_column_migration_error_surfaces(
     fresh_mp, monkeypatch, caplog
 ):

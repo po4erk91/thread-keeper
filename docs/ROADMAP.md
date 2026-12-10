@@ -10,16 +10,14 @@ question. Below is the current work and the history behind it.
 
 ## 2026-12-10 reviewer audit
 
-Three verified follow-ups now have open issues. Their earlier roadmap entries
+Three verified follow-ups were recorded; two remain open. Their earlier roadmap entries
 linked only to comments on closed issues, which the automatic implementer does
 not pick up:
 
-- **Keep obsolete Curator advice retired
-  ([#506](https://github.com/po4erk91/thread-keeper/issues/506)).** After the
-  newest applied audit is removed by age-only cleanup, older reports can return
-  to the queue. A disposable probe reproduced two returning reports and 3,400
-  retained characters of synthetic memory. Record supersession durably and let
-  replaced bodies expire without making old advice eligible again.
+- **Completed in v0.30.6: keep obsolete Curator advice retired
+  ([#506](https://github.com/po4erk91/thread-keeper/issues/506)).** Replaced
+  reports stay out of the queue after cleanup, and their frozen bodies can
+  expire while pending work and recovery material remain protected.
 - **Review current code before filing findings
   ([#507](https://github.com/po4erk91/thread-keeper/issues/507)).** An isolated
   audit starts from the managed checkout's old provisioning snapshot, even
@@ -123,7 +121,7 @@ with an unrelated-proposal control, and document the proposal-erasure boundary.
 
 ## 2026-12-07 reviewer audit
 
-**Keep superseded Curator reports retired after cleanup
+**Completed in v0.30.6: keep superseded Curator reports retired after cleanup
 ([#506](https://github.com/po4erk91/thread-keeper/issues/506), remaining work after
 [#349](https://github.com/po4erk91/thread-keeper/issues/349#issuecomment-7475936661)).**
 
@@ -142,13 +140,11 @@ both older reports then became selectable again. The probe did not exercise
 the default count protection, launch a model worker, or send an external
 request.
 
-Record supersession separately from successful application, share that outcome
-between selection and cleanup, and preserve enough ordering evidence after
-newer pass records expire. Let obsolete bodies follow the configured retention
-window while protecting current pending work, active workers, retryable passes,
-and recovery material. Cover age-only and combined age/count policies,
-completion, cleanup, and restart in one cross-path regression. Keep the existing
-safe file boundaries, dry-run behavior, and deletion retries.
+Supersession is now recorded separately from successful application and used
+by both selection and cleanup, even after newer pass records expire. Obsolete
+bodies follow the configured retention window while current pending work,
+active workers, retryable passes, and recovery material stay protected.
+A cross-path regression covers both retention policies, cleanup, and restart.
 
 ## 2026-12-06 reviewer audit
 

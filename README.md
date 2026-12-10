@@ -1365,10 +1365,10 @@ not a brief change), or no pull request appears after
 the reviewer with the reason, and the reviewer files it as an issue or
 dismisses it. For reports it
 enumerates every complete, unapplied report in the newest endorsed Curator pass;
-the unapplied reports of older passes are superseded and never replayed
-(`CURATOR_PASS_COMPLETE` as a separate final line) whose path and current SHA-256 match an unapplied
-`curator_report_provenance` event, then spawns an `evolve_applier` child to
-apply only safe, still-current memory
+a new endorsement durably retires unapplied reports of older passes without
+marking them applied, so they cannot return after cleanup or restart. Each report must have `CURATOR_PASS_COMPLETE` as a separate final line and a
+path and current SHA-256 matching a `curator_report_provenance` event. The
+applier then spawns a child to apply only safe, still-current memory
 maintenance through `lesson_append` / `lesson_patch` / `lesson_remove` /
 `skill_manage` /
 `concept_manage`. It never touches `[PROTECTED]`,
@@ -2611,7 +2611,9 @@ becomes a problem.
 Terminal Curator passes own their frozen batch text, `REPORT-*`, `AUDIT-*`, and
 destructive snapshot; Evolve handoffs own their `RESEARCH-*` digest. The
 retention daemon keeps active/retryable work, recovery material, and endorsed
-but unapplied reports. After both enabled workflow bounds expire, it first
+but unapplied current reports. Retired reports can expire under the same
+age/count bounds as applied work. Retirement records outlive the report files
+and newer passes. After both enabled workflow bounds expire, cleanup first
 compacts batch/research bodies to a SHA-256 plus a 512-character summary and
 removes only owned files. A later pass removes the compacted rows. File removal
 is path-contained to the configured Curator or Evolve directory, rejects

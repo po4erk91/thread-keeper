@@ -89,13 +89,20 @@ def _curator_candidates(
     days: float,
     count: int,
 ) -> list[sqlite3.Row]:
-    """Return complete, applied Curator passes old enough to compact."""
+    """Return completed passes whose reports were applied or retired."""
     rows = conn.execute(
         "SELECT p.*, COALESCE(p.endorsed_at, p.completed_at) AS terminal_at "
         "FROM curator_passes p WHERE p.endorsed_at IS NOT NULL "
         "AND p.abandoned_at IS NULL AND NOT EXISTS ("
         "SELECT 1 FROM curator_batches b WHERE b.pass_id=p.pass_id "
-        "AND (b.state<>'complete' OR b.apply_state<>'applied')) "
+        "AND (b.state<>'complete' OR (b.apply_state<>'applied' AND NOT EXISTS ("
+        "SELECT 1 FROM curator_report_retirements r WHERE r.pass_id=b.pass_id "
+        "AND r.report_name=b.report_name)))) "
+        "AND NOT EXISTS (SELECT 1 FROM curator_batches b JOIN tasks t "
+        "ON t.id IN (b.task_id, b.research_task_id, b.verify_task_id) "
+        "WHERE b.pass_id=p.pass_id AND t.ended_at IS NULL) "
+        "AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.ended_at IS NULL "
+        "AND t.prompt LIKE 'You are an EVOLVE APPLIER%') "
         "ORDER BY terminal_at DESC, p.pass_id DESC"
     ).fetchall()
     eligible = _eligible_ids(rows, now=now, days=days, count=count)
@@ -406,6 +413,24 @@ def workflow_retention_preview(conn: sqlite3.Connection | None = None) -> str:
             conn.close()
 
 
+def _clean_curator_pass(
+    conn: sqlite3.Connection, row: sqlite3.Row, now: int,
+) -> tuple[int, int, int]:
+    was_compacted = _pass_was_compacted(conn, row["pass_id"])
+    compacted = _compact_pass(conn, row["pass_id"], now)
+    errors = 0
+    for path, root in _artifact_paths_for_pass(conn, row):
+        ok, _size, _error = _journal_delete(conn, path=path, root=root, now=now)
+        errors += not ok
+    if not was_compacted or not _pass_ready_to_delete(conn, row):
+        return compacted, 0, errors
+    conn.execute("DELETE FROM curator_batches WHERE pass_id=?", (row["pass_id"],))
+    conn.execute("DELETE FROM curator_passes WHERE pass_id=?", (row["pass_id"],))
+    conn.execute("DELETE FROM workflow_retention_passes WHERE pass_id=?", (row["pass_id"],))
+    conn.commit()
+    return compacted, 1, errors
+
+
 def run_workflow_retention(
     conn: sqlite3.Connection,
     *,
@@ -425,33 +450,20 @@ def run_workflow_retention(
     compacted = 0
     deleted_rows = 0
     file_errors = 0
-    for row in _curator_candidates(
-        conn,
-        now=now,
-        days=WORKFLOW_RETENTION_DAYS,
-        count=WORKFLOW_RETENTION_COUNT,
-    ):
-        was_compacted = _pass_was_compacted(conn, row["pass_id"])
-        compacted += _compact_pass(conn, row["pass_id"], now)
-        for path, root in _artifact_paths_for_pass(conn, row):
-            ok, _size, _error = _journal_delete(
-                conn, path=path, root=root, now=now,
-            )
-            if not ok:
-                file_errors += 1
-        if was_compacted and _pass_ready_to_delete(conn, row):
-            conn.execute(
-                "DELETE FROM curator_batches WHERE pass_id=?", (row["pass_id"],)
-            )
-            conn.execute(
-                "DELETE FROM curator_passes WHERE pass_id=?", (row["pass_id"],)
-            )
-            conn.execute(
-                "DELETE FROM workflow_retention_passes WHERE pass_id=?",
-                (row["pass_id"],),
-            )
-            conn.commit()
-            deleted_rows += 1
+    from .evolve_applier import _apply_spawn_lock
+
+    with _apply_spawn_lock() as locked:
+        if locked:
+            for row in _curator_candidates(
+                conn,
+                now=now,
+                days=WORKFLOW_RETENTION_DAYS,
+                count=WORKFLOW_RETENTION_COUNT,
+            ):
+                bodies, deleted, errors = _clean_curator_pass(conn, row, now)
+                compacted += bodies
+                deleted_rows += deleted
+                file_errors += errors
     research_root = DB_PATH.parent / "evolve-research"
     for row in _research_candidates(
         conn,
