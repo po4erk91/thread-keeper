@@ -10,7 +10,7 @@ question. Below is the current work and the history behind it.
 
 ## 2026-12-10 reviewer audit
 
-Six verified follow-ups were recorded; five remain open. Their earlier roadmap
+Six verified follow-ups were recorded; four remain open. Their earlier roadmap
 entries linked only to comments on closed issues, which the automatic
 implementer does not pick up:
 
@@ -18,13 +18,10 @@ implementer does not pick up:
   ([#506](https://github.com/po4erk91/thread-keeper/issues/506)).** Replaced
   reports stay out of the queue after cleanup, and their frozen bodies can
   expire while pending work and recovery material remain protected.
-- **Review current code before filing findings
-  ([#507](https://github.com/po4erk91/thread-keeper/issues/507)).** An isolated
-  audit starts from the managed checkout's old provisioning snapshot, even
-  when a newer remote base is available. Prepare and verify the current audit
-  snapshot before reading code or filing issues, including audits that need no
-  document change. Preserve the verified execution environment and existing
-  roadmap pull-request reuse.
+- **Completed in v0.30.7: review current code before filing findings
+  ([#507](https://github.com/po4erk91/thread-keeper/issues/507)).** The audit
+  verifies a freshly fetched configured base in its isolated worktree before
+  launch, while the managed provisioning checkout remains pinned.
 - **Recover exited safety threads
   ([#508](https://github.com/po4erk91/thread-keeper/issues/508)).** The shared
   host's supervisor omits the spawn watchdog and memory guard. A disposable
@@ -192,6 +189,7 @@ pass on current main.
 **Review current code before filing findings
 ([#507](https://github.com/po4erk91/thread-keeper/issues/507), remaining work after
 [#128](https://github.com/po4erk91/thread-keeper/issues/128#issuecomment-7437700618)).**
+Completed in v0.30.7; the original finding follows.
 People relying on the roadmap audit can receive findings about code that has
 already changed. The managed repository stays at its provisioning pin, and a
 reviewer worktree starts there. The reviewer prompt asks for code/doc reads

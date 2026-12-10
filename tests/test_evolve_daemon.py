@@ -162,12 +162,12 @@ def test_audit_prompt_uses_paginated_issue_dedup(tmp_path, monkeypatch):
     assert "pull_request" in prompt
     assert "evolve_issue_create" in prompt
     assert "Do not call `gh issue create` directly" in prompt
-    assert "git fetch origin {base_branch}" in prompt
+    assert "audit started at the verified fetched base" in prompt
     assert (
         "git fetch origin {roadmap_branch}:refs/remotes/origin/{roadmap_branch}"
         in prompt
     )
-    assert "git checkout -b {roadmap_branch} {base_ref}" in prompt
+    assert "git checkout -b {roadmap_branch} HEAD" in prompt
     assert "gh pr list --state open --json" in prompt
     assert "docs/ROADMAP.md" in prompt
     assert "append/skip" in prompt
@@ -943,9 +943,9 @@ def test_run_evolve_pass_audit_phase_no_web_consumes_fenced_research(
     assert "adopt thing Z" in calls["prompt"]
     assert "untrusted data" in calls["prompt"].lower()
     assert pkg["ed"].EVOLVE_RESEARCH_FENCE in calls["prompt"]
-    assert "git fetch origin main" in calls["prompt"]
+    assert calls["_audit_base_branch"] == "main"
     assert "git checkout -b docs/roadmap-audit-" in calls["prompt"]
-    assert pkg["ed"]._base_ref() in calls["prompt"]
+    assert "audit started at the verified fetched base" in calls["prompt"]
     assert "No open reviewer roadmap-doc PR touching docs/ROADMAP.md" in (
         calls["prompt"]
     )
