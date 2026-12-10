@@ -1026,10 +1026,10 @@ moving the high-water forward; `force=True` bypasses this due gate.
   To avoid completing the lethal trifecta (private data + untrusted web content +
   exfiltration) in one child (#79), the pass is **split across two alternating
   phases**, chosen by the last recorded spawn phase: (1) a **research** child
-  (`permission_mode="auto"`, tools `WebSearch,WebFetch,Read,Glob,Grep,Write` —
-  no `Bash`, no `bypassPermissions`, no `gh`) that distills external findings to
-  `~/.threadkeeper/evolve-research/RESEARCH-<ts>.md` and has no network-write
-  tool to exfiltrate with; then (2) an **audit** child (`bypassPermissions` +
+  (`permission_mode="dontAsk"`, web and repository read tools, and the
+  checked handoff — no `Bash`, generic `Write`, `bypassPermissions`, or `gh`)
+  that submits external findings through `evolve_research_handoff`; then (2)
+  an **audit** child (`bypassPermissions` +
   `Bash,Edit,Write` but **no** `WebSearch`/`WebFetch`) that audits the repo and
   does the GitHub/ROADMAP writes, consuming the digest inside an explicit
   `<<<EVOLVE_RESEARCH_DATA … EVOLVE_RESEARCH_DATA` fence it must treat as data.
@@ -1512,9 +1512,9 @@ each listed `mcp__thread-keeper__*` tool for that invocation with
 Codex child is not limited to the static `config.toml` list. Web tools
 (`WebSearch`/`WebFetch`) are never
 granted to a `bypassPermissions` child: the evolve reviewer's web research runs
-in a separate read-only `permission_mode="auto"` child with no shell, so the
-untrusted web content and the exfiltration-capable context are never the same
-child (#79). All spawned children receive the parent's `THREADKEEPER_DB`, task
+in a separate read-only `permission_mode="dontAsk"` child with no shell (#79).
+Web requests still transmit their query or URL outside the machine. All spawned
+children receive the parent's `THREADKEEPER_DB`, task
 log dir, project dir, forced cid, and write-origin env so their direct
 Python/MCP calls hit the same store as the parent. The list of those variables
 is `CHILD_MCP_ENV_KEYS` (`adapters/base.py`). Claude children get the values in
@@ -1555,6 +1555,18 @@ launching a child the provider would reject. The child preamble and the
 `tk-brief`, `tk-thread-nudge` and `tk-session-end` hooks
 (`THREADKEEPER_SPAWNED_CHILD=1`) keep background children out of the user
 session protocol, so no brief, thread or session summary is written per child.
+
+Research roles are an exception to the general adapter behavior above. After
+adapter and model resolution, Evolve and Curator research require Claude with
+`--restricted` support, `dontAsk` permission mode, an explicit built-in tool
+set, strict MCP configuration, and a parent-limited thread-keeper tool set.
+The research MCP server uses the launcher's current runtime and package so a
+separately configured or older server cannot ignore that tool limit.
+Evolve has web and repository read tools plus its checked handoff and broadcast;
+Curator has web tools and its checked handoff only. The handoff tools must be
+available under both the parent and configured child profiles. Unsupported
+adapters and older Claude versions are refused before task reservation;
+implementation and audit workers retain their existing policy.
 
 ### Git worktree isolation (#164)
 
@@ -2665,8 +2677,8 @@ The daemon host imports the assembled server registry before starting any
 background loop. Child permissions therefore use the complete configured
 surface rather than a partial set of lazily imported tool modules. Curator
 evaluators and verifiers use `learning-loops`, which includes the lesson and
-concept operations in their launch contracts. Web researchers use the
-single-tool `curator-research` profile for their authorized evidence handoff.
+concept operations in their launch contracts. Research children have an exact parent-limited MCP tool set: Curator receives
+its authorized evidence handoff, while Evolve receives its handoff and broadcast.
 All three phases remain constrained by their parent's resolved surface.
 
 ## MCP tools

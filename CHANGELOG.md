@@ -7,6 +7,12 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.30.9 — 2026-12-10
+
+- **Fixed: research workers keep their approved access.** Evolve and Curator
+  use a restricted Claude launch with only the required tools and checked
+  handoff. Other adapters are refused before a worker is reserved.
+
 ## v0.30.8 — 2026-12-10
 
 - **Fixed: safety checks recover when their thread exits.** The shared host

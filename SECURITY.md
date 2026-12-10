@@ -184,6 +184,15 @@ Mitigations:
   or `evolve/…` branches. `THREADKEEPER_EVOLVE_AUTOLAND=0` leaves every merge
   to a human.
 
+### Research worker launch restrictions
+
+Evolve and Curator research dispatch only through a Claude CLI that supports
+`--restricted`. The launcher selects explicit native tools, uses `dontAsk`,
+and isolates MCP configuration to the exact thread-keeper handoff tools.
+Codex, Copilot, Antigravity, and older Claude builds are refused before task
+reservation because their adapters do not enforce this policy. The existing
+task-bound handoff checks still decide whether a digest can be written.
+
 ### Curator web research (private library → external web)
 
 Curator inventory can contain private lessons, skills, concepts, and project

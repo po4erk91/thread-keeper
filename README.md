@@ -1527,8 +1527,17 @@ shell/`bypassPermissions` to the same child:
   atomically persisted with a SHA-256, and records rejected, failed, expired,
   and tampered outcomes in Evolve telemetry. The later audit reads only a
   fresh accepted handoff whose final file still matches that hash. With no
-  `Bash`/`gh`/network-write tool it has no exfiltration channel, so the
-  untrusted pages it reads cannot act.
+  `Bash`/`gh` or generic file-write tool it cannot use those tools to act on
+  instructions from the pages it reads. Web queries and fetches still send
+  requests outside the machine.
+
+  Research dispatch requires Claude with `--restricted` support. Codex,
+  Copilot, Antigravity, and older Claude versions are refused before task
+  reservation because they cannot enforce this launch policy. The Claude
+  worker receives only the listed native tools and a strict, narrowed
+  thread-keeper MCP server; Curator research receives web tools and its
+  handoff only, with no repository reads. Configure both research roles to
+  use a compatible Claude installation.
 - **audit phase** — the privileged child (`bypassPermissions` + `Bash`/`Edit`/
   `Write`) that audits the repo, opens the `docs/ROADMAP.md` PR, and creates or
   updates GitHub issues. It holds **no web tools**; it consumes the research
@@ -2006,10 +2015,11 @@ server rather than exposing an unintended surface.
 
 Spawned children default to `core`; archival, Curator, candidate-review,
 shadow-review, probe-runner, and dialectic-validator roles use
-`learning-loops`, model-router children use `model-router`, and Evolve roles
-request `full`. A router refuses to spawn if its parent cannot expose the
-route-write tool. Curator web researchers use `curator-research`; evaluators
-and verifiers use `learning-loops`, including their lesson and concept tools.
+`learning-loops`, model-router children use `model-router`, and Evolve audit
+and implementation roles request `full`. A router refuses to spawn if its
+parent cannot expose the route-write tool. Research workers receive only their
+checked handoff tools (and Evolve broadcast), subject to the parent surface;
+Curator evaluators and verifiers use `learning-loops`.
 The background host loads the complete configured tool catalog before starting
 any loop, so its children inherit the same resolved surface as MCP-launched
 children. The server receives the
