@@ -8,6 +8,51 @@ question. Below is the current work and the history behind it.
 
 ---
 
+## 2026-12-10 reviewer audit
+
+Three verified follow-ups now have open issues. Their earlier roadmap entries
+linked only to comments on closed issues, which the automatic implementer does
+not pick up:
+
+- **Keep obsolete Curator advice retired
+  ([#506](https://github.com/po4erk91/thread-keeper/issues/506)).** After the
+  newest applied audit is removed by age-only cleanup, older reports can return
+  to the queue. A disposable probe reproduced two returning reports and 3,400
+  retained characters of synthetic memory. Record supersession durably and let
+  replaced bodies expire without making old advice eligible again.
+- **Review current code before filing findings
+  ([#507](https://github.com/po4erk91/thread-keeper/issues/507)).** An isolated
+  audit starts from the managed checkout's old provisioning snapshot, even
+  when a newer remote base is available. Prepare and verify the current audit
+  snapshot before reading code or filing issues, including audits that need no
+  document change. Preserve the verified execution environment and existing
+  roadmap pull-request reuse.
+- **Recover exited safety threads
+  ([#508](https://github.com/po4erk91/thread-keeper/issues/508)).** The shared
+  host's supervisor omits the spawn watchdog and memory guard. A disposable
+  probe confirmed that neither was observed or requested for restart; a
+  registered learning-loop control requested recovery. Cover both safety
+  threads with their full enable conditions and keep status reads passive.
+
+The December 6 legacy-suggestion retry finding is resolved on current main:
+an explicit abort or the finished-attempt limit returns the suggestion to the
+reviewer, allowing later work to proceed. The matching two regression tests
+passed. Do not promote a returned suggestion again; file remaining work as an
+issue or dismiss it with the reason.
+
+The research leads remain covered by evidence-versus-answer evaluation and
+temporal cases (#71, #347), poisoning and full-store forgetting checks (#338,
+#371), and MCP annotations and read-purity tests (#67, #348). Existing open
+#502 and #503 cover the remaining recovery and proposal-erasure gaps. These
+leads do not justify duplicate issues.
+
+Verification: three disposable probes reproduced the follow-up gaps, and 34
+existing focused report, retention, liveness, worktree, retry, memory-lifecycle,
+and annotation tests passed. The probes used temporary databases, disabled
+background daemons, and launched no model workers or external requests. They
+show local behavior, not a production incident; the report-cleanup replay used
+count protection disabled.
+
 ## 2026-12-09 reviewer audit
 
 **Completed in v0.30.5: report a timeout after its final retry
@@ -79,7 +124,8 @@ with an unrelated-proposal control, and document the proposal-erasure boundary.
 ## 2026-12-07 reviewer audit
 
 **Keep superseded Curator reports retired after cleanup
-([#349 follow-up](https://github.com/po4erk91/thread-keeper/issues/349#issuecomment-7475936661)).**
+([#506](https://github.com/po4erk91/thread-keeper/issues/506), remaining work after
+[#349](https://github.com/po4erk91/thread-keeper/issues/349#issuecomment-7475936661)).**
 
 People who enable audit cleanup can keep obsolete memory snapshots
 indefinitely. With age-only retention, advice replaced by a newer audit can
@@ -106,33 +152,24 @@ safe file boundaries, dry-run behavior, and deletion retries.
 
 ## 2026-12-06 reviewer audit
 
-**Bound failed promoted-suggestion retries ([#365 follow-up](https://github.com/po4erk91/thread-keeper/issues/365#issuecomment-7453256131)).**
+**Completed on main, unreleased: bound failed promoted-suggestion attempts
+([#365 follow-up](https://github.com/po4erk91/thread-keeper/issues/365#issuecomment-7453256131)).**
 
-People keeping improvement ideas in the promoted suggestion queue can pay for
-the same failed work on each scheduled pass while later ideas keep waiting.
-The automatic applier selects the oldest promoted, unapplied suggestion. A
-child that fails without recording PR completion leaves that item first in
-line, including when its requested change cannot fit the legacy worker's
-brief-renderer-only scope. The GitHub-issue retry guard from #82 is implemented;
-this lane has no per-suggestion attempt count, cooldown, or stop state.
-
-A disposable probe seeded two synthetic suggestions, intercepted worker
-launches, and advanced the clock beyond the apply interval after each failed
-child. Five normal passes selected the first item five times and never reached
-the second. Recording successful completion exposed the second item in the
-control. The probe launched no model worker and sent no GitHub request.
-
-Extend the existing retry work with durable per-suggestion attempts, a bounded
-cooldown and stop limit, safe failure status, and deliberate manual retry.
-Allow later ready suggestions to proceed while an earlier one waits for review.
-Keep launch refusals separate from finished attempts, preserve the worker's edit
-scope, and require PR completion before marking work applied. Cover terminal
-task reconciliation, a clean exit without completion, restart, later-item
-progress, admission refusal, and successful completion in focused tests.
+People keeping improvement ideas in the legacy queue no longer pay for the
+same unfinished change indefinitely while later ideas wait. An explicit abort
+returns the suggestion to the reviewer after its child finishes. A suggestion
+that stops without recording a pull request returns after the configured
+finished-attempt limit. The saved return reason tells the reviewer whether to
+file remaining work as an issue or dismiss it; returned suggestions must not
+be promoted again. Successful work still requires a pull request before it is
+marked applied. The focused abort, limit, and later-item progress regressions
+pass on current main.
 
 ## 2026-12-05 reviewer audit
 
-**Review current code before filing findings ([#128 follow-up](https://github.com/po4erk91/thread-keeper/issues/128#issuecomment-7437700618)).**
+**Review current code before filing findings
+([#507](https://github.com/po4erk91/thread-keeper/issues/507), remaining work after
+[#128](https://github.com/po4erk91/thread-keeper/issues/128#issuecomment-7437700618)).**
 People relying on the roadmap audit can receive findings about code that has
 already changed. The managed repository stays at its provisioning pin, and a
 reviewer worktree starts there. The reviewer prompt asks for code/doc reads
@@ -187,7 +224,9 @@ findings and plans from those dates.
 keeps one memory subscription per connection and URI. Unsubscribe and connection
 teardown now release the matching subscriptions.
 
-**Safety-daemon supervision follow-up after [#114](https://github.com/po4erk91/thread-keeper/issues/114#issuecomment-7020468533)**
+**Safety-daemon supervision follow-up
+([#508](https://github.com/po4erk91/thread-keeper/issues/508), remaining work after
+[#114](https://github.com/po4erk91/thread-keeper/issues/114#issuecomment-7020468533))**
 
 People relying on memory limits and hung-worker recovery can lose those checks
 if a safety daemon thread exits while the host stays alive. The existing
