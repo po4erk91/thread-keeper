@@ -1751,7 +1751,15 @@ optional 24h spawned-child token and dollar ceilings when
   checks the task record before accessing the spool. It walks directories with
   no-follow, directory-relative opens and checks file ownership, type and link
   count without creating directories or changing modes. Unsupported platforms
-  fail closed. Project-based task access is tracked separately in #359.
+  fail closed. Both log readers snapshot the file size, read a bounded byte
+  suffix before UTF-8 decoding, and mark omitted earlier output. `task_logs`
+  reads at most 256 KiB, even for `tail_lines=0`, and returns at most that
+  many output characters plus the marker. MCP Tasks completion reads at most
+  64,003 bytes, returns at most 16,000 output characters plus heading and
+  marker, and caches the result. Appends after the size snapshot are omitted
+  from that read; `task_logs` can include them on a later call, while a cached
+  completion stays unchanged. Project-based task access is tracked separately
+  in #359.
 - Claude prompt argv is capped at 96 KiB. If the prompt exceeds that bound,
   `spawn()` omits the prompt positional argument, writes the prompt to
   `<task>.stdin.txt` with the same owner-only spool helper, and feeds it through

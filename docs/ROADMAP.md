@@ -307,15 +307,10 @@ remain in place.
 
 **Task output and access follow-ups**
 
-- **Bound memory while returning worker output ([#512](https://github.com/po4erk91/thread-keeper/issues/512), remaining work after [#437](https://github.com/po4erk91/thread-keeper/issues/437#issuecomment-7001063634)).**
-  A routine completion or log-tail read loads the entire captured log before
-  selecting a small reply. In a synthetic probe of the MCP Tasks result
-  helper, increasing the log from about 64 KiB to 16 MiB increased peak Python
-  allocations from about 0.13 MiB to 32 MiB, while both replies stayed at
-  16,022 characters. This measures allocations, not process RSS or an outage.
-  Read a bounded byte suffix before decoding and formatting, including for
-  long lines and requests for all lines. Keep existing safe file access and
-  completion caching, show truncation, and test memory bounds as logs grow.
+- **Bound memory while returning worker output (done, #512, v0.30.10).**
+  Completion results and task logs read bounded byte suffixes before decoding.
+  Requests for all lines and oversized lines remain bounded, and omitted
+  earlier output is marked. Safe file access and completion caching remain.
 - **Keep task content within its project ([#513](https://github.com/po4erk91/thread-keeper/issues/513), remaining work after [#359](https://github.com/po4erk91/thread-keeper/issues/359#issuecomment-6974219317)).**
   A project session can still receive another project's task prompts through
   status tools and the status resource. A child with a saved read-only project

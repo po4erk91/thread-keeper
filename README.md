@@ -337,7 +337,10 @@ spawn ID. The server suggests a five-second polling interval.
 
 Only headless `spawn` is task-eligible: visible Terminal.app work has no stable
 process-group handle. `tournament`, `tasks`, `task_logs`, and the legacy custom
-spawn lifecycle stay unchanged. Clients that do not advertise the extension
+spawn lifecycle stay unchanged. Completion results read at most 64,003 bytes
+of captured output and return at most 16,000 output characters; a truncation
+marker shows when earlier output was omitted. Results are cached on completion.
+Clients that do not advertise the extension
 receive the existing synchronous `spawn` response, including on older protocol
 versions. `spawn` does not pause for approval, so it deliberately does not
 implement `tasks/update` or task enumeration.
@@ -2715,7 +2718,12 @@ and visible `.command` files with no-follow owner-only opens. Git-backed spawns
 also create their isolated worktrees there. `task_logs()` accepts only a valid,
 registered task ID and opens its captured log directly inside the configured
 spool. It refuses symlinked path components and unsafe files without creating
-or changing permissions on directories. `consolidate()` garbage-collects task
+or changing permissions on directories. It reads at most the last 256 KiB
+of output and returns at most that many output characters, plus a truncation
+marker when earlier bytes were omitted. The default is the last 80 lines;
+`tail_lines=0` requests all available lines within the same byte bound.
+Reads use the file size observed at the start; later appends appear on the next
+read. `consolidate()` garbage-collects task
 spool files once their task row is no longer retained.
 
 Task worktrees use the same retention bounds. Before removing history,

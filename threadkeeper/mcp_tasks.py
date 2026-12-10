@@ -25,11 +25,13 @@ from pydantic import Field
 
 from .config import TASK_LOG_DIR
 from .db import get_db
-from .task_spool import open_spool_binary_read
+from .task_spool import TASK_OUTPUT_TRUNCATED, open_spool_binary_read, read_log_suffix
 
 TASKS_EXTENSION_ID = "io.modelcontextprotocol/tasks"
 POLL_INTERVAL_MS = 5_000
 _TASK_ID_RE = re.compile(r"(?:^|\s)task=(tk_[A-Za-z0-9_.-]+)(?:\s|$)")
+_RESULT_MAX_CHARS = 16_000
+_RESULT_MAX_BYTES = _RESULT_MAX_CHARS * 4 + 3
 
 
 class TaskRequestParams(RequestParams):
@@ -76,18 +78,25 @@ def _task_id_from_result(result: Any) -> str | None:
 def _task_result(internal_task_id: str, return_code: int | None) -> dict[str, Any]:
     """Build a bounded CallToolResult without exposing the internal task ID."""
     log_text = ""
+    truncated = False
     try:
         with open_spool_binary_read(TASK_LOG_DIR / f"{internal_task_id}.log") as log:
-            log_text = log.read().decode("utf-8", errors="replace")
+            log_text, truncated = read_log_suffix(log, _RESULT_MAX_BYTES)
     except OSError:
         pass
-    if len(log_text) > 16_000:
-        log_text = log_text[-16_000:]
+    if len(log_text) > _RESULT_MAX_CHARS:
+        log_text = log_text[-_RESULT_MAX_CHARS:]
+        truncated = True
     if return_code in (None, 0):
         heading = "Agent work completed."
     else:
         heading = f"Agent work exited with code {return_code}."
-    text = heading if not log_text.strip() else f"{heading}\n\n{log_text.strip()}"
+    parts = [heading]
+    if truncated:
+        parts.append(TASK_OUTPUT_TRUNCATED)
+    if log_text.strip():
+        parts.append(log_text.strip())
+    text = "\n\n".join(parts)
     return {
         "content": [{"type": "text", "text": text}],
         "isError": return_code not in (None, 0),
