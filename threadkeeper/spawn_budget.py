@@ -497,7 +497,7 @@ def _parse_spawned_task_id(result: str) -> Optional[str]:
 
 # Roles whose loop re-runs a failed child itself (with the pass identity a
 # blind continuation would lack); a watchdog continuation would double-spawn.
-_SELF_RETRYING_ROLES = frozenset({"model_router"})
+_SELF_RETRYING_ROLES = frozenset({"model_router", "proposal_verifier"})
 
 
 def _record_retry_skipped(conn, task_id: str, summary: str, *, terminal: bool = False) -> None:

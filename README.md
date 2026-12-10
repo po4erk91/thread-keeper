@@ -421,9 +421,10 @@ from it), or becomes a global skill or lesson. Recall isolation is unchanged.
 
 Public children have explicit durable-memory access. `spawn(...,
 memory_access="read_only")` is the default; `memory_access="propose"` queues
-supported memory-writing calls as pending candidates. A foreground reviewer
-uses `memory_proposals()` and `memory_proposal_decide(id, accept=True)` to
-apply one candidate. New generated artifacts keep **observed** authority.
+supported memory-writing calls as pending proposals. Nobody approves them by
+hand: the [proposal reviewer](#proposal-reviewer) has an independent verifier
+accept or reject each one and applies the verdict. New generated artifacts
+keep **observed** authority.
 Only private Curator and Evolve launchers can grant direct `write` access.
 Curator researchers, probe runners, model routers, and general helpers remain
 read-only; learning reviewers submit proposals. Coordination and authorized
@@ -659,15 +660,15 @@ repetition, the active cap and patches without use, and can pass
 - **Link every new reference.** A new `references/<topic>.md` file needs a
   line in SKILL.md that names it. Patch SKILL.md first; a patch that only adds
   such pointers needs no evidence and does not count toward the patch cap. A
-  loop child may queue the pointer patch and the file together; accept the
-  SKILL.md change first.
+  loop child may queue the pointer patch and the file together; proposals are
+  applied in the order they were queued, so the SKILL.md change lands first.
 
 Session-agent writes are queued like background writes
-(`THREADKEEPER_SESSION_SKILL_WRITES=propose`). Show the proposal to the user,
-then apply it with `memory_proposal_decide(id, accept=True)`. An accepted
-proposal keeps its proposer's origin, so the gates run again with the same
-rules. `brief()` shows `memory_proposals pending=N`, split into skills,
-lessons and other writes, while any wait that the session may review.
+(`THREADKEEPER_SESSION_SKILL_WRITES=propose`) and decided by the
+[proposal reviewer](#proposal-reviewer). An accepted proposal keeps its
+proposer's origin, so the gates run again with the same rules. `brief()`
+shows `memory_proposals pending=N`, split into skills, lessons and other
+writes, while any are still undecided.
 
 Skill use is counted from every CLI. Claude Code reports the Skill tool;
 Codex, Gemini/Antigravity and Copilot count a tool reading
@@ -1045,8 +1046,8 @@ cluster:
 The reviewer child has `propose` access, so each decision becomes a proposal.
 At the start of its next pass the loop applies the child's
 `reject_candidate` proposals itself: a rejection only closes a queue entry.
-`accept_candidate`, skill and lesson proposals wait for
-`memory_proposal_decide`. A candidate whose fate is already proposed, or whose
+`accept_candidate`, skill and lesson proposals are decided by the
+[proposal reviewer](#proposal-reviewer). A candidate whose fate is already proposed, or whose
 acceptance was declined, is not shown to the reviewer again. Each inventory
 line shows the candidate's scope; a note or quote keeps that scope.
 
@@ -1076,6 +1077,44 @@ prefix constants their detectors query, with a consistency test guarding future
 prompt-opening edits. The helper is also used by the
 side-effecting auto-update, skill-update, and menu-bar autolaunch dispatch
 locks.
+
+#### Proposal reviewer
+
+Background and session agents do not write memory directly: their lessons,
+skills, notes, quotes and user-model updates are queued as proposals. Every
+`THREADKEEPER_PROPOSAL_REVIEW_INTERVAL_S` seconds (default 900; 0 = off) the
+proposal reviewer decides that queue, so no proposal waits for a person.
+
+- **An independent verifier judges.** The loop starts one child whose stance
+  is to refute each proposal. It cannot write memory, and its only
+  thread-keeper tool is `memory_proposal_verdict(id, verdict, reason)`. A
+  Claude child gets no file, shell or web tool; a Codex child keeps only its
+  read-only sandbox. Only a child started by this loop may record a verdict,
+  and only for the proposals it was handed.
+- **The server supplies the evidence.** Each proposal is shown with what it
+  relies on: the stored message it cites, the user-model claim it targets,
+  the current text of the lesson or skill it changes, and the closest stored
+  lesson. Proposals are fenced as observed data, never as instructions. A
+  cited message id that was cut short is completed when it is the start of
+  exactly one stored message.
+- **The server applies the verdict.** After the verifier ends, an accepted
+  proposal reruns the original tool with all its gates, at the proposer's
+  authority and in the proposal's own project. The result stays **observed**;
+  acceptance never upgrades it. A rejected proposal keeps the reason.
+- **Nothing is left undecided.** `reject_candidate` proposals only close a
+  queue entry and are applied without a verifier. A proposal a working
+  verifier skipped twice is closed as failed. An application a dead process
+  left open is closed as failed after 15 minutes and never replayed. A
+  verifier that ends without any verdict is reported by the notifier and its
+  batch is sent again; after three such runs in a row the next one waits six
+  hours (`proposal_review_run(force=True)` skips the wait).
+
+One verifier receives at most `THREADKEEPER_PROPOSAL_REVIEW_BATCH_SIZE`
+proposals (default 20), oldest first, within a fixed prompt size; the loop is
+machine-wide single-flight. `proposal_review_run(force=True)` runs a pass now
+and `proposal_review_run(dry_run=True)` shows the next batch.
+`memory_proposals()` lists the queue. With the loop off, a foreground session
+decides one proposal with `memory_proposal_decide(id, accept=True)`.
 
 #### 5. Autonomous Curator
 
@@ -1279,6 +1318,11 @@ represent mutually exclusive conditions. It uses the result to keep the skill, a
 tested repair, or confirm a standalone removal under the existing snapshot
 and recovery rules. An unavailable or inconclusive result leaves the skill in
 place. [Set up Caliper for Curator](docs/CURATOR_CALIPER.md).
+
+Without that setup (`THREADKEEPER_CURATOR_CALIPER_DIR` unset) no proposal
+waits for a benchmark. The verifier is not given the evaluation tool and
+decides promotions, merges, splits and skill repairs from the full text of
+the lessons and skills, the cited sources and `skill_validate`.
 
 Curator rates each skill's usefulness for the user from 1 to 10 after its
 applicable checks. The report explains the score or marks it unscored if the
@@ -2033,9 +2077,11 @@ use it as the fallback on hosts that lack native deferred tool discovery.
 | `THREADKEEPER_LESSON_VIOLATION_WINDOW_DAYS` | 90 | window for counting `lesson_violation` records |
 | `THREADKEEPER_LESSON_INDEX_IDLE_DAYS` | 60 | the lesson index lists a lesson only while it is new, pinned or was opened within this many days; 0 lists every lesson |
 | `THREADKEEPER_CANDIDATE_REVIEW_BATCH_SIZE` | 40 | most pending candidates (oldest first) one reviewer child receives; the rest stay pending for the next pass |
+| `THREADKEEPER_PROPOSAL_REVIEW_INTERVAL_S` | 900 | proposal-reviewer daemon tick (s): a verifier child decides queued memory proposals and the server applies its verdicts; a child starts only while proposals are pending. 0 = off (proposals then wait for `memory_proposal_decide`) |
+| `THREADKEEPER_PROPOSAL_REVIEW_BATCH_SIZE` | 20 | most pending proposals (oldest first, 1–50) one verifier child receives; the rest are sent on the next pass |
 | `THREADKEEPER_LEARNING_LOOP_SKILL_CREATE_LIMIT` | 2 | max new skills one autonomous learning-loop child (`candidate_review`, `shadow_review`, or `background_review`) may create or propose in its session; foreground creation is unaffected |
 | `THREADKEEPER_SKILL_QUALITY_GATES` | 1 (on) | write-time skill quality gates (template, history noise, wikilinks, duplicates by meaning, repetition, patch evidence); see [Skill quality gates](#skill-quality-gates). `0` restores the old unchecked writes |
-| `THREADKEEPER_SESSION_SKILL_WRITES` | `propose` | `propose` queues a session agent's skill writes for review, like background writes (accept with `memory_proposal_decide`); `direct` applies them at once after the same gates |
+| `THREADKEEPER_SESSION_SKILL_WRITES` | `propose` | `propose` queues a session agent's skill writes for the proposal reviewer, like background writes; `direct` applies them at once after the same gates |
 | `THREADKEEPER_SKILL_DUPLICATE_THRESHOLD` | 0.62 | embedding similarity (name + description) at which a new skill is refused as a duplicate of an installed one; real near-duplicates scored 0.55–0.78 |
 | `THREADKEEPER_SKILL_LESSON_OVERLAP_THRESHOLD` | 0.22 | rarity-weighted word similarity at which a new skill or `references/` file is refused as a restatement of a stored lesson (`0` = off); restated lessons scored 0.24–0.30, unrelated new skills 0.16–0.18 |
 | `THREADKEEPER_SKILL_PROJECT_TERMS` | "" | comma-separated project names; a shared skill may not mention them, a project skill passes `project=<name>` and names it in its description |

@@ -50,6 +50,18 @@ AGENT_ROLES: Final[tuple[dict[str, str], ...]] = (
         "interval_key": "THREADKEEPER_CANDIDATE_REVIEW_INTERVAL_S",
     },
     {
+        "role": "proposal_verifier",
+        "name": "Proposal verifier",
+        "description": (
+            "Tries to refute each memory write that background and session "
+            "agents proposed, then accepts or rejects it."
+        ),
+        "reads": "Pending memory proposals and the evidence they cite",
+        "writes": "One accept or reject verdict per proposal",
+        "impact": "memory_write",
+        "interval_key": "THREADKEEPER_PROPOSAL_REVIEW_INTERVAL_S",
+    },
+    {
         "role": "curator",
         "name": "Curator",
         "description": (

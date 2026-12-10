@@ -372,7 +372,7 @@ def test_settings_role_taxonomy_comes_from_shared_python_metadata():
     from threadkeeper.agent_metadata import AGENT_ROLE_NAMES, MECHANICAL_JOBS
 
     assert AGENT_ROLE_NAMES == (
-        "shadow_observer", "archivist", "candidate_reviewer", "curator",
+        "shadow_observer", "archivist", "candidate_reviewer", "proposal_verifier", "curator",
         "curator_researcher", "dialectic_validator", "probe_runner", "evolve_researcher",
         "evolve_reviewer", "evolve_applier", "model_router",
     )

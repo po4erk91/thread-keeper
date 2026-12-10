@@ -93,6 +93,7 @@ threadkeeper/
     ├── distill.py     distill/vote/pending/export
     ├── extract.py     extract_recent/review/accept/reject candidates
     ├── candidate_reviewer.py candidate_review_run/status
+    ├── memory_proposals.py memory_proposals/decide/verdict, proposal_review_run
     ├── curator.py     curator_review/status/restore
     ├── evolve_research.py evolve_research_handoff
     ├── lessons.py     lesson_append/list/get/neighbors/patch/remove/restore
@@ -239,11 +240,14 @@ reject accepted-memory writes from read/propose connections, and lesson/skill
 filesystem writers check the same capability. Operational signals and bounded,
 parent-authorized report handoffs use their existing ownership checks.
 
-A foreground reviewer claims a pending proposal once, validates references
+The proposal-review loop decides the queue (`memory_proposal_decide` does the
+same for one proposal from a foreground session). Both go through
+`decide_proposal`: it claims a pending proposal once, validates references
 against its launch namespace, and runs the original tool validation. Status
 moves through pending → applying → accepted/failed, or pending → rejected.
-Interrupted applications stay applying for inspection, avoiding automatic replay
-of partial filesystem writes. New accepted artifacts remain observed, including
+An application a dead process left open is closed as failed after 15 minutes;
+it is never replayed, because a partial filesystem write may have landed.
+New accepted artifacts remain observed, including
 when they cite a trusted source; derivation links still support forgetting.
 Existing immutable authority stamps retain their original provenance.
 
@@ -735,7 +739,7 @@ reviewer, curator and probe loops sleep only until the persisted cursor falls
 due (`helpers.seconds_until_due`), not a whole interval, so a host restart
 does not delay a daily or weekly pass by up to one more interval.
 Applies to shadow_review, curator,
-candidate_reviewer,
+candidate_reviewer, proposal_reviewer,
 extract, dialectic miner/validator, probe, thread_janitor, and retention;
 evolve reviewer/applier, skill_updater, and auto_update keep their own
 pre-existing due gates.
@@ -757,7 +761,7 @@ moving the high-water forward; `force=True` bypasses this due gate.
   `propose` access. `accept_candidate` and `reject_candidate` are proposable;
   at the start of each pass the trusted loop applies pending rejections from
   candidate-reviewer children (`apply_reviewer_rejections`), while accepts,
-  skills and lessons wait for `memory_proposal_decide`. The inventory skips
+  skills and lessons are decided by the proposal reviewer. The inventory skips
   candidates with an open disposition or a declined acceptance. The
   queue is machine-wide single-flight through the shared helper's
   `candidate-reviewer.lock` plus running-task detection, preventing multiple
@@ -769,6 +773,39 @@ moving the high-water forward; `force=True` bypasses this due gate.
   own session, while foreground sessions bypass that autonomous-write cap. The last
   `candidate_review_pass` timestamp is also an interval high-water, so restarts
   inside the interval return `not_due`.
+- **proposal_reviewer** — once per `PROPOSAL_REVIEW_INTERVAL_S` (default
+  900; 0 = off) decides `memory_proposals`, so no proposal waits for a person.
+  A pass runs behind `proposal-reviewer.lock` and (1) closes `applying` rows
+  older than 15 minutes as failed, (2) writes the whole id into a pending
+  source that is the start of exactly one `dialog_messages.uuid`
+  (`complete_cut_sources`), (3) applies the verdicts of every ended verifier
+  (`settle_finished_reviews`), (4) applies `reject_candidate` proposals
+  without a verifier, and (5) launches one verifier unless one is running.
+  `_spawn_proposal_verifier` is a server-owned launcher: the child is
+  `read_only`, its tool allowlist and its `proposal-review` tool profile hold
+  `memory_proposal_verdict` alone, Claude's native tools are cut to
+  `ToolSearch`, and its
+  grant carries origin `proposal_review`, which that tool requires from the
+  token-verified `current_access()`. The prompt holds at most
+  `PROPOSAL_REVIEW_BATCH_SIZE` proposals within 60 000 characters, each with
+  host-built evidence (cited dialog message, target claim, current lesson or
+  SKILL.md text, closest stored lesson) inside the observed-data fence. A
+  verdict is an `events` row `memory_proposal_verdict` targeted
+  `<child_cid>:<proposal_id>`; the host records the handed-over ids in a
+  `proposal_review_batch` event on the task, and reads only verdicts written
+  after it by that child for those ids, last one wins. `_decide` calls
+  `decide_proposal(..., pin_project=True)`: the tool reruns under
+  `reviewing_proposal(child_cid)` (proposer origin, observed authority) and
+  `writing_for_project(proposal.project_id)`, so a project proposal keeps its
+  project and one without a project stays `unresolved`. A proposal that a
+  verifier with verdicts skipped twice is closed `failed`
+  (`ERR no_verdict`). A verifier that ends with no verdict leaves its batch
+  pending; the pass that sends it again ends
+  `:: ERR verifier_left_proposals_undecided`, which the notifier surfaces.
+  After three ended runs in a row without a verdict (`_silent_runs`) a
+  non-forced pass reports `verifier_backoff` for six hours instead of
+  launching. `accept_candidate` is shown with the candidate's stored text.
+  The watchdog does not retry the verifier (`_SELF_RETRYING_ROLES`).
 - **probe_daemon** — once per `PROBE_INTERVAL_S` (default 0 = off) grades
   finished probe answers, then spawns at most one due objective probe runner
   behind `probe-daemon.lock` plus the running probe-child check. A busy lock
@@ -1983,8 +2020,8 @@ belongs to the `memory-admin` profile; autonomous aging never touches fixtures.
   from `child_memory_grants`, so a background reviewer's skill keeps its loop
   origin and the loop gates. With `SESSION_SKILL_WRITES=propose` (default),
   foreground writes are queued in `memory_proposals` under a `session:<cid>`
-  proposer and applied by `memory_proposal_decide`; `brief()` shows
-  `memory_proposals pending=N` for every queued kind the session may review.
+  proposer and decided by the proposal reviewer; `brief()` shows
+  `memory_proposals pending=N` for every queued kind the session may see.
   Curator and Evolve writers repair and merge
   under their own verification, so only the wikilink rule applies to them.
 
@@ -2144,7 +2181,12 @@ belongs to the `memory-admin` profile; autonomous aging never touches fixtures.
   so single-flight detection counts it. It tries to refute each proposal against
   the full bodies, applies the survivors, records `keep_both` verdicts for
   refuted merges, and writes a provenanced `VERIFY-*` report ending with
-  `CURATOR_VERIFY_COMPLETE`. A failed verifier is retried up to three attempts;
+  `CURATOR_VERIFY_COMPLETE`. When no behavioural evaluation is set up
+  (`evaluation_configured()` is false), the prompt tells the verifier that no
+  check is pending and to decide from the full text, and
+  `curator_evaluate_skill` is left out of its tools; otherwise every promotion
+  and skill repair would wait for an evaluation that cannot run.
+  A failed verifier is retried up to three attempts;
   endorsement waits until every batch's verification is `none`, `complete`, or
   exhausted. Server-side, `is_curator_evaluator()` refuses removals and
   protected-entry edits, and `is_curator_verifier()` grants the protected-entry
@@ -2657,7 +2699,7 @@ below).
 | validate | validate_threads |
 | forget | forget |
 | authority | memory_authorize_action |
-| memory_proposals | memory_proposals, memory_proposal_decide |
+| memory_proposals | memory_proposals, memory_proposal_decide, memory_proposal_verdict, proposal_review_run |
 | capabilities | capability_search |
 | invariants | find_invariants |
 | missed_spawns | find_missed_spawns |
@@ -3086,6 +3128,8 @@ unsupported CLI overrides still fall through to the next priority, and
 | `THREADKEEPER_CANDIDATE_REVIEW_INTERVAL_S` | 0 | candidate-reviewer daemon tick, restart-throttled by the last `candidate_review_pass`; 3600 = 1h recommended |
 | `THREADKEEPER_CANDIDATE_REVIEW_MIN` | 3 | min pending candidates before reviewer engages |
 | `THREADKEEPER_CANDIDATE_REVIEW_FLUSH_AGE_S` | 259200 | review an undersized queue once its oldest candidate is this old (0 = threshold only) |
+| `THREADKEEPER_PROPOSAL_REVIEW_INTERVAL_S` | 900 | proposal-reviewer daemon tick; a verifier child starts only while proposals are pending; 0 = off |
+| `THREADKEEPER_PROPOSAL_REVIEW_BATCH_SIZE` | 20 | most pending proposals (oldest first, 1–50) one verifier child receives |
 | `THREADKEEPER_MODEL_ROUTER_INTERVAL_S` | 604800 | model-router pass interval; 0 disables it and `auto` follows the active CLI |
 | `THREADKEEPER_MODEL_ROUTER_FALLBACK_CLI` | codex | CLI for the router's fallback run |
 | `THREADKEEPER_MODEL_ROUTER_FALLBACK_MODEL` | gpt-6.1-sol | model for the router's fallback run |

@@ -574,7 +574,7 @@ existing separation of web research and privileged writes.
 ## Spawned-child durable-memory access (#385)
 
 ✅ DONE. Public children default to read-only memory; proposal mode queues
-supported writes for foreground review. Private Curator/Evolve launchers own
+supported writes for the proposal reviewer. Private Curator/Evolve launchers own
 direct-write capabilities. Durable tools and storage enforce task-bound grants,
 child/proposal content remains observed, and SQL candidate selection respects
 the launch namespace. Schema v6 preserves existing memory scopes.

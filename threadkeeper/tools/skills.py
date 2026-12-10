@@ -1194,7 +1194,7 @@ def skill_manage(action: str,
       - a learning-loop edit or patch passes `patch_reason` (used_failed |
         used_corrected | contradicted) and a one-line `evidence`.
     Session-agent writes are queued as proposals (SESSION_SKILL_WRITES=propose);
-    show the proposal to the user and accept it with memory_proposal_decide.
+    the proposal reviewer accepts or rejects each one.
     """
     action = action.strip()
     name = name.strip()
@@ -1327,8 +1327,8 @@ def _queue_session_proposal(action: str, name: str, arguments: dict,
     proposal = cursor.lastrowid
     return _with_warnings(
         f"ok proposal={proposal} status=pending action={action} name={name}; "
-        "show this skill change to the user and apply it with "
-        f"memory_proposal_decide(id={proposal}, accept=True) only after they agree",
+        "the proposal reviewer accepts or rejects it; do not write the skill "
+        "another way",
         warnings,
     )
 

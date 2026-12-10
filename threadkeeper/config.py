@@ -642,6 +642,15 @@ class Settings(BaseSettings):
     # 0 disables the cap (pre-cap behavior: unlimited respawns).
     dialectic_obs_max_requeues: int = 3
 
+    # ── Proposal reviewer daemon ─────────────────────────────────────────────
+    # Decides the queue of proposed memory writes: an independent verifier
+    # judges each proposal and this process applies the verdicts. A child is
+    # launched only while proposals are pending. 0 disables the loop;
+    # proposals then wait for memory_proposal_decide.
+    proposal_review_interval_s: float = 900.0
+    # Most pending proposals (oldest first) one verifier child receives.
+    proposal_review_batch_size: int = Field(default=20, ge=1, le=50)
+
     # ── Model router daemon ──────────────────────────────────────────────────
     # Weekly CLI/model/effort routing for roles set to `auto`. 0 disables the
     # loop, and `auto` then keeps its pre-router meaning (follow active CLI).
@@ -1107,6 +1116,8 @@ def _derive_constants(s: "Settings") -> dict:
         "DIALECTIC_VALIDATE_BATCH_SIZE": s.dialectic_validate_batch_size,
         "DIALECTIC_MAX_NEW_CLAIMS": s.dialectic_max_new_claims,
         "DIALECTIC_OBS_MAX_REQUEUES": s.dialectic_obs_max_requeues,
+        "PROPOSAL_REVIEW_INTERVAL_S": float(s.proposal_review_interval_s),
+        "PROPOSAL_REVIEW_BATCH_SIZE": int(s.proposal_review_batch_size),
         "MODEL_ROUTER_INTERVAL_S": float(s.model_router_interval_s),
         "MODEL_ROUTER_FALLBACK_CLI": s.model_router_fallback_cli.strip().lower(),
         "MODEL_ROUTER_FALLBACK_MODEL": s.model_router_fallback_model.strip(),

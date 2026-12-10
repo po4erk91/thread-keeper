@@ -27,7 +27,7 @@ _OPERATIONAL_TOOLS = frozenset({
     'broadcast', 'whisper', 'wait', 'ask', 'respond', 'inbox', 'live_status',
     'presence', 'search_via_parent', 'spawn', 'tournament',
     'model_route_write', 'evolve_research_handoff', 'curator_research_write',
-    'curator_report_write',
+    'curator_report_write', 'memory_proposal_verdict',
     'tag_signal',
 })
 _OBSERVATIONAL_TOOLS = frozenset({'lesson_get', 'lesson_list', 'skill_list'})

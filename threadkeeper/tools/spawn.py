@@ -1017,7 +1017,10 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
         return "ERR memory_access_escalation"
     sys_extra += f"\n\nDurable-memory access: {memory_access}. "
     if memory_access == "propose":
-        sys_extra += "Memory-writing calls create pending proposals for foreground review."
+        sys_extra += (
+            "Memory-writing calls create pending proposals; an independent "
+            "verifier accepts or rejects each one."
+        )
     elif memory_access == "read_only":
         sys_extra += "Report findings through the coordination channels."
     memory_token = secrets.token_urlsafe(32)
@@ -1613,6 +1616,34 @@ def _spawn_evolve_applier(prompt: str, cwd: str = "", append_system: str = "",
     )
 
 
+def _spawn_proposal_verifier(prompt: str) -> str:
+    """Launch the proposal verifier for the proposal-review loop.
+
+    It writes no memory and its only thread-keeper tool records a verdict;
+    a Claude child also gets no file, shell or web tool. The launch grant
+    carries the origin that lets it record verdicts, so only this
+    server-owned launcher can create a child whose verdicts the loop applies.
+    """
+    from ..memory_access import TRUSTED_LAUNCH, current_access
+    from ..proposal_reviewer import VERDICT_TOOL, VERIFIER_ROLE
+    from .memory_proposals import PROPOSAL_REVIEW_ORIGIN
+    if current_access().child:
+        return "ERR proposal_verifier_requires_trusted_launcher"
+    return _spawn_impl(
+        prompt=prompt,
+        permission_mode="auto",
+        capture_output=True,
+        visible=False,
+        role=VERIFIER_ROLE,
+        write_origin=PROPOSAL_REVIEW_ORIGIN,
+        slim=True,
+        memory_access="read_only",
+        allowed_tools_override=(VERDICT_TOOL,),
+        native_tools_override=("ToolSearch",),
+        _memory_capability=TRUSTED_LAUNCH,
+    )
+
+
 def _spawn_evolve_applier_maintenance(
     prompt: str, cwd: str = "", append_system: str = "", model: str = "",
     effort: str = "", extra_allowed_tools: str = "",
@@ -1655,7 +1686,7 @@ def spawn(prompt: str, cwd: str = "", append_system: str = "",
     `write_origin` labels ordinary child provenance; neither grants elevated
     permissions. Privileged Evolve children use private server-owned launchers.
     Children default to `memory_access="read_only"`; `propose` queues memory
-    writes for foreground review. Public callers cannot select `write`.
+    writes for the proposal reviewer. Public callers cannot select `write`.
     Watchdog continuation retries use `_spawn_impl` so retry lineage/config
     fields do not leak into the normal tool contract.
 

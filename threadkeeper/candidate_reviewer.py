@@ -345,7 +345,7 @@ def apply_reviewer_rejections(conn: sqlite3.Connection) -> int:
 
     The reviewer child only proposes. A rejection closes a queue entry and
     creates no durable memory, so the trusted loop owner applies it here.
-    Acceptances, skills and lessons stay pending for foreground review.
+    Acceptances, skills and lessons are decided by the proposal reviewer.
     """
     from .tools.extract import reject_pending_candidate
 

@@ -303,6 +303,8 @@ def test_all_exported_names_present(monkeypatch):
         "PANEL_VOTE_WEIGHT",
         "PROBE_COOLDOWN_S",
         "PROBE_INTERVAL_S",
+        "PROPOSAL_REVIEW_BATCH_SIZE",
+        "PROPOSAL_REVIEW_INTERVAL_S",
         "SELF_CID_TTL_S",
         "SEMANTIC_AVAILABLE",
         "SHADOW_REVIEW_INTERVAL_S",

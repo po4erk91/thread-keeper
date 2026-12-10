@@ -25,6 +25,7 @@ from .daemon_liveness import daemon_thread_status
 
 _ROLE_HINTS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bCANDIDATE REVIEWER\b", re.I), "candidate_reviewer"),
+    (re.compile(r"\bPROPOSAL VERIFIER\b", re.I), "proposal_verifier"),
     (re.compile(r"\bDIALECTIC VALIDATOR\b", re.I), "dialectic_validator"),
     (re.compile(r"\bEVOLVE REVIEWER\b", re.I), "evolve_reviewer"),
     (re.compile(r"\bEVOLVE APPLIER\b", re.I), "evolve_applier"),
@@ -57,6 +58,10 @@ _ROLE_DESCRIPTIONS: dict[str, str] = {
     "model_router": (
         "Weekly reviews which CLI, model and effort each auto role runs on, "
         "and re-assigns them."
+    ),
+    "proposal_verifier": (
+        "Tries to refute each memory write that background and session "
+        "agents proposed, then accepts or rejects it."
     ),
     "evolve_applier": (
         "Repairs conflicted applier PRs first, then implements one roadmap "
@@ -143,6 +148,17 @@ _LOOP_DEFS: tuple[dict[str, Any], ...] = (
         "work": "Reviews pending candidates into skills, notes, or rejects",
         "backlog_sql": "SELECT COUNT(*) FROM extract_candidates WHERE status='pending'",
         "backlog_label": "pending candidates",
+    },
+    {
+        "id": "proposal_reviewer",
+        "name": "Proposal reviewer",
+        "event": "proposal_review_pass",
+        "interval": "PROPOSAL_REVIEW_INTERVAL_S",
+        "role": "proposal_verifier",
+        "description": _ROLE_DESCRIPTIONS["proposal_verifier"],
+        "work": "Decides proposed memory writes and applies the accepted ones",
+        "backlog_sql": "SELECT COUNT(*) FROM memory_proposals WHERE status='pending'",
+        "backlog_label": "pending proposals",
     },
     {
         "id": "curator",
@@ -284,6 +300,9 @@ _DAEMON_BINDINGS: dict[str, tuple[str, str, str]] = {
     "extract": ("extract_daemon", "extract_daemon", "start_extract_daemon"),
     "candidate_reviewer": (
         "candidate_reviewer", "candidate_reviewer", "start_candidate_reviewer_daemon",
+    ),
+    "proposal_reviewer": (
+        "proposal_reviewer", "proposal_reviewer", "start_proposal_reviewer_daemon",
     ),
     "curator": ("curator", "curator", "start_curator_daemon"),
     "dialectic_miner": (

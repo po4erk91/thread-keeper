@@ -9,6 +9,8 @@ memory is intentionally not recalled automatically.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import lru_cache
 import hashlib
@@ -24,6 +26,10 @@ RECALLABLE_SCOPES = ("project", "global", "shared")
 PORTABLE_SCOPES = ("global", "shared")
 _VALID_SCOPES = frozenset((*RECALLABLE_SCOPES, "unresolved"))
 _NAMESPACE_RE = re.compile(r"^prj_[a-f0-9]{20}$")
+_FOLLOW_WORKING_FOLDER = object()
+_pinned_project: ContextVar[object] = ContextVar(
+    "pinned_project", default=_FOLLOW_WORKING_FOLDER,
+)
 
 
 @dataclass(frozen=True)
@@ -118,7 +124,25 @@ def _resolve_project_namespace(cwd: str, override: str) -> ProjectNamespace:
 
 
 def current_project_id() -> str | None:
-    return resolve_project_namespace().project_id
+    pinned = _pinned_project.get()
+    if pinned is _FOLLOW_WORKING_FOLDER:
+        return resolve_project_namespace().project_id
+    return pinned or None
+
+
+@contextmanager
+def writing_for_project(project_id: str | None):
+    """Resolve project-scoped writes inside the block for ``project_id``.
+
+    A background process applies memory that was proposed elsewhere. The
+    result belongs to the project its author worked in (or to no project),
+    never to the folder the applying process happens to run in.
+    """
+    token = _pinned_project.set(project_id or None)
+    try:
+        yield
+    finally:
+        _pinned_project.reset(token)
 
 
 def namespace_for_transcript_label(label: str) -> ProjectNamespace:
