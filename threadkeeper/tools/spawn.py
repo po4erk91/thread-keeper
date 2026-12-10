@@ -29,9 +29,11 @@ from ..config import TASK_LOG_DIR, CLAUDE_PROJECTS_DIR, DB_PATH
 from ..permissions import chmod_private_dir
 from ..task_spool import (
     TASK_SPOOL_EXEC_MODE,
+    TASK_OUTPUT_TRUNCATED,
     ensure_task_spool_dir,
     open_new_spool_binary,
     open_task_log_read,
+    read_log_suffix,
     write_spool_text,
 )
 from ..tool_schemas import (
@@ -1977,7 +1979,9 @@ def task_logs(task_id: str, tail_lines: int = 80) -> str:
 
     Only registered tasks with captured output can be read. Returns the last
     `tail_lines` lines or 'no_log' if capture was disabled or the file is
-    missing. Unsafe spool paths and files are refused without changing modes."""
+    missing. A 256 KiB input suffix bounds even all-lines requests and long
+    lines; a marker indicates when earlier bytes were omitted. Unsafe spool
+    paths and files are refused without changing modes."""
     if not _valid_task_id(task_id):
         return "ERR invalid_task_id"
     with read_db() as conn:
@@ -1991,16 +1995,16 @@ def task_logs(task_id: str, tail_lines: int = 80) -> str:
         return f"no_log path={log_path}"
     try:
         with open_task_log_read(TASK_LOG_DIR, log_path.name) as f:
-            data = f.read()
+            text, truncated = read_log_suffix(f, 256 * 1024)
     except FileNotFoundError:
         return f"no_log path={log_path}"
     except OSError as e:
         return f"ERR read_failed={e}"
-    text = data.decode("utf-8", errors="replace")
     lines = text.splitlines()
     if tail_lines and len(lines) > tail_lines:
         lines = lines[-tail_lines:]
-    return "\n".join(lines) if lines else "(empty)"
+    result = "\n".join(lines) if lines else "(empty)"
+    return f"{TASK_OUTPUT_TRUNCATED}\n{result}" if truncated else result
 
 
 @read_tool()

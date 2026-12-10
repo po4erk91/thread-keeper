@@ -88,3 +88,57 @@ def test_traversal_cannot_read_existing_outside_log(fresh_mp, tmp_path):
     assert tool(fresh_mp)("tk_../outside") == "ERR invalid_task_id"
     assert stat.S_IMODE(tmp_path.stat().st_mode) == 0o755
     assert outside.read_text() == "outside secret\n"
+
+
+@pytest.mark.parametrize("tail_lines", [0, 80])
+@pytest.mark.parametrize("size", [512 * 1024, 8 * 1024 * 1024])
+def test_large_log_reads_bounded_suffix(fresh_mp, monkeypatch, tail_lines, size):
+    from threadkeeper.tools import spawn
+
+    register_task(fresh_mp)
+    spool = fresh_mp["config"].TASK_LOG_DIR
+    spool.mkdir()
+    (spool / "tk_allowed.log").write_bytes(b"x" * size + "😀 end".encode())
+    original_open = spawn.open_task_log_read
+    requested = []
+
+    class BoundedReader:
+        def __init__(self, file):
+            self.file = file
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.file.close()
+
+        def seek(self, *args):
+            return self.file.seek(*args)
+
+        def read(self, size=-1):
+            assert 0 <= size <= 256 * 1024
+            requested.append(size)
+            return self.file.read(size)
+
+    monkeypatch.setattr(spawn, "open_task_log_read", lambda *args: BoundedReader(original_open(*args)))
+    import tracemalloc
+
+    tracemalloc.start()
+    try:
+        result = tool(fresh_mp)("tk_allowed", tail_lines)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 4 * 1024 * 1024
+    assert result.startswith("[Earlier output truncated]\n")
+    assert result.endswith("😀 end")
+    assert len(result) <= 256 * 1024 + len("[Earlier output truncated]\n")
+    assert requested == [256 * 1024]
+
+
+def test_empty_log(fresh_mp):
+    register_task(fresh_mp)
+    spool = fresh_mp["config"].TASK_LOG_DIR
+    spool.mkdir()
+    (spool / "tk_allowed.log").touch()
+    assert tool(fresh_mp)("tk_allowed") == "(empty)"

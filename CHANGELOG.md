@@ -7,6 +7,12 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.30.10 — 2026-12-10
+
+- **Fixed: large worker logs use bounded memory when viewed.** Completion
+  results and log tails read a limited suffix and show when earlier output
+  was omitted.
+
 ## v0.30.9 — 2026-12-10
 
 - **Fixed: research workers keep their approved access.** Evolve and Curator

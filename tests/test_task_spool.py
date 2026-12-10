@@ -65,3 +65,37 @@ def test_write_spool_text_validates_before_truncate(monkeypatch, tmp_path):
         task_spool.write_spool_text(path, "secret\n")
 
     assert path.read_text(encoding="utf-8") == "keep\n"
+
+
+def test_read_log_suffix_stops_at_snapshot_during_append(tmp_path):
+    path = tmp_path / "growing.log"
+    path.write_text("start ☃ end", encoding="utf-8")
+
+    class AppendingReader:
+        def __init__(self, source):
+            self.source = source
+
+        def seek(self, *args):
+            return self.source.seek(*args)
+
+        def read(self, size=-1):
+            assert size >= 0
+            with path.open("ab") as writer:
+                writer.write(b" later")
+            return self.source.read(size)
+
+    with path.open("rb") as source:
+        text, truncated = task_spool.read_log_suffix(AppendingReader(source), 7)
+    assert text == "☃ end"
+    assert truncated
+    assert path.read_text() == "start ☃ end later"
+
+
+def test_read_log_suffix_handles_empty_and_utf8_boundary(tmp_path):
+    path = tmp_path / "log"
+    path.write_bytes(b"")
+    with path.open("rb") as source:
+        assert task_spool.read_log_suffix(source, 5) == ("", False)
+    path.write_text("x😀end", encoding="utf-8")
+    with path.open("rb") as source:
+        assert task_spool.read_log_suffix(source, 5) == ("end", True)

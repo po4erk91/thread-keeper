@@ -9,6 +9,22 @@ from typing import BinaryIO
 TASK_SPOOL_DIR_MODE = 0o700
 TASK_SPOOL_FILE_MODE = 0o600
 TASK_SPOOL_EXEC_MODE = 0o700
+TASK_OUTPUT_TRUNCATED = "[Earlier output truncated]"
+
+
+def read_log_suffix(log: BinaryIO, max_bytes: int) -> tuple[str, bool]:
+    """Decode at most max_bytes from the file size observed at the start."""
+    end = log.seek(0, os.SEEK_END)
+    start = max(0, end - max_bytes)
+    log.seek(start)
+    data = log.read(end - start)
+    if start:
+        # A suffix can start in the middle of a UTF-8 character.
+        skip = 0
+        while skip < min(3, len(data)) and 0x80 <= data[skip] <= 0xBF:
+            skip += 1
+        data = data[skip:]
+    return data.decode("utf-8", errors="replace"), start > 0
 
 
 def _posix_owner_checks_available() -> bool:

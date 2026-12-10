@@ -156,3 +156,73 @@ def test_task_methods_require_the_extension_capability(fresh_mp, monkeypatch):
             unsupported,
             mcp_tasks.TaskRequestParams(taskId=created["taskId"]),
         )
+
+
+@pytest.mark.parametrize("size", [128 * 1024, 8 * 1024 * 1024])
+def test_completion_reads_only_bounded_suffix(fresh_mp, monkeypatch, size):
+    from threadkeeper import mcp_tasks
+
+    spool = fresh_mp["config"].TASK_LOG_DIR
+    spool.mkdir()
+    (spool / "tk_large.log").write_bytes(b"x" * size + "😀 end".encode())
+    original_open = mcp_tasks.open_spool_binary_read
+    requested = []
+
+    class BoundedReader:
+        def __init__(self, file):
+            self.file = file
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.file.close()
+
+        def seek(self, *args):
+            return self.file.seek(*args)
+
+        def read(self, size=-1):
+            assert 0 <= size <= mcp_tasks._RESULT_MAX_BYTES
+            requested.append(size)
+            return self.file.read(size)
+
+    monkeypatch.setattr(mcp_tasks, "open_spool_binary_read", lambda *args: BoundedReader(original_open(*args)))
+    import tracemalloc
+
+    tracemalloc.start()
+    try:
+        result = mcp_tasks._task_result("tk_large", 3)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 1024 * 1024
+    text = result["content"][0]["text"]
+    assert result["isError"] is True
+    assert text.startswith("Agent work exited with code 3.\n\n[Earlier output truncated]\n\n")
+    assert text.endswith("😀 end")
+    assert len(text.split("\n\n")[-1]) == 16_000
+    assert requested == [mcp_tasks._RESULT_MAX_BYTES]
+
+
+def test_completion_small_missing_empty_and_cached(fresh_mp):
+    from threadkeeper import mcp_tasks
+
+    assert mcp_tasks._task_result("tk_absent", 0)["content"][0]["text"] == "Agent work completed."
+    spool = fresh_mp["config"].TASK_LOG_DIR
+    spool.mkdir(exist_ok=True)
+    path = spool / "tk_cache.log"
+    path.write_text("")
+    assert mcp_tasks._task_result("tk_cache", 0)["content"][0]["text"] == "Agent work completed."
+    path.write_text(" first\nsecond \n")
+    _insert_running_task(fresh_mp, "tk_cache")
+    extension = mcp_tasks.MCPTasksExtension()
+    created = extension._create_task("tk_cache", "owner")
+    conn = fresh_mp["db"].get_db()
+    conn.execute("UPDATE tasks SET ended_at=2, return_code=0 WHERE id='tk_cache'")
+    conn.commit()
+    row = extension._owned_row(conn, created["taskId"], "owner")
+    first = extension._sync_status(conn, row)["result"]
+    assert first["content"][0]["text"] == "Agent work completed.\n\nfirst\nsecond"
+    path.write_text("new output")
+    row = extension._owned_row(conn, created["taskId"], "owner")
+    assert extension._sync_status(conn, row)["result"] == first
