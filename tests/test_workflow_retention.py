@@ -115,6 +115,43 @@ def test_active_and_unapplied_reports_are_never_candidates(fresh_mp, monkeypatch
     ).fetchone()[0] == "frozen lesson body for retention"
 
 
+def test_retired_pass_keeps_recovery_material_while_worker_runs(fresh_mp, monkeypatch):
+    from threadkeeper import workflow_artifacts as artifacts
+
+    conn = fresh_mp["db"].get_db()
+    reports = fresh_mp["config"].CURATOR_REPORTS_DIR
+    reports.mkdir(parents=True)
+    _configure(monkeypatch, artifacts)
+    now = int(time.time())
+    report = _seed_pass(conn, reports, "retired", now, applied="unapplied")
+    snapshot = reports / "snapshots" / "retired"
+    snapshot.mkdir(parents=True)
+    (snapshot / "recovery.md").write_text("recovery")
+    conn.execute("UPDATE curator_passes SET snapshot_path=? WHERE pass_id='retired'", (str(snapshot),))
+    conn.execute("INSERT INTO curator_report_retirements VALUES ('retired', ?, 'newer', ?)", (report.name, now - 10000))
+    conn.execute("INSERT INTO tasks (id,pid,cwd,prompt,started_at) VALUES ('worker',0,'/','curator',?)", (now,))
+    conn.execute("UPDATE curator_batches SET task_id='worker' WHERE pass_id='retired'")
+    conn.commit()
+    assert "rows=0" in artifacts.run_workflow_retention(conn, now=now)
+    assert report.exists() and (snapshot / "recovery.md").exists()
+    conn.execute("UPDATE tasks SET ended_at=? WHERE id='worker'", (now,))
+    conn.commit()
+    assert "compacted=1" in artifacts.run_workflow_retention(conn, now=now + 1)
+    assert not report.exists() and not snapshot.exists()
+
+
+def test_new_pass_does_not_reuse_retired_pass_identifier(fresh_mp):
+    from threadkeeper.curator import _unique_pass_id
+
+    conn = fresh_mp["db"].get_db()
+    conn.execute(
+        "INSERT INTO curator_report_retirements VALUES "
+        "('20261210T120000', 'REPORT-20261210T120000.md', 'newer', 1)"
+    )
+    assert _unique_pass_id(conn, "20261210T120000") == "20261210T120000-2"
+    conn.close()
+
+
 def test_file_failure_is_journaled_and_retry_is_idempotent(fresh_mp, monkeypatch):
     from threadkeeper import workflow_artifacts as artifacts
 

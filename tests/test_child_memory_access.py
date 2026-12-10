@@ -165,7 +165,7 @@ def test_v5_migration_preserves_project_global_and_unresolved_scopes(fresh_mp):
     fresh_mp['db'].bootstrap_db(force=True)
     after = [tuple(r) for r in conn.execute('SELECT content,project_id,memory_scope FROM notes')]
     assert before == after
-    assert conn.execute('PRAGMA user_version').fetchone()[0] == 6
+    assert conn.execute('PRAGMA user_version').fetchone()[0] == fresh_mp['db'].CURRENT_SCHEMA_VERSION
     conn.close()
 
 

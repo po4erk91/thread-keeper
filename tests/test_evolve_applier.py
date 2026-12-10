@@ -4762,6 +4762,88 @@ def test_superseded_curator_reports_stay_out_once_the_newest_pass_is_applied(
     assert pkg["ea"]._pending_curator_reports(conn) == []
 
 
+@pytest.mark.parametrize("count", [0, 1])
+def test_retired_reports_survive_newer_cleanup_and_restart(
+    tmp_path, monkeypatch, count,
+):
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    from threadkeeper import curator, workflow_artifacts as artifacts
+
+    conn = pkg["db"].get_db()
+    now = int(time.time())
+    older = _endorsed_pass_with_reports(pkg, conn, "older", now - 300000, 2)
+    newer = _endorsed_pass_with_reports(pkg, conn, "newer", now - 200000, 1)
+    conn.execute("UPDATE curator_passes SET endorsed_at=NULL WHERE pass_id='newer'")
+    conn.execute("UPDATE curator_batches SET batch_text=? WHERE pass_id='older'", ("x" * 1700,))
+    conn.commit()
+    monkeypatch.setattr(curator, "_invalidate_unbound_batch_reports", lambda *args: False)
+    assert curator._refresh_pass_completion(conn, "newer", now - 200000)
+    assert conn.execute("SELECT COUNT(*) FROM curator_report_retirements").fetchone()[0] == 2
+    assert conn.execute("SELECT DISTINCT apply_state FROM curator_batches WHERE pass_id='older'").fetchone()[0] == "unapplied"
+    assert pkg["ea"]._pending_curator_reports(conn) == newer
+    assert pkg["ea"]._manifest_report_is_eligible(conn, older[0]) is False
+    digest = pkg["ea"].curator_report_sha256(newer[0].read_text())
+    assert pkg["ea"].mark_curator_report_applied(conn, str(newer[0]), digest, "handled").endswith("applied=1")
+    assert "report_superseded" in pkg["ea"].mark_curator_report_applied(
+        conn, str(older[0]), pkg["ea"].curator_report_sha256(older[0].read_text()), "handled"
+    )
+
+    if count:
+        _endorsed_pass_with_reports(pkg, conn, "count-control", now - 100000, 1)
+        conn.execute("UPDATE curator_batches SET apply_state='applied' WHERE pass_id='count-control'")
+    retryable = _endorsed_pass_with_reports(pkg, conn, "retryable", now - 250000, 1)
+    conn.execute("UPDATE curator_passes SET endorsed_at=NULL WHERE pass_id='retryable'")
+    conn.execute("UPDATE curator_batches SET state='failed', batch_text='recovery' WHERE pass_id='retryable'")
+    conn.execute("UPDATE curator_passes SET audit_manifest_path=''")
+    conn.execute(
+        "INSERT INTO tasks (id,pid,cwd,prompt,started_at) VALUES ('active',0,'/',?,?)",
+        (pkg["ea"].EVOLVE_APPLY_PROMPT_PREFIX, now),
+    )
+    conn.commit()
+    monkeypatch.setattr(artifacts, "WORKFLOW_RETENTION_DAYS", 1)
+    monkeypatch.setattr(artifacts, "WORKFLOW_RETENTION_COUNT", count)
+    assert "rows=0" in artifacts.run_workflow_retention(conn, now=now, dry_run=True)
+    assert "rows=0" in artifacts.run_workflow_retention(conn, now=now)
+    conn.execute("UPDATE tasks SET ended_at=? WHERE id='active'", (now,))
+    conn.commit()
+    real_unlink = artifacts.os.unlink
+
+    def fail_old(path):
+        if Path(path) in older:
+            raise OSError("temporary failure")
+        return real_unlink(path)
+
+    monkeypatch.setattr(artifacts.os, "unlink", fail_old)
+    assert "file_errors=2" in artifacts.run_workflow_retention(conn, now=now)
+    assert "deleted_rows=1" in artifacts.run_workflow_retention(conn, now=now + 1)
+    assert conn.execute("SELECT 1 FROM curator_passes WHERE pass_id='newer'").fetchone() is None
+    conn.close()
+    conn = pkg["db"].get_db()
+    assert pkg["ea"]._pending_curator_reports(conn) == []
+    result = subprocess.run(
+        [sys.executable, "-c", "from threadkeeper.db import get_db; "
+         "from threadkeeper.evolve_applier import _pending_curator_reports; "
+         "assert _pending_curator_reports(get_db()) == []"],
+        capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert all("superseded" in pkg["ea"].mark_curator_report_applied(
+        conn, str(p), pkg["ea"].curator_report_sha256(p.read_text()), "handled"
+    ) for p in older)
+    monkeypatch.setattr(artifacts.os, "unlink", real_unlink)
+    assert "deleted_rows=1" in artifacts.run_workflow_retention(conn, now=now + 2)
+    assert not any(p.exists() for p in older)
+    assert "deleted_rows=0" in artifacts.run_workflow_retention(conn, now=now + 3)
+    assert retryable[0].exists()
+    assert conn.execute("SELECT batch_text FROM curator_batches WHERE pass_id='retryable'").fetchone()[0] == "recovery"
+    orphan_dir = tmp_path / "orphan-reports"
+    orphan_dir.mkdir()
+    (orphan_dir / older[0].name).write_text("CURATOR_PASS_COMPLETE\n")
+    monkeypatch.setattr(pkg["ea"], "CURATOR_REPORTS_DIR", orphan_dir)
+    assert pkg["ea"]._latest_complete_curator_report(conn) is None
+    conn.close()
+
+
 def test_promoted_suggestion_takes_the_turn_after_a_curator_report(
     tmp_path, monkeypatch,
 ):

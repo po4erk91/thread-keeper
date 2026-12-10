@@ -500,9 +500,13 @@ Steady-state access is split by intent:
    each contains `lessons.md`, copied in-scope skill dirs, `manifest.json`, and
    tombstones emitted by curator prune/delete tool calls. `curator_restore`
    restores a lesson or skill from that archive. Active, failed, and endorsed
-   but unapplied work keeps its recovery material. Terminal applied passes use
-   the workflow age/count policy, compacting frozen bodies before deleting
-   owned reports, manifests, snapshots, and research handoffs.
+   but unapplied current work keeps its recovery material. An endorsement
+   records each replaced unapplied report in `curator_report_retirements` in
+   the same transaction, separately from application. The schema upgrade
+   backfills older endorsed passes; retirement records survive pass deletion.
+   Terminal applied or retired passes use the workflow age/count policy,
+   compacting frozen bodies before deleting owned reports, manifests,
+   snapshots, and research handoffs.
 
 8. **dialectic_claims + dialectic_evidence** — Honcho-style discrete user
    model. Claim with a domain, evidence support/contradict/clarifying, sm-ratio
@@ -1165,10 +1169,10 @@ moving the high-water forward; `force=True` bypasses this due gate.
   from every argument and from body files (a piped body included) before the
   real GitHub CLI receives them, refusing if a known unsafe pattern remains. Parent-authored claim/dead-letter comments use
   the same scrubber before spawning `gh`. If no issue is pending,
-  it falls back to every complete, unapplied Curator report from the oldest
-  endorsed pass whose current SHA-256 matches a `curator_report_provenance`
-  event, then to the oldest
-  promoted + unapplied legacy `evolve_format` suggestion. Curator report apply
+  it falls back to every complete, unapplied Curator report from the newest
+  endorsed pass, excluding durable retirement records, whose current SHA-256
+  matches a `curator_report_provenance` event, then to the oldest promoted +
+  unapplied legacy `evolve_format` suggestion. Curator report apply
   uses memory MCP tools only (`lesson_append`, `lesson_patch`, `lesson_remove`,
   `skill_manage`)
   and records `curator_report_applied` only after the child supplies the same

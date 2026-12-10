@@ -84,6 +84,7 @@ from .config import (
     CURATOR_SNAPSHOT_RETENTION,
 )
 from .db import get_db
+from .curator_retirement import retire_older_reports
 from .helpers import daemon_sleep, seconds_until_due, single_flight_lock
 from . import daemon_state, identity, lessons
 from .curator_snapshots import (
@@ -1563,6 +1564,19 @@ def _report_name_for_batch(
     return curator_report_name(pass_id, *_writer_batch_args(index, total), phase=phase)
 
 
+def _unique_pass_id(conn: sqlite3.Connection, base: str) -> str:
+    pass_id = base
+    suffix = 2
+    while conn.execute(
+        "SELECT 1 FROM curator_passes WHERE pass_id=? UNION ALL "
+        "SELECT 1 FROM curator_report_retirements WHERE pass_id=? LIMIT 1",
+        (pass_id, pass_id),
+    ).fetchone():
+        pass_id = f"{base}-{suffix}"
+        suffix += 1
+    return pass_id
+
+
 def verify_proposals(report_text: str) -> str:
     """The evaluator's VERIFY PROPOSALS block, or '' when it proposed nothing."""
     start = report_text.find(VERIFY_PROPOSALS_BEGIN)
@@ -2005,6 +2019,7 @@ def _refresh_pass_completion(
             "updated_at=? WHERE pass_id=?",
             (now, now, now, pass_id),
         )
+        retire_older_reports(conn)
     else:
         conn.execute(
             "UPDATE curator_passes SET updated_at=? WHERE pass_id=?",
@@ -3253,14 +3268,7 @@ def run_curator_pass(force: bool = False, *, scheduled: bool = False) -> str:
 
         # Ensure reports dir exists before the child tries to write into it.
         CURATOR_REPORTS_DIR.mkdir(parents=True, exist_ok=True)
-        base_pass_id = time.strftime("%Y%m%dT%H%M%S")
-        pass_id = base_pass_id
-        suffix = 2
-        while conn.execute(
-            "SELECT 1 FROM curator_passes WHERE pass_id=?", (pass_id,)
-        ).fetchone():
-            pass_id = f"{base_pass_id}-{suffix}"
-            suffix += 1
+        pass_id = _unique_pass_id(conn, time.strftime("%Y%m%dT%H%M%S"))
         audit_manifest = build_curator_audit(skill_audit, collection.snapshot["lessons"])
         manifest_path = write_skill_audit_manifest(
             audit_manifest,

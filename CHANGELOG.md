@@ -116,6 +116,12 @@ version bumps follow semver per the policy in
   the subcommand, `pr comment`, `pr edit`, `pr review`, `issue edit`, and
   `gh api` fields used to reach GitHub unscrubbed.
 
+## v0.30.6 — 2026-12-10
+
+- **Fixed: replaced Curator advice stays retired after cleanup (#506).** Older
+  reports no longer return to the queue when newer audits expire. Their frozen
+  bodies can age out while pending work and recovery material stay protected.
+
 ## v0.30.5 — 2026-12-09
 
 - **Fixed: stopped workers now appear in failure history.** When a worker

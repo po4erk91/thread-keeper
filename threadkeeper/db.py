@@ -51,7 +51,7 @@ __all__ = [
     "SCHEMA",
 ]
 
-CURRENT_SCHEMA_VERSION = 6
+CURRENT_SCHEMA_VERSION = 7
 
 # sqlite-vec extension state. We probe once at first get_db() call and
 # cache the verdict. _VEC_AVAILABLE = True means vec0 virtual tables work
@@ -856,6 +856,16 @@ CREATE TABLE IF NOT EXISTS curator_batches (
     applied_at            INTEGER,
     PRIMARY KEY (pass_id, batch_index),
     UNIQUE (pass_id, report_name)
+);
+
+-- Kept independently of pass retention so deleted newer passes cannot make
+-- older report files eligible again. These rows contain no frozen memory.
+CREATE TABLE IF NOT EXISTS curator_report_retirements (
+    pass_id TEXT NOT NULL,
+    report_name TEXT NOT NULL,
+    superseded_by TEXT NOT NULL,
+    retired_at INTEGER NOT NULL,
+    PRIMARY KEY (pass_id, report_name)
 );
 
 -- Durable audit trail for the one-way legacy namespace migration. A row per
@@ -1693,7 +1703,7 @@ def _rebuild_dialog_fts_if_needed(conn: sqlite3.Connection) -> None:
 
 
 def _run_schema_migrations(conn: sqlite3.Connection, from_version: int) -> None:
-    if from_version not in (0, 1, 2, 3, 4, 5):
+    if from_version not in (0, 1, 2, 3, 4, 5, 6):
         raise RuntimeError(
             f"unsupported SQLite schema version {from_version}; "
             f"expected 0..{CURRENT_SCHEMA_VERSION}"
@@ -1725,6 +1735,10 @@ def _run_schema_migrations(conn: sqlite3.Connection, from_version: int) -> None:
         for coldef in _SYNC_COLUMN_DEFS:
             _apply_column_migration(conn, f"ALTER TABLE {tbl} {coldef}")
     _backfill_schema_data(conn)
+    if from_version < 7:
+        from .curator_retirement import retire_older_reports
+
+        retire_older_reports(conn)
     if from_version < 5:
         _backfill_project_scopes(conn)
     elif from_version == 5:

@@ -106,6 +106,7 @@ from .curator import (
     curator_report_sha256,
     report_has_completion_footer,
 )
+from .curator_retirement import report_is_retired
 from .db import get_db
 from .github_budget import (
     GITHUB_RATE_COOLDOWN_EXIT,
@@ -1884,6 +1885,8 @@ def _latest_complete_curator_report(
     except OSError:
         return None
     for path in reports:
+        if report_is_retired(conn, path.name):
+            continue
         report_text = _read_curator_report(path)
         if not report_has_completion_footer(report_text, CURATOR_REPORT_MARKER):
             return None
@@ -1916,7 +1919,7 @@ def _manifest_pending_curator_reports(
             return None
         current = conn.execute(
             "SELECT p.pass_id FROM curator_passes p WHERE p.endorsed_at IS NOT NULL "
-            "ORDER BY p.endorsed_at DESC, p.created_at DESC LIMIT 1"
+            "ORDER BY p.endorsed_at DESC, p.created_at DESC, p.rowid DESC LIMIT 1"
         ).fetchone()
     except sqlite3.OperationalError:
         return None
@@ -1925,6 +1928,9 @@ def _manifest_pending_curator_reports(
     rows = conn.execute(
         "SELECT report_name FROM curator_batches WHERE pass_id=? "
         "AND state='complete' AND apply_state='unapplied' "
+        "AND NOT EXISTS (SELECT 1 FROM curator_report_retirements r "
+        "WHERE r.pass_id=curator_batches.pass_id "
+        "AND r.report_name=curator_batches.report_name) "
         "ORDER BY batch_index ASC",
         (current["pass_id"],),
     ).fetchall()
@@ -1952,6 +1958,8 @@ def _manifest_report_is_eligible(
     conn: sqlite3.Connection, path: Path,
 ) -> bool | None:
     """True/False for manifest reports; None for pre-manifest compatibility."""
+    if report_is_retired(conn, path.name):
+        return False
     try:
         row = conn.execute(
             "SELECT p.endorsed_at, b.state, b.apply_state FROM curator_batches b "
@@ -4049,20 +4057,26 @@ def mark_curator_report_applied(
         return f"ERR report_changed={path.name}"
     if not _curator_report_provenanced(conn, path, report_text):
         return f"ERR report_unprovenanced={path.name}"
+    if report_is_retired(conn, path.name):
+        return f"ERR report_superseded={path.name}"
     key = _report_key(path)
     if _curator_report_applied(conn, path):
         return f"ok report={path.name} already_applied=1"
-    conn.execute(
+    inserted = conn.execute(
         "INSERT INTO events (session_id, kind, target, summary, created_at) "
-        "VALUES (?, ?, ?, ?, ?)",
+        "SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS "
+        "(SELECT 1 FROM curator_report_retirements WHERE report_name=?)",
         (
             identity._session_id or "",
             CURATOR_REPORT_APPLIED_KIND,
             key,
             f"sha256={expected} {(summary or '')}"[:300],
             int(time.time()),
+            path.name,
         ),
     )
+    if not inserted.rowcount:
+        return f"ERR report_superseded={path.name}"
     try:
         conn.execute(
             "UPDATE curator_batches SET apply_state='applied', applied_at=? "
