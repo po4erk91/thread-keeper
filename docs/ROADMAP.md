@@ -10,9 +10,9 @@ question. Below is the current work and the history behind it.
 
 ## 2026-12-10 reviewer audit
 
-Three verified follow-ups were recorded; two remain open. Their earlier roadmap entries
-linked only to comments on closed issues, which the automatic implementer does
-not pick up:
+Six verified follow-ups were recorded; five remain open. Their earlier roadmap
+entries linked only to comments on closed issues, which the automatic
+implementer does not pick up:
 
 - **Completed in v0.30.6: keep obsolete Curator advice retired
   ([#506](https://github.com/po4erk91/thread-keeper/issues/506)).** Replaced
@@ -32,6 +32,23 @@ not pick up:
   registered learning-loop control requested recovery. Cover both safety
   threads with their full enable conditions and keep status reads passive.
 
+- **Keep research workers within their approved access
+  ([#511](https://github.com/po4erk91/thread-keeper/issues/511)).** The Codex
+  and Copilot launch adapters widen the requested file or tool permissions.
+  Enforce the research restrictions after adapter selection, or refuse the
+  unsupported route before launch. Preserve the checked digest handoff and
+  approved implementation workers' access.
+- **Bound memory while returning worker logs
+  ([#512](https://github.com/po4erk91/thread-keeper/issues/512)).** Completion
+  and line-tail reads load the whole log before selecting a short reply.
+  Read a bounded byte suffix before decoding, define finite output limits,
+  and retain the existing safe file access.
+- **Keep worker output within its project
+  ([#513](https://github.com/po4erk91/thread-keeper/issues/513)).** Task prompts
+  and logs can cross the existing project boundary, including under a saved
+  read-only child grant. Apply the current scope limits before returning
+  content or opening logs; keep whole-system capacity counts content-free.
+
 The December 6 legacy-suggestion retry finding is resolved on current main:
 an explicit abort or the finished-attempt limit returns the suggestion to the
 reviewer, allowing later work to proceed. The matching two regression tests
@@ -50,6 +67,15 @@ and annotation tests passed. The probes used temporary databases, disabled
 background daemons, and launched no model workers or external requests. They
 show local behavior, not a production incident; the report-cleanup replay used
 count protection disabled.
+
+Follow-up verification used three current-main disposable probes for adapter
+translation, log-reading allocations, and task-content scope. An 8 MiB log
+produced the same short replies as a 64 KiB log, while peak Python allocations
+grew to about 16 MiB for completion and 50 MiB for a line tail. A bounded-suffix
+control preserved completion output at about 0.13 MiB. The scope probe exposed
+an unrelated project's synthetic task prompt and log; the existing recall
+predicate selected only the allowed task. These probes launched no workers or
+external requests and used temporary databases with background daemons disabled.
 
 ## 2026-12-09 reviewer audit
 
@@ -242,7 +268,9 @@ each daemon's full enable conditions, keep disabled loops disabled, prevent
 duplicate live threads, and keep status reads free of restart side effects.
 Add registry-coverage and paired dead-thread restart checks.
 
-**Research-worker adapter follow-up after [#263](https://github.com/po4erk91/thread-keeper/issues/263#issuecomment-6987695579)**
+**Research-worker adapter follow-up
+([#511](https://github.com/po4erk91/thread-keeper/issues/511), remaining work after
+[#263](https://github.com/po4erk91/thread-keeper/issues/263#issuecomment-6987695579))**
 
 People who select Codex or Copilot for web research can give the researcher
 broader file and tool access than requested. The authenticated digest handoff
@@ -261,12 +289,12 @@ unsupported route before reserving or launching a worker. Keep the existing
 handoff checks and approved implementation workers' write access. Cover the
 shared Curator research path, test adapter translation, and use disposable
 native checks for allowed handoffs, denied unrelated file writes, and excluded
-unrelated MCP servers. The existing issue holds this follow-up to its completed
-handoff work.
+unrelated MCP servers. The remaining adapter work has an open tracker in #511;
+the earlier handoff work remains complete.
 
 **Task output and access follow-ups**
 
-- **Bound memory while returning worker output ([#437 follow-up](https://github.com/po4erk91/thread-keeper/issues/437#issuecomment-7001063634)).**
+- **Bound memory while returning worker output ([#512](https://github.com/po4erk91/thread-keeper/issues/512), remaining work after [#437](https://github.com/po4erk91/thread-keeper/issues/437#issuecomment-7001063634)).**
   A routine completion or log-tail read loads the entire captured log before
   selecting a small reply. In a synthetic probe of the MCP Tasks result
   helper, increasing the log from about 64 KiB to 16 MiB increased peak Python
@@ -275,7 +303,7 @@ handoff work.
   Read a bounded byte suffix before decoding and formatting, including for
   long lines and requests for all lines. Keep existing safe file access and
   completion caching, show truncation, and test memory bounds as logs grow.
-- **Keep task content within its project ([#359 follow-up](https://github.com/po4erk91/thread-keeper/issues/359#issuecomment-6974219317)).**
+- **Keep task content within its project ([#513](https://github.com/po4erk91/thread-keeper/issues/513), remaining work after [#359](https://github.com/po4erk91/thread-keeper/issues/359#issuecomment-6974219317)).**
   A project session can still receive another project's task prompts through
   status tools and the status resource. A child with a saved read-only project
   grant can list other-project and unresolved prompts and read another
