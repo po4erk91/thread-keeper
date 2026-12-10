@@ -27,12 +27,10 @@ implementer does not pick up:
   host now monitors and restarts the spawn watchdog and memory guard when
   enabled. Status reports their liveness without starting work.
 
-- **Keep research workers within their approved access
-  ([#511](https://github.com/po4erk91/thread-keeper/issues/511)).** The Codex
-  and Copilot launch adapters widen the requested file or tool permissions.
-  Enforce the research restrictions after adapter selection, or refuse the
-  unsupported route before launch. Preserve the checked digest handoff and
-  approved implementation workers' access.
+- **Completed in v0.30.9: keep research workers within their approved access
+  ([#511](https://github.com/po4erk91/thread-keeper/issues/511)).** Research
+  uses a restricted Claude launch with a narrow tool set and checked handoff;
+  unsupported adapters are refused before a worker is reserved.
 - **Bound memory while returning worker logs
   ([#512](https://github.com/po4erk91/thread-keeper/issues/512)).** Completion
   and line-tail reads load the whole log before selecting a short reply.
@@ -301,13 +299,11 @@ web search with a `workspace-write` sandbox. Copilot approved all tools with
 `--allow-all-tools` and did not apply the supplied tool list or build isolated
 MCP configuration. This verifies command construction, not a successful attack.
 
-Enforce the research restrictions after adapter selection, or refuse an
-unsupported route before reserving or launching a worker. Keep the existing
-handoff checks and approved implementation workers' write access. Cover the
-shared Curator research path, test adapter translation, and use disposable
-native checks for allowed handoffs, denied unrelated file writes, and excluded
-unrelated MCP servers. The remaining adapter work has an open tracker in #511;
-the earlier handoff work remains complete.
+Completed in v0.30.9: both research routes require a restricted Claude launch
+with an explicit native tool set and isolated MCP access. Codex, Copilot,
+Antigravity, and Claude builds without restricted mode are refused before task
+reservation. The existing checked handoffs and implementation worker access
+remain in place.
 
 **Task output and access follow-ups**
 
@@ -1563,8 +1559,8 @@ applier drains them. Listed here so the roadmap reflects the live backlog.
   `Bash`/`Edit`/`Write` + `gh` — so one un-gated child had all three trifecta
   legs (private data, untrusted web content, exfiltration/action). Split the pass
   into two alternating phases that never co-grant web + privilege: a **read-only
-  research** child (`permission_mode="auto"`, `WebSearch,WebFetch,Read,Glob,Grep,
-  Write` — no `Bash`/`bypassPermissions`/`gh`, so no exfiltration channel) that
+  research** child (web and repository read tools, with a checked handoff and
+  no `Bash`/generic `Write`/`bypassPermissions`/`gh`) that
   distills a digest to `~/.threadkeeper/evolve-research/`, then a **privileged
   audit** child (`bypassPermissions` + `Bash/Edit/Write`, **no** web tools) that
   does the repo audit + GitHub/ROADMAP writes and consumes the digest inside an

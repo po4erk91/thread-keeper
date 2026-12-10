@@ -84,6 +84,29 @@ _PREAPPROVED_TOOLS_ENV = "THREADKEEPER_SPAWN_PREAPPROVED_TOOLS"
 _THREAD_KEEPER_TOOL_PREFIX = "mcp__thread-keeper__"
 _READ_ONLY_NATIVE_TOOLS = frozenset({"Read", "Glob", "Grep"})
 
+_RESEARCH_POLICIES = {
+    "evolve_researcher": (
+        ("WebSearch", "WebFetch", "Read", "Glob", "Grep", "ToolSearch"),
+        frozenset({"evolve_research_handoff", "broadcast"}),
+    ),
+    "curator_researcher": (
+        ("WebSearch", "WebFetch", "ToolSearch"),
+        frozenset({"curator_research_write"}),
+    ),
+}
+
+
+def _claude_supports_restricted(bin_path: str) -> bool:
+    """Fail closed when the installed CLI cannot isolate research settings."""
+    try:
+        result = subprocess.run(
+            [bin_path, "--help"], capture_output=True, text=True,
+            timeout=10, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0 and "--restricted" in result.stdout
+
 # Default allowlist for every spawned child: thread-keeper tools so the child
 # can actually report back via broadcast/whisper without the auto-mode
 # classifier (Claude) or the "never" approval policy (Codex) blocking it.
@@ -543,6 +566,8 @@ from ..adapters.base import (
 def _build_slim_mcp_config(
     task_id: str,
     env_overrides: Optional[dict[str, str]] = None,
+    *,
+    use_current_runtime: bool = False,
 ) -> Optional[Path]:
     """Write a minimal MCP config containing ONLY thread-keeper, so the
     spawned child doesn't load every other MCP server (context7, figma,
@@ -550,7 +575,8 @@ def _build_slim_mcp_config(
 
     Resolution: prefer the user's ~/.claude.json `thread-keeper` entry
     (matches their actual install). Fall back to a synthesized config
-    based on the running Python interpreter and package location.
+    based on the running Python interpreter and package location. Research
+    launches always use that runtime to enforce their exact tool profile.
 
     Returns the path to the slim config file, or None if it cannot be
     written; the caller then refuses the spawn rather than widen the child.
@@ -562,7 +588,7 @@ def _build_slim_mcp_config(
     slim_path = slim_dir / f"slim-mcp-{task_id}.json"
     mp_entry = None
     claude_json = Path.home() / ".claude.json"
-    if claude_json.exists():
+    if not use_current_runtime and claude_json.exists():
         try:
             data = _json.loads(claude_json.read_text(encoding="utf-8"))
             mp_entry = (data.get("mcpServers") or {}).get("thread-keeper")
@@ -967,6 +993,12 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
         child=child_cid,
     )
     role_clean = role.strip().lower()
+    research_policy = _RESEARCH_POLICIES.get(role_clean)
+    if research_policy and (
+        permission_mode == "bypassPermissions" or not slim
+        or memory_access != "read_only"
+    ):
+        return "ERR research_restriction_requires_slim_read_only"
     curator_launch = None
     if _curator_launch is not None:
         # The public spawn tool cannot supply this private object. Validate it
@@ -1068,6 +1100,15 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
     child_env.update(
         child_profile_environment(active_tool_names(), role, configured_child_profile)
     )
+    if research_policy:
+        from ..tool_profiles import TOOL_PROFILE_ENV
+
+        research_mcp_tools = research_policy[1]
+        child_profile_tools = set(child_env[TOOL_PARENT_ALLOWLIST_ENV].split(","))
+        if not research_mcp_tools <= child_profile_tools:
+            return "ERR research_restriction_missing_handoff_tool"
+        child_env[TOOL_PROFILE_ENV] = "full"
+        child_env[TOOL_PARENT_ALLOWLIST_ENV] = ",".join(sorted(research_mcp_tools))
     for trace_env in (TRACEPARENT_ENV, TRACESTATE_ENV, BAGGAGE_ENV):
         child_env.pop(trace_env, None)
     child_trace = new_child_trace(
@@ -1146,6 +1187,15 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
         if cli_clean:
             return f"ERR model_cli_mismatch model={model} cli={chosen_cli}"
         chosen_cli = home_cli
+    if research_policy:
+        if chosen_cli != "claude":
+            return (f"ERR research_restriction_unsupported cli={chosen_cli} "
+                    "reason=native_tool_and_mcp_isolation")
+        if not bin_ or not _claude_supports_restricted(bin_):
+            return ("ERR research_restriction_unsupported cli=claude "
+                    "reason=restricted_mode_unavailable")
+        permission_mode = "dontAsk"
+        native_tools_override = research_policy[0]
     chosen_model = model or _sc.resolve_model(chosen_cli, role or "")
     chosen_effort = effort or _sc.resolve_effort(chosen_cli, role or "")
     if chosen_cli == "claude" and not bin_:
@@ -1170,6 +1220,10 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
             else list(_CHILD_DEFAULT_ALLOWED_TOOLS)
         )
     ) + [tool.strip() for tool in extra_allowed_tools.split(",") if tool.strip()]
+    if research_policy:
+        child_allowed_tools = list(research_policy[0]) + [
+            _THREAD_KEEPER_TOOL_PREFIX + name for name in sorted(research_policy[1])
+        ]
     if chosen_cli != "claude":
         from ..adapters import get_adapter
         _ad = get_adapter(chosen_cli)
@@ -1193,6 +1247,8 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
     else:
         stdin_text = None
         cmd = [bin_, "-p"]
+        if research_policy:
+            cmd.append("--restricted")
         if _utf8_len(prompt) > CLAUDE_PROMPT_ARGV_MAX_BYTES:
             stdin_text = prompt
         else:
@@ -1229,7 +1285,12 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
         # DB access (no Bash/Edit beyond claude built-ins, no external
         # API integrations).
         if slim:
-            slim_cfg = _build_slim_mcp_config(task_id, mcp_env_overrides)
+            if research_policy:
+                slim_cfg = _build_slim_mcp_config(
+                    task_id, mcp_env_overrides, use_current_runtime=True,
+                )
+            else:
+                slim_cfg = _build_slim_mcp_config(task_id, mcp_env_overrides)
             if slim_cfg is None:
                 # Without the slim file the child would start every MCP server
                 # the user configured; refuse instead of widening it.

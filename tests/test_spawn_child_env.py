@@ -154,6 +154,7 @@ def test_trusted_evolve_launchers_have_explicit_memory_write(mp_with_cid, monkey
 
 def test_curator_evaluator_is_trusted_but_researcher_is_read_only(mp_with_cid, monkeypatch):
     pkg, spawn_mod, launched = _setup(mp_with_cid, monkeypatch, routed_cli='claude')
+    monkeypatch.setattr(spawn_mod, '_claude_supports_restricted', lambda _: True)
     from threadkeeper import curator
     for role, origin, access in [
         ('curator', 'curator', 'write'),
