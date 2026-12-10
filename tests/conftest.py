@@ -175,6 +175,7 @@ def _force_clean_env(tmp_root: Path) -> dict[str, str]:
         "THREADKEEPER_CURATOR_MANAGE_FOREGROUND_SKILLS": "0",
         "THREADKEEPER_EXTRACT_INTERVAL_S": "0",       # disable extract daemon
         "THREADKEEPER_CANDIDATE_REVIEW_INTERVAL_S": "0",  # disable candidate-reviewer daemon
+        "THREADKEEPER_PROPOSAL_REVIEW_INTERVAL_S": "0",  # disable proposal-reviewer daemon
         "THREADKEEPER_PROBE_INTERVAL_S": "0",         # disable probe daemon
         "THREADKEEPER_EVOLVE_REVIEW_INTERVAL_S": "0", # disable evolve reviewer daemon
         "THREADKEEPER_THREAD_JANITOR_INTERVAL_S": "0",  # disable thread-janitor daemon

@@ -158,7 +158,7 @@ def _proposal_queue_line(counts: dict[str, int]) -> str:
     return (
         f"memory_proposals pending={total} "
         f"(skills={skills} lessons={lessons} other={other}; "
-        "review with memory_proposals, apply with memory_proposal_decide)"
+        "decided by the proposal reviewer; list with memory_proposals)"
     )
 
 

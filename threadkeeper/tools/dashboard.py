@@ -215,6 +215,7 @@ _LOOP_LABEL_W = max((len(label) for label, _ in _LOOP_KINDS), default=10)
 _LOOP_TASK_PREFIXES: dict[str, str] = {
     "shadow_review": "You are a SHADOW LEARNING OBSERVER",
     "candidate_reviewer": "You are a CANDIDATE REVIEWER",
+    "proposal_reviewer": "You are a PROPOSAL VERIFIER",
     "curator": "You are an autonomous CURATOR",
     "dialectic_validator": "You are a DIALECTIC VALIDATOR",
     "evolve_review": "You are an EVOLVE REVIEWER",

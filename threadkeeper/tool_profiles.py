@@ -134,6 +134,7 @@ LEARNING_LOOP_TOOLS = CORE_TOOLS | {
     "idle_thread",
     "mark_skill_materialized",
     "pending_distillates",
+    "proposal_review_run",
     "record_attempt",
     "register_probe",
     "reject_candidate",
@@ -160,6 +161,7 @@ PROFILE_TOOL_NAMES: Mapping[str, frozenset[str]] = {
     "learning-loops": frozenset(LEARNING_LOOP_TOOLS),
     "curator-research": frozenset({"curator_research_write"}),
     "model-router": frozenset({"model_route_write"}),
+    "proposal-review": frozenset({"memory_proposal_verdict"}),
 }
 PROFILE_NAMES = frozenset((*PROFILE_TOOL_NAMES, "full"))
 DECLARED_TOOL_NAMES = frozenset().union(*PROFILE_TOOL_NAMES.values())
@@ -308,6 +310,8 @@ def child_profile_for_role(role: str, configured_profile: str = "") -> str:
         return "model-router"
     if role_name == "curator_researcher":
         return "curator-research"
+    if role_name == "proposal_verifier":
+        return "proposal-review"
     if role_name in {
         "archivist", "background_review", "candidate_reviewer", "curator",
         "dialectic_validator", "probe_runner", "shadow_observer",

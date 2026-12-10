@@ -510,7 +510,7 @@ def _format_observation_rows(
         quote = (r["user_quote"] or "")[:400].replace("\n", " ")
         ctx = (r["context"] or "")[:200].replace("\n", " ")
         parts.append(
-            f"  #{r['id']} dialog={(r['dialog_uuid'] or '-')[:20]} cid={(r['source_cid'] or '-')[:8]} score={score}\n"
+            f"  #{r['id']} dialog={r['dialog_uuid'] or '-'} cid={(r['source_cid'] or '-')[:8]} score={score}\n"
             f"    context: {ctx}\n"
             f"    user: {quote}"
         )

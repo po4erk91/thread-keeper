@@ -136,6 +136,8 @@ _DAEMON_FOR_INTERVAL: dict[str, tuple[str, str]] = {
     "EXTRACT_INTERVAL_S": ("extract_daemon", "start_extract_daemon"),
     "CANDIDATE_REVIEW_INTERVAL_S": (
         "candidate_reviewer", "start_candidate_reviewer_daemon"),
+    "PROPOSAL_REVIEW_INTERVAL_S": (
+        "proposal_reviewer", "start_proposal_reviewer_daemon"),
     "PROBE_INTERVAL_S": ("probe_daemon", "start_probe_daemon"),
     "EVOLVE_REVIEW_INTERVAL_S": ("evolve_daemon", "start_evolve_daemon"),
     "EVOLVE_APPLY_INTERVAL_S": ("evolve_applier", "start_evolve_applier_daemon"),

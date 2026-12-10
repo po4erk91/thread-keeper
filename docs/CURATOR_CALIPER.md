@@ -5,6 +5,10 @@ independent verifier builds cases from the skill's purpose and runs them without
 the current skill. It can also test an exact proposed replacement. It
 keeps these checks separate from `skill_validate`'s format and mirror checks.
 
+Without this setup Curator still works: its verifier decides promotions and
+skill repairs by reading the lessons, skills and cited sources, and no
+proposal waits for a benchmark.
+
 ## Enable it
 
 Build the isolated runtime from this checkout and sign Caliper in to your

@@ -3219,7 +3219,6 @@ def test_evaluator_proposals_launch_a_verifier_before_endorsement(
     assert "whole number from 1 to 10" in prompt
     assert "RETIRE RULE" in prompt
     assert "no_measured_benefit=true" in prompt
-    assert "curator_evaluate_skill" in verifier["kwargs"]["extra_allowed_tools"]
     assert "curator_evaluate_skill" not in launches[0]["kwargs"]["extra_allowed_tools"]
     assert verifier["snapshot"]
     assert verifier["kwargs"]["write_origin"] == "curator"
@@ -3238,6 +3237,50 @@ def test_evaluator_proposals_launch_a_verifier_before_endorsement(
 
     assert curator.run_curator_pass(force=True).startswith("endorsed pass_id=")
     assert _batch(pkg)["verify_state"] == "complete"
+
+
+def _launched_verifier(pkg, monkeypatch) -> dict:
+    """Run one batch up to its verifier launch and return that launch."""
+    _two_shadow_lessons(pkg)
+    launches = _recording_spawn(monkeypatch)
+    curator = pkg["curator"]
+    curator.run_curator_pass(force=True)
+    evaluator = _batch(pkg)
+    _finish_child(
+        pkg, task_id=evaluator["task_id"], report_name=evaluator["report_name"],
+        content=_PROPOSAL_REPORT,
+    )
+    curator.run_curator_pass(force=True)
+    return launches[1]["kwargs"]
+
+
+def test_verifier_applies_on_its_own_reading_when_no_evaluation_is_set_up(
+    tmp_path, monkeypatch,
+):
+    pkg = _bootstrap(tmp_path, monkeypatch, min_lessons="2")
+
+    verifier = _launched_verifier(pkg, monkeypatch)
+
+    assert "curator_evaluate_skill" not in verifier["extra_allowed_tools"]
+    assert "curator_evaluate_skill" not in verifier["prompt"]
+    assert "this host runs no behavioural evaluation" in verifier["prompt"]
+    assert "{BEHAVIOUR_CHECK}" not in verifier["prompt"]
+
+
+def test_verifier_tests_skill_behaviour_when_an_evaluation_is_set_up(
+    tmp_path, monkeypatch,
+):
+    settings = tmp_path / "caliper"
+    settings.mkdir()
+    monkeypatch.setenv("THREADKEEPER_CURATOR_CALIPER_DIR", str(settings))
+    pkg = _bootstrap(tmp_path, monkeypatch, min_lessons="2")
+
+    verifier = _launched_verifier(pkg, monkeypatch)
+
+    assert "curator_evaluate_skill" in verifier["extra_allowed_tools"]
+    assert "call curator_evaluate_skill" in verifier["prompt"]
+    assert "this host runs no behavioural evaluation" not in verifier["prompt"]
+    assert "[CALIPER_VALUE_CHECK]" in verifier["prompt"]
 
 
 def test_report_without_proposals_endorses_without_a_verifier(

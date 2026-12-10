@@ -43,6 +43,7 @@ _DAEMON_STARTERS = [
     ("curator", "start_curator_daemon"),
     ("extract_daemon", "start_extract_daemon"),
     ("candidate_reviewer", "start_candidate_reviewer_daemon"),
+    ("proposal_reviewer", "start_proposal_reviewer_daemon"),
     ("probe_daemon", "start_probe_daemon"),
     ("evolve_daemon", "start_evolve_daemon"),
     ("evolve_applier", "start_evolve_applier_daemon"),
