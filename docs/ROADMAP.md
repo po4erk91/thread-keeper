@@ -26,11 +26,10 @@ pick them up:
   ([#525](https://github.com/po4erk91/thread-keeper/issues/525)).** The shared
   host reads conversation bodies incrementally while preserving window output,
   filters, and cursor progress.
-- **Reject repeated issue titles when the evidence changes
+- **Completed in v0.30.16: reject repeated issue titles when the evidence changes
   ([#527](https://github.com/po4erk91/thread-keeper/issues/527)).** A new
-  evidence body can hide an identical title from the duplicate check,
-  including requests already rejected. Check normalized titles before body
-  similarity and keep unrelated work eligible.
+  evidence body no longer hides a matching normalized title, including
+  requests already rejected. Unrelated work remains eligible.
 - **Check required tools before starting background work
   ([#528](https://github.com/po4erk91/thread-keeper/issues/528)).** An audit
   worker can start without the tools it needs to record its findings. Check
@@ -531,22 +530,22 @@ The ingest-order cursor leaves the first excluded turn for the next pass.
 The separate Curator resource-hashing fix remains complete in #437.
 
 **Issue-dedup follow-up
-([#527](https://github.com/po4erk91/thread-keeper/issues/527), remaining work
-after [#103](https://github.com/po4erk91/thread-keeper/issues/103))**
+([#527](https://github.com/po4erk91/thread-keeper/issues/527), completed in
+v0.30.16 after [#103](https://github.com/po4erk91/thread-keeper/issues/103))**
 
 The mechanical gate accepted the exact title of an existing open issue when
 the proposed body contained different evidence. The duplicate was closed and
-the evidence moved to the earlier tracker. Check normalized title equality
-before body-token similarity across GitHub history, the local ledger, and
-same-pass candidates, including closed `not_planned` issues. Verify that this
-case records a duplicate skip without sending a create request.
+the evidence moved to the earlier tracker. The gate now checks normalized
+title equality before body-token similarity across GitHub history, the local
+ledger, and same-pass candidates, including closed `not_planned` issues. A
+match records a duplicate skip without sending a create request.
 
 A current-main probe reproduced the gap for open, completed, and rejected
 issues, and for two candidates within one pass. Identical-content and
 title-only-ledger controls were skipped. A normalized-title check in a test
 bench prevented creation and recorded the skip while keeping an unrelated
-title eligible. Issue #527 tracks this remaining behavior; the history lookup
-and ledger from #103 remain implemented.
+title eligible. Issue #527 covers this fix; the history lookup and ledger
+from #103 remain implemented.
 
 The December research leads remain covered by existing work: separate evidence
 and answer scores with token and latency measurements (#71, #347), persistent

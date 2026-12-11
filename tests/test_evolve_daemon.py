@@ -15,6 +15,8 @@ import threading
 import time
 from pathlib import Path
 
+import pytest
+
 
 _FAKE_CID = "dddd4444-5555-6666-7777-888899990000"
 
@@ -1433,3 +1435,98 @@ def test_reviewer_sees_why_the_applier_returned_a_suggestion(tmp_path, monkeypat
 
     assert "returned by the applier: applier declined: already exists" in queue
     assert "Never promote it again" in pkg["ed"].EVOLVE_AUDIT_PROMPT
+
+
+@pytest.mark.parametrize("state, state_reason", [
+    ("open", ""), ("closed", "completed"), ("closed", "not_planned"),
+])
+def test_issue_create_skips_normalized_title_with_changed_evidence(
+    tmp_path, monkeypatch, state, state_reason,
+):
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    conn = pkg["db"].get_db()
+    existing = [{
+        "number": 527, "title": "Fix: Cache  Stalls!", "state": state,
+        "state_reason": state_reason,
+        "body": "Original diagnostics involve database cursors and transactions.",
+    }]
+    monkeypatch.setattr(pkg["ed"], "_fetch_github_issues_for_dedup",
+                        lambda repo_root=None: (existing, ""))
+    calls = []
+    monkeypatch.setattr(pkg["ed"], "_run_gh", lambda *a, **k: calls.append(a))
+
+    result = pkg["ed"].create_reviewer_issue(
+        title="  FIX cache---stalls  ",
+        body="New unrelated evidence concerns network latency and throughput.",
+        repo_root=tmp_path,
+    )
+
+    assert "skipped duplicate reason=title match=#527" in result
+    assert calls == []
+    row = conn.execute(
+        "SELECT target, summary FROM events WHERE kind=?",
+        (pkg["ed"].EVOLVE_ISSUE_SKIPPED_KIND,),
+    ).fetchone()
+    assert row is not None
+    assert "skip title" in row["summary"] and "match=#527" in row["summary"]
+    assert "New unrelated evidence" not in row["summary"]
+    if state_reason == "not_planned":
+        assert "state_reason=not_planned" in row["summary"]
+
+
+def test_issue_create_uses_short_normalized_ledger_title_and_allows_other_title(
+    tmp_path, monkeypatch,
+):
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    conn = pkg["db"].get_db()
+    monkeypatch.setattr(pkg["ed"], "_fetch_github_issues_for_dedup",
+                        lambda repo_root=None: ([], ""))
+    calls = []
+
+    def create(cmd, *, cwd, timeout=30):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "https://github.com/o/r/issues/123\n", "")
+
+    monkeypatch.setattr(pkg["ed"], "_run_gh", create)
+    first = pkg["ed"].create_reviewer_issue(title="Fix: UI!", body="Original evidence", repo_root=tmp_path)
+    duplicate = pkg["ed"].create_reviewer_issue(title="fix ui", body="Different evidence", repo_root=tmp_path)
+    other = pkg["ed"].create_reviewer_issue(title="Fix API", body="Different evidence", repo_root=tmp_path)
+
+    assert first.startswith("created #123")
+    assert "skipped duplicate reason=title match=#123" in duplicate
+    assert other.startswith("created #123")
+    assert len(calls) == 2
+    summary = conn.execute(
+        "SELECT summary FROM events WHERE kind=?",
+        (pkg["ed"].EVOLVE_ISSUE_SKIPPED_KIND,),
+    ).fetchone()[0]
+    assert "skip title" in summary and "match=#123" in summary
+    assert "Different evidence" not in summary
+
+
+def test_same_pass_normalized_short_titles_skip_despite_changed_body(tmp_path, monkeypatch):
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    candidates = [
+        {"title": "Fix UI!", "body": "Original database cursor evidence"},
+        {"title": " fix--ui ", "body": "Different networking latency evidence"},
+        {"title": "Fix API", "body": "Unrelated storage pressure evidence"},
+    ]
+    accepted, skipped = pkg["ed"].dedupe_candidate_issues(candidates)
+    assert [item["title"] for item in accepted] == ["Fix UI!", "Fix API"]
+    assert len(skipped) == 1
+    assert skipped[0]["reason"] == "within_pass"
+    assert skipped[0]["match"]["title"] == "Fix UI!"
+
+
+def test_title_normalization_preserves_words_and_ignores_empty_titles(tmp_path, monkeypatch):
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    normalize = pkg["ed"]._normalized_issue_title
+    assert normalize("  RÉSUMÉ: A---B! ") == normalize("résumé a b")
+    assert normalize("fix ui") != normalize("fix api")
+    assert normalize("ab") != normalize("a b")
+    assert normalize("!!!") == ""
+    records = pkg["ed"].dedupe_candidate_issues(
+        [{"title": "???", "body": "alpha beta gamma"}],
+        existing_issues=[{"title": "!!!", "body": "delta epsilon zeta"}],
+    )
+    assert len(records[0]) == 1 and records[1] == []
