@@ -10,7 +10,7 @@ question. Below is the current work and the history behind it.
 
 ## 2026-12-11 reviewer audit
 
-The following remaining findings now have open implementation issues. Their
+The following findings have implementation issues. Their
 earlier entries referred to completed work, so the automatic implementer could not
 pick them up:
 
@@ -18,11 +18,10 @@ pick them up:
   settings ([#523](https://github.com/po4erk91/thread-keeper/issues/523)).**
   The existing owner-review screen recognizes add/edit advice for supported
   user-level CLI paths while keeping inspection and project-local cases clean.
-- **Refresh briefs after a remembered preference changes
+- **Completed in v0.30.14: refresh briefs after a remembered preference changes
   ([#524](https://github.com/po4erk91/thread-keeper/issues/524)).** Replacing
-  a visible claim changes a fresh brief but sends no update to subscribed
-  clients. Include relevant user-model changes in brief invalidation while
-  keeping notifications content-free and rolled-back writes silent.
+  a visible claim now tells subscribed clients to refresh their brief. Updates
+  carry no claim content and rolled-back writes remain silent.
 - **Bound Shadow review's conversation-input memory
   ([#525](https://github.com/po4erk91/thread-keeper/issues/525)).** The shared
   host loads full message bodies that its small review window never uses.
@@ -478,22 +477,10 @@ project-local edits and guarded procedures stay clean.
 ([#524](https://github.com/po4erk91/thread-keeper/issues/524), remaining work
 after [#345](https://github.com/po4erk91/thread-keeper/issues/345))**
 
-People who correct a remembered preference can keep seeing the retired claim
-in a subscribed host until another refresh occurs. Superseding an observed
-user-model claim changes `memory://brief`, but the invalidation map routes
-`dialectic_supersede` only to dashboard and agent-status updates. Subscriptions
-already exist; this is a missing mutation category.
-
-A disposable SQLite probe called the real supersession tool: a fresh brief
-excluded the old synthetic claim, while the subscribed client received no
-update. Adding only brief invalidation for that event in a test bench delivered
-one update; a rolled-back event remained silent. Route user-model changes that
-alter visible claims, tier membership, or validity to the brief as well as
-the existing affected resources. Keep observation-buffer maintenance and
-unrelated pass events narrow. Verify real writes, coalescing, rollback,
-content-free notifications, freshness metadata, and provider filtering.
-Issue #524 tracks the missing user-model event routing; the subscription
-machinery from #345 remains implemented.
+Completed in v0.30.14: claim creation, evidence, supersession and tier changes
+invalidate `memory://brief` as well as the existing dashboard and status views.
+Notifications remain content-free and commit-aware; observation maintenance
+and unrelated pass events do not refresh the brief.
 
 **Shadow input-memory follow-up
 ([#525](https://github.com/po4erk91/thread-keeper/issues/525), remaining work

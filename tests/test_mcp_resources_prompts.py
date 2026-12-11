@@ -198,6 +198,29 @@ def test_committed_event_invalidation_map_is_narrow(fresh_mp):
     assert resources_for_event("unclassified_event") == set()
 
 
+@pytest.mark.parametrize("kind", [
+    "dialectic_claim", "dialectic_evidence:support",
+    "dialectic_evidence:contradict", "dialectic_supersede",
+    "tier_promoted", "tier_demoted",
+])
+def test_user_model_event_routes_to_brief_and_existing_resources(kind):
+    from threadkeeper.tools.resources import resources_for_event
+
+    assert resources_for_event(kind) == {
+        "memory://brief", "memory://dashboard", "memory://agent-status",
+    }
+
+
+@pytest.mark.parametrize("kind", [
+    "dialectic_observation_resolve", "dialectic_mine_capture",
+    "dialectic_mine_pass", "dialectic_validate_pass", "shadow_review_pass",
+])
+def test_observation_and_pass_events_do_not_refresh_brief(kind):
+    from threadkeeper.tools.resources import resources_for_event
+
+    assert resources_for_event(kind) == {"memory://dashboard", "memory://agent-status"}
+
+
 class _RecordingSession:
     def __init__(self):
         self.notifications = []
@@ -208,6 +231,129 @@ class _RecordingSession:
 
 def _notification_payload(notification):
     return notification.params.model_dump(by_alias=True, exclude_none=True)
+
+
+def test_user_model_writes_refresh_brief_after_commit(fresh_mp, monkeypatch):
+    from threadkeeper.tools import dialectic, resources
+
+    monkeypatch.setattr(resources, "_SUBSCRIPTION_POLL_SECONDS", 60)
+    monkeypatch.setattr(resources, "_RESOURCE_BOOTSTRAPPED_AT", 0)
+    session, other = _RecordingSession(), _RecordingSession()
+    claim = _tool(fresh_mp, "dialectic_claim")
+    evidence = _tool(fresh_mp, "dialectic_evidence")
+    supersede = _tool(fresh_mp, "dialectic_supersede")
+    # Initialize the session before freezing the event clock.
+    _tool(fresh_mp, "open_thread")(question="initialize")
+    start = resources._resource_last_modified()["memory://brief"] + 10
+    clock = [start]
+    monkeypatch.setattr(dialectic.time, "time", lambda: clock[0])
+
+    async def exercise():
+        await resources._subscriptions.subscribe("memory://brief", session)
+        await resources._subscriptions.subscribe("memory://brief", other)
+        await resources._subscriptions.subscribe("memory://context", session)
+        result = claim(claim="Synthetic preference before", domain="style")
+        assert result.startswith("ok ")
+        claim_id = next(part[3:] for part in result.split() if part.startswith("id="))
+        await resources._subscriptions.poll_once()
+        assert resources._resource_last_modified()["memory://brief"] == clock[0]
+        assert len(session.notifications) == len(other.notifications) == 1
+
+        clock[0] += 1
+        for _ in range(2):
+            assert evidence(claim_id=claim_id, quote="support").startswith("ok ")
+        assert "Synthetic preference before" in resources.brief_resource()
+        monkeypatch.setenv("THREADKEEPER_EGRESS_CONSUMER", "codex")
+        fresh_mp["config"].reload_settings({"THREADKEEPER_MEMORY_EGRESS": "same-vendor"})
+        assert "Synthetic preference before" not in resources.brief_resource()
+        fresh_mp["config"].reload_settings({"THREADKEEPER_MEMORY_EGRESS": "all"})
+        await resources._subscriptions.poll_once()
+        assert resources._resource_last_modified()["memory://brief"] == clock[0]
+        assert len(session.notifications) == len(other.notifications) == 2
+        conn = dialectic.get_db()
+        assert conn.execute(
+            "SELECT tier FROM user_dialectic WHERE id=?", (claim_id,)
+        ).fetchone()["tier"] == "observed"
+        assert conn.execute(
+            "SELECT COUNT(*) AS n FROM events WHERE kind='tier_promoted' AND target=?",
+            (claim_id,),
+        ).fetchone()["n"] == 1
+
+        clock[0] += 1
+        for _ in range(3):
+            assert evidence(claim_id=claim_id, kind="contradict", quote="counter").startswith("ok ")
+        assert conn.execute(
+            "SELECT tier FROM user_dialectic WHERE id=?", (claim_id,)
+        ).fetchone()["tier"] == "disputed"
+        await resources._subscriptions.poll_once()
+        assert resources._resource_last_modified()["memory://brief"] == clock[0]
+        assert len(session.notifications) == len(other.notifications) == 3
+
+        # Restore visibility before testing replacement of the actual rendered claim.
+        clock[0] += 1
+        for _ in range(3):
+            assert evidence(claim_id=claim_id, quote="support again").startswith("ok ")
+        assert "Synthetic preference before" in resources.brief_resource()
+        await resources._subscriptions.poll_once()
+        assert len(session.notifications) == len(other.notifications) == 4
+
+        clock[0] += 1
+        result = await supersede(old_claim_id=claim_id, new_claim="Synthetic preference after")
+        assert result.startswith("ok ")
+        assert "Synthetic preference before" not in resources.brief_resource()
+        await resources._subscriptions.poll_once()
+        assert resources._resource_last_modified()["memory://brief"] == clock[0]
+        assert len(session.notifications) == len(other.notifications) == 5
+
+        for notification in session.notifications + other.notifications:
+            payload = _notification_payload(notification)
+            assert str(payload["uri"]) == "memory://brief"
+            assert set(payload) == {"uri", "_meta"}
+            assert set(payload["_meta"]) == {"cacheScope", "ttl", "lastModified"}
+            assert payload["_meta"]["cacheScope"] == "private"
+            assert payload["_meta"]["ttl"] == 30
+            assert payload["_meta"]["lastModified"].endswith("Z")
+            assert "Synthetic" not in str(payload)
+
+    asyncio.run(exercise())
+
+
+def test_user_model_failed_and_rolled_back_writes_are_silent(fresh_mp, monkeypatch):
+    from threadkeeper.tools import dialectic, resources
+
+    monkeypatch.setattr(resources, "_SUBSCRIPTION_POLL_SECONDS", 60)
+    result = _tool(fresh_mp, "dialectic_claim")(claim="Synthetic original")
+    claim_id = next(part[3:] for part in result.split() if part.startswith("id="))
+    session = _RecordingSession()
+    original_emit = dialectic._emit
+
+    async def exercise():
+        await resources._subscriptions.subscribe("memory://brief", session)
+        before = resources._resource_last_modified()["memory://brief"]
+        assert _tool(fresh_mp, "dialectic_evidence")(
+            claim_id="missing", quote="failed"
+        ).startswith("ERR ")
+
+        def fail_after_emit(conn, kind, **kwargs):
+            original_emit(conn, kind, **kwargs)
+            if kind == "dialectic_supersede":
+                conn.rollback()
+                raise RuntimeError("force rollback")
+
+        monkeypatch.setattr(dialectic, "_emit", fail_after_emit)
+        with pytest.raises(RuntimeError, match="force rollback"):
+            await _tool(fresh_mp, "dialectic_supersede")(
+                old_claim_id=claim_id, new_claim="Synthetic replacement"
+            )
+        await resources._subscriptions.poll_once()
+        assert resources._resource_last_modified()["memory://brief"] == before
+        assert session.notifications == []
+        row = dialectic.get_db().execute(
+            "SELECT state FROM user_dialectic WHERE id=?", (claim_id,)
+        ).fetchone()
+        assert row["state"] == "active"
+
+    asyncio.run(exercise())
 
 
 def test_subscriptions_emit_coalesced_private_updates_after_commit(fresh_mp, monkeypatch):
