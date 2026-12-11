@@ -10,7 +10,7 @@ question. Below is the current work and the history behind it.
 
 ## 2026-12-11 reviewer audit
 
-Three remaining findings now have open implementation issues. Their earlier
+Five remaining findings now have open implementation issues. Their earlier
 entries referred to completed work, so the automatic implementer could not
 pick them up:
 
@@ -28,12 +28,29 @@ pick them up:
   ([#525](https://github.com/po4erk91/thread-keeper/issues/525)).** The shared
   host loads full message bodies that its small review window never uses.
   Read incrementally and preserve rendering, filters, and cursor progress.
+- **Reject repeated issue titles when the evidence changes
+  ([#527](https://github.com/po4erk91/thread-keeper/issues/527)).** A new
+  evidence body can hide an identical title from the duplicate check,
+  including requests already rejected. Check normalized titles before body
+  similarity and keep unrelated work eligible.
+- **Check required tools before starting background work
+  ([#528](https://github.com/po4erk91/thread-keeper/issues/528)).** An audit
+  worker can start without the tools it needs to record its findings. Check
+  each phase's effective access before reserving capacity or starting a
+  worker, while preserving the parent's limits.
 
-All three gaps reproduced on current main with paired controls. The probes
-used synthetic data and temporary databases with background daemons disabled;
+The first three gaps reproduced on current main with paired controls. The
+probes used synthetic data and temporary databases with background daemons disabled;
 they launched no workers or external requests. All 142 focused regressions
 and three disposable probes passed. These checks cover local behavior, not
 production incidents or measured process RSS.
+
+Further paired checks reproduced the title and worker-capability gaps. All
+110 focused regressions and five disposable checks passed. The title probes
+intercepted GitHub creation and checked stored skip telemetry; the worker probe
+intercepted process creation and inspected task reservations and the restricted
+child configuration. They used synthetic data and temporary databases with
+background daemons disabled, and launched no model workers or external requests.
 
 The full issue history, including rejected work, was checked before filing.
 The research leads overlap the existing memory outcome/temporal evaluation,
@@ -496,7 +513,9 @@ remaining per-message cost separately from the prompt limit.
 Issue #525 covers this conversation-input path; #437's Curator resource-hashing
 fix remains complete.
 
-**Issue-dedup follow-up after [#103](https://github.com/po4erk91/thread-keeper/issues/103)**
+**Issue-dedup follow-up
+([#527](https://github.com/po4erk91/thread-keeper/issues/527), remaining work
+after [#103](https://github.com/po4erk91/thread-keeper/issues/103))**
 
 The mechanical gate accepted the exact title of an existing open issue when
 the proposed body contained different evidence. The duplicate was closed and
@@ -504,6 +523,13 @@ the evidence moved to the earlier tracker. Check normalized title equality
 before body-token similarity across GitHub history, the local ledger, and
 same-pass candidates, including closed `not_planned` issues. Verify that this
 case records a duplicate skip without sending a create request.
+
+A current-main probe reproduced the gap for open, completed, and rejected
+issues, and for two candidates within one pass. Identical-content and
+title-only-ledger controls were skipped. A normalized-title check in a test
+bench prevented creation and recorded the skip while keeping an unrelated
+title eligible. Issue #527 tracks this remaining behavior; the history lookup
+and ledger from #103 remain implemented.
 
 The December research leads remain covered by existing work: separate evidence
 and answer scores with token and latency measurements (#71, #347), persistent
@@ -515,7 +541,9 @@ implemented subscription support. The earlier behavioral-inference suggestion
 has its verified retention gap in #455; provider policy and inference-quality
 work remain covered by #74 and #339.
 
-**Capability follow-up after [#353](https://github.com/po4erk91/thread-keeper/issues/353)**
+**Capability follow-up
+([#528](https://github.com/po4erk91/thread-keeper/issues/528), remaining work
+after [#353](https://github.com/po4erk91/thread-keeper/issues/353))**
 
 Curator's phase tool sets and cold-host catalog were repaired in
 [PR #452](https://github.com/po4erk91/thread-keeper/pull/452), released in
@@ -528,6 +556,14 @@ phase against both the server profile and adapter grants before reserving or
 launching a child. If the parent does not grant them, report the missing
 capability without widening access or spending a worker attempt. Preserve the
 existing separation of web research and privileged writes.
+
+A current-main probe reached the reviewer's process-start boundary and reserved
+a task while both its child environment and strict MCP configuration lacked
+the issue gate and queue-decision tools. A complete-parent control retained the
+required tools. A test-bench preflight refused the missing-tool case before
+reservation and still allowed the complete case. Process creation was
+intercepted throughout. Issue #528 tracks this dispatch gap; restricted
+research's existing handoff-tool preflight remains in place.
 
 **Delivered work**
 
