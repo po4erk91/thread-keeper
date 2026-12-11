@@ -84,6 +84,46 @@ bootstrapped a temporary database. These checks used synthetic data and
 temporary databases with background daemons disabled. They launched no model
 workers or external requests and do not establish production impact.
 
+Two older roadmap gaps now have open issues, and a separate memory
+allocation gap was verified:
+
+- **Keep unavailable skills out of patch recommendations
+  ([#538](https://github.com/po4erk91/thread-keeper/issues/538)).** When the
+  main catalog fails, review context can still recommend patching a skill
+  whose source was validated as missing. A restored file can also reappear in
+  the ordinary catalog before its unavailable state is cleared. Apply the
+  existing recovery rules to both routes and show the recovery action in
+  owner listings. The availability and cleanup work in #373 is complete.
+- **Define required and optional skill roots
+  ([#539](https://github.com/po4erk91/thread-keeper/issues/539), needs design).**
+  An empty configured root produces a missing-copy warning for every skill,
+  even when persistent consumer copies match. Agree how an intentionally
+  unmaterialized workspace root is declared optional and report that gap once.
+  Use the same policy for writes and audits; empty or failing required roots
+  must retain their per-skill failures. Verified writes from #388 remain in
+  place until a deliberate policy changes the root requirements.
+- **Bound memory while verifying skill copies
+  ([#540](https://github.com/po4erk91/thread-keeper/issues/540)).** Managed
+  write verification still reads each whole asset before hashing it. Stream
+  those reads while preserving the per-file hashes, copy checks, and failure
+  results. Curator's separate streamed audit hashing from #437 is complete.
+
+All 47 focused regressions and three disposable probes passed. The routing
+probe covered missing sources, real review fallback, and restoration before
+and after validation. Three matching synthetic skills gained three missing-copy
+findings when one empty root was added; a missing required-copy control gained
+one. Write-manifest hashing used about 1 MiB and 16 MiB of peak Python
+allocations for 1 MiB and 16 MiB assets; the existing streamed audit helper
+used about 70 KiB for the larger tree. These are allocation measurements, not
+process RSS. All probes used synthetic data and temporary databases with
+background daemons disabled, and launched no model workers or external
+requests.
+
+The research leads remain covered by separate evidence/answer scoring,
+full-store correction and forgetting checks, private bounded tracing, and
+machine-readable resource freshness. Production MCP uses stdio; HTTP is a
+test-only conformance transport. No new research-specific issue was warranted.
+
 ## 2026-12-10 reviewer audit
 
 Verified follow-ups were recorded; task-content scope and cached status reads
@@ -513,8 +553,8 @@ and answer scores with token and latency measurements (#71, #347), persistent
 poisoning and full-store forgetting checks (#338, #371), structured results and
 protocol compatibility (#67, #344, #379, #405), and private live memory resources
 with subscription cleanup (#345, #486). These leads do not require parallel
-roadmap issues. The brief-invalidation follow-up above remains open despite the
-implemented subscription support. The earlier behavioral-inference suggestion
+roadmap issues. The brief-invalidation follow-up above is complete in v0.30.14.
+The earlier behavioral-inference suggestion
 has its verified retention gap in #455; provider policy and inference-quality
 work remain covered by #74 and #339.
 
@@ -743,10 +783,13 @@ disposable database with background daemons disabled.
   when a caller explicitly names or aliases the live store. Keep released
   packages and the documented merged editable-install path working. Cover all
   connection entry points with disposable repository and database tests.
-- **Unavailable skill routing ([#373](https://github.com/po4erk91/thread-keeper/issues/373)).** The source-missing repair lifecycle
-  already requires active records without a readable source to become
-  unavailable. Apply that state before routing an agent to a skill, with one
-  clear restore, archive, or remove action. This belongs to the existing issue.
+- **Unavailable skill routing
+  ([#538](https://github.com/po4erk91/thread-keeper/issues/538), remaining work
+  after [#373](https://github.com/po4erk91/thread-keeper/issues/373)).**
+  Validation already marks a missing source unavailable and supports recovery
+  and registry cleanup. Apply that eligibility boundary before ordinary and
+  fallback routing, and show the applicable recovery action in owner listings.
+  Routing checks must remain observational.
 
 The Curator capability and mirror-root gaps recorded below remain open. A
 controlled profile check confirms that `curator_report_write` is present, while
@@ -765,7 +808,10 @@ failures must remain visible when optional roots are classified separately.
   Check the final server and adapter grants before launching a child, and
   return a capability error if its required operations are unavailable.
   Cover the actual Codex child discovery/call path as well as profile sets.
-- **Mirror root policy ([#388](https://github.com/po4erk91/thread-keeper/issues/388)).** Define required supported consumer mirrors
+- **Mirror root policy
+  ([#539](https://github.com/po4erk91/thread-keeper/issues/539), needs design
+  after [#388](https://github.com/po4erk91/thread-keeper/issues/388)).**
+  Define required supported consumer mirrors
   separately from intentionally unmaterialized workspace roots. The current
   audit marks each active skill `mirror_missing` when any listed root is
   empty, even when persistent copies match. Keep per-skill failures for
