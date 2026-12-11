@@ -358,7 +358,7 @@ def _collect_window(conn: sqlite3.Connection,
         floor_rowid = dialog_rowid_at_or_before(conn, now - max(1, window_s))
     exclusion_cte, exclusion_params = harvest_exclusion_cte()
     dialog_scope, dialog_scope_params = learning_input_where("dialog_messages")
-    rows = conn.execute(
+    cursor = conn.execute(
         exclusion_cte +
         "SELECT rowid, role, content, created_at, session_id "
         "FROM dialog_messages "
@@ -371,28 +371,29 @@ def _collect_window(conn: sqlite3.Connection,
         "ORDER BY rowid ASC "
         "LIMIT ?",
         (*exclusion_params, floor_rowid, *dialog_scope_params, _COLLECT_ROW_CAP),
-    ).fetchall()
-    if not rows:
-        return ("", floor_rowid, 0, 0)
+    )
     lines: list[str] = []
     char_count = rendered = 0
     high_water = floor_rowid
     oldest_ts = 0
-    for r in rows:
-        body = _turn_body(r["content"])
-        if not body:
-            # Whole turn was tool noise — skip but still advance the
-            # cursor (we don't want to re-evaluate this row next pass).
+    try:
+        for r in cursor:
+            body = _turn_body(r["content"])
+            if not body:
+                # Whole turn was tool noise — skip but still advance the
+                # cursor (we don't want to re-evaluate this row next pass).
+                high_water = max(high_water, int(r["rowid"]))
+                continue
+            entry = _render_turn(r, body)
+            if lines and rendered + len(entry) > SHADOW_REVIEW_MAX_CHARS:
+                break
+            rendered += len(entry) + 1
+            char_count += len(body)
             high_water = max(high_water, int(r["rowid"]))
-            continue
-        entry = _render_turn(r, body)
-        if lines and rendered + len(entry) > SHADOW_REVIEW_MAX_CHARS:
-            break
-        rendered += len(entry) + 1
-        char_count += len(body)
-        high_water = max(high_water, int(r["rowid"]))
-        oldest_ts = oldest_ts or int(r["created_at"] or 0)
-        lines.append(entry)
+            oldest_ts = oldest_ts or int(r["created_at"] or 0)
+            lines.append(entry)
+    finally:
+        cursor.close()
     return ("\n".join(lines), high_water, char_count, oldest_ts)
 
 

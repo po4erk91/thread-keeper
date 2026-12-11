@@ -13,6 +13,7 @@ import time
 import sys
 import os
 import threading
+import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -340,6 +341,110 @@ def test_collect_window_stops_at_char_budget_and_keeps_the_rest(tmp_path, monkey
         rest.append(dump)
     assert all(f"turn-{index}" in "".join(rest) for index in range(2, 6))
 
+
+
+class _TrackingCursor:
+    def __init__(self, cursor, fail_after=None):
+        self.cursor = cursor
+        self.fail_after = fail_after
+        self.read_count = 0
+        self.closed = False
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if self.fail_after is not None and self.read_count == self.fail_after:
+            raise RuntimeError("cursor read failed")
+        row = next(self.cursor)
+        self.read_count += 1
+        return row
+
+    def close(self):
+        self.closed = True
+        self.cursor.close()
+
+
+class _TrackingConnection:
+    def __init__(self, conn, fail_after=None):
+        self.conn = conn
+        self.fail_after = fail_after
+        self.cursor = None
+
+    def execute(self, sql, params=()):
+        cursor = self.conn.execute(sql, params)
+        if "SELECT rowid, role, content, created_at, session_id" in sql:
+            self.cursor = _TrackingCursor(cursor, self.fail_after)
+            return self.cursor
+        return cursor
+
+
+@pytest.mark.parametrize("mode", ["exhausted", "budget", "failure"])
+def test_collect_window_closes_incremental_cursor(tmp_path, monkeypatch, mode):
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    shadow = pkg["shadow_review"]
+    conn = pkg["db"].get_db()
+    now = int(time.time())
+    for index in range(4):
+        _seed_dialog(conn, "user", f"turn-{index} " + "x" * 1400, now + index)
+    conn.commit()
+    monkeypatch.setattr(shadow, "SHADOW_REVIEW_MAX_CHARS", 2000 if mode == "budget" else 10000)
+    tracked = _TrackingConnection(conn, fail_after=1 if mode == "failure" else None)
+    if mode == "failure":
+        with pytest.raises(RuntimeError, match="cursor read failed"):
+            shadow._collect_window(tracked, 0, 3600)
+    else:
+        dump, high_water, count, oldest = shadow._collect_window(tracked, 0, 3600)
+        expected_rows = 1 if mode == "budget" else 4
+        expected = "\n".join(
+            f"[user @session=sess-x day={time.strftime('%Y-%m-%d', time.gmtime(now + i))}]\n"
+            f"turn-{i} " + "x" * 1400 + "\n" for i in range(expected_rows)
+        )
+        assert (dump, high_water, count, oldest) == (
+            expected, expected_rows, expected_rows * 1407, now,
+        )
+        assert tracked.cursor.read_count == (2 if mode == "budget" else 4)
+    assert tracked.cursor.closed
+
+
+def test_collect_window_does_not_allocate_unread_large_bodies(tmp_path, monkeypatch):
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    shadow = pkg["shadow_review"]
+    monkeypatch.setattr(shadow, "SHADOW_REVIEW_MAX_CHARS", 6000)
+    conn = pkg["db"].get_db()
+    now = int(time.time())
+    body = "x" * (1024 * 1024)
+    for index in range(64):
+        _seed_dialog(conn, "user", body, now + index)
+    conn.commit()
+    del body
+    tracemalloc.start()
+    try:
+        dump, high_water, count, oldest = shadow._collect_window(conn, 0, 3600)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert high_water == 3
+    assert count == 3 * 1501
+    assert oldest == now
+    assert len(dump) < 6000
+    assert peak < 8 * 1024 * 1024
+
+
+def test_collect_window_keeps_row_cap(tmp_path, monkeypatch):
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    shadow = pkg["shadow_review"]
+    monkeypatch.setattr(shadow, "_COLLECT_ROW_CAP", 3)
+    conn = pkg["db"].get_db()
+    now = int(time.time())
+    for index in range(4):
+        _seed_dialog(conn, "user", f"turn-{index}", now + index)
+    conn.commit()
+    dump, high_water, _, _ = shadow._collect_window(conn, 0, 3600)
+    assert high_water == 3
+    assert "turn-2" in dump and "turn-3" not in dump
+    rest, high_water, _, _ = shadow._collect_window(conn, high_water, 3600)
+    assert high_water == 4 and "turn-3" in rest
 
 def test_collect_window_reads_unresolved_dialog_only_in_the_owner_process(tmp_path, monkeypatch):
     from threadkeeper.memory_access import MemoryAccess
