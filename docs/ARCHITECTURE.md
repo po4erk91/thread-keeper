@@ -768,6 +768,9 @@ moving the high-water forward; `force=True` bypasses this due gate.
   `shadow-review.lock` plus the running shadow-child check. Lock-busy passes
   return `shadow_child_running ... (single-flight lock)` without advancing the
   dialog cursor, so the same useful window is retried after the active pass.
+  Window collection reads eligible rows incrementally and closes its read cursor
+  when finished or interrupted. The rendered prompt limit does not bound the
+  allocation for an individual full message before filtering and truncation.
 - **candidate_reviewer** — once per `CANDIDATE_REVIEW_INTERVAL_S` (default
   0 = off) reviews pending `extract_candidates` through one slim child with
   `propose` access. `accept_candidate` and `reject_candidate` are proposable;
