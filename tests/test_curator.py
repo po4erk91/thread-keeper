@@ -2155,6 +2155,12 @@ def test_skill_audit_reports_only_safe_inline_resources_and_substantial_repeats(
         "# Heading `references/heading-missing.md`\n\n"
         "Read [missing Markdown reference](references/missing-link.md).\n\n"
         "Read `references/missing-inline.md` and `references/present.md`.\n\n"
+        "`assets/example.png` is illustrative and not shipped with the skill.\n\n"
+        "Inspect `src/main.ts` from the target application repository root.\n\n"
+        "`assets/mixed.png` is illustrative and not shipped with the skill.\n\n"
+        "Read `assets/mixed.png` as a bundled input.\n\n"
+        "Inspect `src/mixed.ts` from the target application repository root.\n\n"
+        "Read [the bundled input](src/mixed.ts).\n\n"
         "Create an evaluation file `evals/evals.json` in the skill being authored.\n\n"
         "Create `evals/mixed.json` in the target skill.\n\n"
         "Read `evals/mixed.json` before starting.\n\n"
@@ -2191,6 +2197,8 @@ def test_skill_audit_reports_only_safe_inline_resources_and_substantial_repeats(
 
     assert "dangling_relative_link:references/missing-link.md" in record["findings"]
     assert "dangling_inline_resource:references/missing-inline.md" in record["findings"]
+    assert "dangling_inline_resource:assets/mixed.png" in record["findings"]
+    assert "dangling_relative_link:src/mixed.ts" in record["findings"]
     assert "dangling_inline_resource:evals/mixed.json" in record["findings"]
     assert "dangling_inline_resource:references/unrelated.md" in record["findings"]
     assert "dangling_relative_link:evals/linked.json" in record["findings"]
@@ -2207,6 +2215,8 @@ def test_skill_audit_reports_only_safe_inline_resources_and_substantial_repeats(
             "frontmatter-missing", "heading-missing", "fenced-missing",
             "present.md", "example.test", "/private", "scripts/check.py",
             "value.method", "value/method", "outside.md",
+            "assets/example.png", "src/main.ts", str(tmp_path),
+            "illustrative and not shipped",
         )
     )
 
@@ -2214,6 +2224,32 @@ def test_skill_audit_reports_only_safe_inline_resources_and_substantial_repeats(
 
     payload = json.loads(skill_validate(name="resource-audit"))
     assert payload["skill"]["findings"] == record["findings"]
+
+
+def test_non_bundled_resource_classification_is_local_and_explicit(tmp_path):
+    from threadkeeper.skill_audit import _relative_resource_findings
+
+    (tmp_path / "references").mkdir()
+    (tmp_path / "references" / "present.md").write_text("ok", encoding="utf-8")
+    body = "\n".join((
+        "The asset `assets/example.png` is an illustrative example and is not bundled with the skill.",
+        "Read `src/main.ts` relative to the application project root.",
+        "Read `references/present.md` and `references/missing.md`.",
+        "`assets/ambiguous.png` is illustrative.",
+        "Do not inspect `src/negative.ts` from the target application repository root.",
+        "Inspect `src/conditional.ts` from the target application repository root if present.",
+        "`assets/mixed.png` is illustrative and not shipped with the skill. Read `assets/other.png`.",
+        "Read [example](assets/link.png).",
+    ))
+    assert _relative_resource_findings(tmp_path, body) == [
+        "dangling_inline_resource:assets/ambiguous.png",
+        "dangling_inline_resource:assets/mixed.png",
+        "dangling_inline_resource:assets/other.png",
+        "dangling_inline_resource:references/missing.md",
+        "dangling_inline_resource:src/conditional.ts",
+        "dangling_inline_resource:src/negative.ts",
+        "dangling_relative_link:assets/link.png",
+    ]
 
 
 def test_generated_output_detection_requires_a_local_explicit_instruction(tmp_path):

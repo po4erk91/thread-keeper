@@ -96,11 +96,6 @@ implementer does not pick up:
   tool and resource try to set up a database table during a read. A valid
   read-only child grant refuses that operation. Read the existing budget
   state without schema setup and keep the same access limits.
-- **Avoid missing-file warnings for examples and application files
-  ([#518](https://github.com/po4erk91/thread-keeper/issues/518)).** Explicitly
-  illustrative paths and files rooted in the target application are still
-  checked as bundled skill inputs. Recognize these contexts while keeping
-  real missing inputs and ambiguous references visible.
 - **Keep unapproved work on the normal schedule
   ([#519](https://github.com/po4erk91/thread-keeper/issues/519)).** A successful
   check with only unapproved or untrusted work schedules an hourly retry when
@@ -383,21 +378,9 @@ recognizes explicit instructions to create a file in the target skill as
 outputs. Missing bundled inputs and ambiguous or mixed references remain
 checked in skill validation and the Curator manifest.
 
-**Resource-reference follow-up
-([#518](https://github.com/po4erk91/thread-keeper/issues/518), remaining work
-after [#382](https://github.com/po4erk91/thread-keeper/issues/382#issuecomment-6956231571))**
-
-People reviewing skills still see missing-file warnings for an explicitly
-illustrative asset and a path anchored to the target application repository.
-A disposable synthetic probe reported both as missing skill dependencies.
-Generated target-skill outputs and existing bundled inputs passed, while a
-genuinely missing bundled input was reported correctly.
-
-Extend the existing reference classification to recognize these two contexts
-without hiding ambiguous or mixed input uses. Keep skill validation and Curator
-manifests consistent, preserve protected sources, and cover the examples and
-real bundled inputs with paired regression cases. Issue #518 now tracks this
-remaining gap; #466's generated-output fix remains complete.
+**Completed in v0.30.11:** [#518](https://github.com/po4erk91/thread-keeper/issues/518)
+recognizes explicit non-bundled illustrations and application-root paths while
+keeping ambiguous and mixed input references visible in validation and Curator.
 
 **Completed in v0.30.0:** [#469](https://github.com/po4erk91/thread-keeper/issues/469)
 lets reviewers repair a lesson summary with an exact expected value. The body
