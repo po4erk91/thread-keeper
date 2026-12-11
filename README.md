@@ -1521,7 +1521,10 @@ Before filing new issues, the privileged audit phase routes candidates through
 `evolve_issue_create(...)`, which checks a paginated oldest-first GitHub REST
 view of **open and closed** issues, treats closed `not_planned` issues as
 duplicate/rejected work, and records reviewer-filed issue fingerprints in the
-local `evolve_issues` ledger. Duplicate candidates are skipped with telemetry,
+local `evolve_issues` ledger. Matching nonempty titles after case, punctuation,
+and whitespace normalization are skipped even when their evidence changes;
+this also applies to the ledger and candidates accepted in the same pass.
+Duplicate candidates are skipped with telemetry,
 so deduplication is not limited to the newest 50 open issues or to the current
 reviewer pass. A ledger row keeps only its title, so it is compared with the
 candidate's title, not with the whole issue text. The applier reads open

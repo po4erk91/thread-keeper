@@ -7,6 +7,12 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.30.16 — 2026-12-11
+
+### Fixed
+
+- Prevent repeated improvement issues when the same title returns with different evidence.
+
 ## v0.30.15 — 2026-12-11
 
 ### Fixed

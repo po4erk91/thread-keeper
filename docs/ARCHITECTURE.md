@@ -1040,7 +1040,10 @@ moving the high-water forward; `force=True` bypasses this due gate.
   paginated oldest-first REST issue listing with `state=all`, includes closed
   `not_planned` issues in the duplicate/rejected set, compares candidates
   against the local `evolve_issues` fingerprint ledger, and records duplicate
-  skips as telemetry before any `gh issue create` call. Ledger rows hold a
+  skips as telemetry before any `gh issue create` call. Nonempty titles are
+  compared after case, punctuation, and whitespace normalization before
+  fingerprint or body similarity, across history, ledger, and same-pass
+  candidates. Ledger rows hold a
   title only and are matched title to title; matching a whole issue text
   against them refused new work as a duplicate of an unrelated old title.
   Same-pass duplicates

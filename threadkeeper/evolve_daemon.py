@@ -569,6 +569,13 @@ def issue_fingerprint(title: str, body: str = "") -> str:
     return hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
 
 
+def _normalized_issue_title(title: str) -> str:
+    """Normalize case, punctuation, and whitespace without changing words."""
+    return " ".join(
+        "".join(char if char.isalnum() else " " for char in title.casefold()).split()
+    )
+
+
 def _issue_similarity(a: set[str], b: set[str]) -> tuple[float, float, int]:
     if not a or not b:
         return 0.0, 0.0, 0
@@ -632,6 +639,7 @@ def _issue_record(
         "index": index,
         "number": number,
         "title": title,
+        "normalized_title": _normalized_issue_title(title),
         "body": body,
         "url": url,
         "state": state,
@@ -674,6 +682,11 @@ def _comparable_tokens(candidate: dict, item: dict) -> set[str]:
 
 
 def _duplicate_match(candidate: dict, existing: list[dict]) -> dict | None:
+    title = candidate["normalized_title"]
+    if title:
+        for item in existing:
+            if title == item["normalized_title"]:
+                return {"reason": "title", "match": item, "score": 1.0}
     best: tuple[float, dict] | None = None
     for item in existing:
         if candidate["fingerprint"] and (
