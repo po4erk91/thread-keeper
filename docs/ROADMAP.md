@@ -8,9 +8,42 @@ question. Below is the current work and the history behind it.
 
 ---
 
+## 2026-12-11 reviewer audit
+
+Three remaining findings now have open implementation issues. Their earlier
+entries referred to completed work, so the automatic implementer could not
+pick them up:
+
+- **Warn before learned advice changes user-wide CLI settings
+  ([#523](https://github.com/po4erk91/thread-keeper/issues/523)).** Ordinary
+  add/edit instructions can miss the existing owner-review screen. Extend
+  recognition while preserving consent, restoration, and clean inspection
+  and project-local cases.
+- **Refresh briefs after a remembered preference changes
+  ([#524](https://github.com/po4erk91/thread-keeper/issues/524)).** Replacing
+  a visible claim changes a fresh brief but sends no update to subscribed
+  clients. Include relevant user-model changes in brief invalidation while
+  keeping notifications content-free and rolled-back writes silent.
+- **Bound Shadow review's conversation-input memory
+  ([#525](https://github.com/po4erk91/thread-keeper/issues/525)).** The shared
+  host loads full message bodies that its small review window never uses.
+  Read incrementally and preserve rendering, filters, and cursor progress.
+
+All three gaps reproduced on current main with paired controls. The probes
+used synthetic data and temporary databases with background daemons disabled;
+they launched no workers or external requests. All 142 focused regressions
+and three disposable probes passed. These checks cover local behavior, not
+production incidents or measured process RSS.
+
+The full issue history, including rejected work, was checked before filing.
+The research leads overlap the existing memory outcome/temporal evaluation,
+bounded evidence windows, annotations, and dual-era protocol tests. No new
+research-specific issue was warranted. The log-read bound in #512 is complete
+in v0.30.10; task-content scope and the other linked follow-ups remain open.
+
 ## 2026-12-10 reviewer audit
 
-Nine verified follow-ups were recorded; six remain open. Their earlier roadmap
+Nine verified follow-ups were recorded; four remain open. Their earlier roadmap
 entries linked only to comments on closed issues, which the automatic
 implementer does not pick up:
 
@@ -31,11 +64,11 @@ implementer does not pick up:
   ([#511](https://github.com/po4erk91/thread-keeper/issues/511)).** Research
   uses a restricted Claude launch with a narrow tool set and checked handoff;
   unsupported adapters are refused before a worker is reserved.
-- **Bound memory while returning worker logs
+- **Completed in v0.30.10: bound memory while returning worker logs
   ([#512](https://github.com/po4erk91/thread-keeper/issues/512)).** Completion
-  and line-tail reads load the whole log before selecting a short reply.
-  Read a bounded byte suffix before decoding, define finite output limits,
-  and retain the existing safe file access.
+  and line-tail reads use bounded byte suffixes before decoding. Long lines
+  and requests for all lines stay bounded, omitted output is marked, and safe
+  file access remains in place.
 - **Keep worker output within its project
   ([#513](https://github.com/po4erk91/thread-keeper/issues/513)).** Task prompts
   and logs can cross the existing project boundary, including under a saved
@@ -399,7 +432,9 @@ the project-owned diagnostic-guidance gap; no runtime environment dump was found
   the Pillow audit exceptions, which still describe a 0.8-only pin. Their
   recorded review date of 2026-11-21 has passed.
 
-**Host-setting recognition follow-up after [#390](https://github.com/po4erk91/thread-keeper/issues/390)**
+**Host-setting recognition follow-up
+([#523](https://github.com/po4erk91/thread-keeper/issues/523), remaining work
+after [#390](https://github.com/po4erk91/thread-keeper/issues/390))**
 
 The host-setting screen already reads skill text support files. Its recognition
 rules still miss guidance to add settings to, or edit, a user's CLI configuration.
@@ -411,9 +446,12 @@ Extend the existing checks for user-wide CLI configuration paths and ordinary
 add/edit wording. Require a confirmed narrow condition, owner consent, and
 restoration on success and failure. Keep protected sources unchanged and retain
 the clean results for inspection, project-local edits, and guarded procedures.
-The evidence is attached to the existing tracker rather than a duplicate issue.
+Issue #523 tracks this remaining recognition gap; #390's existing consent and
+recovery controls remain delivered.
 
-**Brief freshness follow-up after [#345](https://github.com/po4erk91/thread-keeper/issues/345)**
+**Brief freshness follow-up
+([#524](https://github.com/po4erk91/thread-keeper/issues/524), remaining work
+after [#345](https://github.com/po4erk91/thread-keeper/issues/345))**
 
 People who correct a remembered preference can keep seeing the retired claim
 in a subscribed host until another refresh occurs. Superseding an observed
@@ -429,8 +467,12 @@ alter visible claims, tier membership, or validity to the brief as well as
 the existing affected resources. Keep observation-buffer maintenance and
 unrelated pass events narrow. Verify real writes, coalescing, rollback,
 content-free notifications, freshness metadata, and provider filtering.
+Issue #524 tracks the missing user-model event routing; the subscription
+machinery from #345 remains implemented.
 
-**Shadow input-memory follow-up after [#437](https://github.com/po4erk91/thread-keeper/issues/437)**
+**Shadow input-memory follow-up
+([#525](https://github.com/po4erk91/thread-keeper/issues/525), remaining work
+after [#437](https://github.com/po4erk91/thread-keeper/issues/437))**
 
 The Curator resource-hashing fix is complete. A similar allocation path remains
 in Shadow review: a large conversation backlog can consume substantial memory
@@ -451,6 +493,8 @@ handling, and the ingest-order cursor so the first excluded turn remains for
 the next pass. Regression checks should bound unconsumed input allocation as
 the backlog grows, compare output and cursor behavior, and document the
 remaining per-message cost separately from the prompt limit.
+Issue #525 covers this conversation-input path; #437's Curator resource-hashing
+fix remains complete.
 
 **Issue-dedup follow-up after [#103](https://github.com/po4erk91/thread-keeper/issues/103)**
 
@@ -600,13 +644,11 @@ the launch namespace. Schema v6 preserves existing memory scopes.
 - **Keep task-log access inside the task spool (done, #478, v0.30.3).**
   Registered task IDs select only their captured logs; unsafe directory and
   file links are refused without changing permissions.
-- **Bound memory used to inspect a task's output.** Asking for one final line
-  still loads, decodes, and splits the whole log. Read a bounded tail, limit
-  response bytes even for one very long line, and disclose truncation. Reuse
-  the bounded reading approach already used by agent status where practical.
-  Test large files, long lines, invalid text, growing logs, and explicit
-  whole-log requests. Task retention (#42) limits stored history; it does not
-  bound a single diagnostic read.
+- **Bound memory used to inspect a task's output (done, #512, v0.30.10).**
+  Completion and log-tail reads now use bounded byte suffixes. Long lines
+  and whole-log requests stay finite, and replies disclose omitted output.
+  Existing safe file access remains in place. Task retention (#42) continues
+  to govern stored history separately from a single diagnostic read.
 - **Check every Curator phase's required tools (follow-up to #353).** The
   capability gap also affects public research: the default `curator_researcher`
   role selects `core`, which hides `curator_research_write`. Evaluators and
