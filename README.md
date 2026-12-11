@@ -1149,7 +1149,12 @@ paths for missing local files. A standalone instruction such as “Create
 `evals/evals.json` in the target skill.” identifies an output, so that occurrence is not treated as a bundled input. The instruction must name the
 file and the target, new, or skill being authored; ambiguous mentions are
 checked. If the same path is also referenced as an input, that reference is
-still checked. Markdown links remain input references. The audit ignores URLs,
+still checked.
+An isolated statement such as “`assets/example.png` is illustrative and not
+shipped with the skill.” also excludes that occurrence, as does “Inspect
+`src/main.ts` from the target application repository root.” Other wording is
+checked conservatively; another input use of either path still reports a
+missing file. Markdown links remain input references. The audit ignores URLs,
 absolute or escaping paths, shell fragments, frontmatter, headings, and fenced
 examples. It also reports
 only substantial repeated prose: normalized paragraphs of at least 160

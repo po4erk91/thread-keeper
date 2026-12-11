@@ -48,6 +48,22 @@ _OUTPUT_INSTRUCTION_RE = re.compile(
     r"(?:target skill|new skill|skill being authored)\s*[.!]?\s*$",
     re.IGNORECASE,
 )
+_NON_BUNDLED_INSTRUCTION_RES = (
+    re.compile(
+        r"^\s*(?:[-+*]\s+|\d+[.)]\s+)?(?:the (?:path|file|asset) )?"
+        r"`(?P<path>[^`\n]+)`\s+is\s+(?:an?\s+)?illustrative"
+        r"(?:\s+(?:example|path|file|asset))?\s+and\s+"
+        r"(?:is\s+)?not\s+(?:shipped|bundled)\s+with\s+the\s+skill\s*[.!]?\s*$",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^\s*(?:[-+*]\s+|\d+[.)]\s+)?(?:inspect|read|open|check)\s+"
+        r"`(?P<path>[^`\n]+)`\s+(?:from|relative to|in)\s+"
+        r"(?:the|your)\s+(?:target\s+)?application\s+"
+        r"(?:repository|project)\s+root\s*[.!]?\s*$",
+        re.IGNORECASE,
+    ),
+)
 _FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 _ATX_HEADING_RE = re.compile(r"^\s{0,3}#{1,6}(?:\s|$)")
 _SETEXT_HEADING_RE = re.compile(r"^\s*(?:=+|-+)\s*$")
@@ -329,10 +345,14 @@ def _relative_resource_findings(skill_dir: Path, body: str) -> list[str]:
         if exists is False:
             findings.append(f"dangling_relative_link:{display}")
     for line in scanable.splitlines():
-        output = _OUTPUT_INSTRUCTION_RE.fullmatch(line)
+        non_input = next(
+            (match for pattern in (_OUTPUT_INSTRUCTION_RE, *_NON_BUNDLED_INSTRUCTION_RES)
+             if (match := pattern.fullmatch(line))),
+            None,
+        )
         for match in _INLINE_CODE_RE.finditer(line):
             raw_target = match.group(1)
-            if output and match.span(1) == output.span("path"):
+            if non_input and match.span(1) == non_input.span("path"):
                 continue
             if not _is_path_like_inline_code(raw_target):
                 continue
