@@ -10,8 +10,8 @@ question. Below is the current work and the history behind it.
 
 ## 2026-12-11 reviewer audit
 
-Five remaining findings now have open implementation issues. Their earlier
-entries referred to completed work, so the automatic implementer could not
+The following remaining findings now have open implementation issues. Their
+earlier entries referred to completed work, so the automatic implementer could not
 pick them up:
 
 - **Warn before learned advice changes user-wide CLI settings
@@ -58,10 +58,39 @@ bounded evidence windows, annotations, and dual-era protocol tests. No new
 research-specific issue was warranted. The log-read bound in #512 is complete
 in v0.30.10; task-content scope and the other linked follow-ups remain open.
 
+Three older roadmap items also remain reproducible and now have open issues:
+
+- **Reuse public research within one Curator pass
+  ([#532](https://github.com/po4erk91/thread-keeper/issues/532)).** Every
+  skill-containing batch requests the same fixed public research. Gather one
+  verified digest per pass, retain each evaluator's own authorization, and
+  share a bounded retry budget without widening research access.
+- **Release lesson-read connections promptly
+  ([#533](https://github.com/po4erk91/thread-keeper/issues/533)).** Repeated
+  lesson lookups retain database connections until garbage collection. Close
+  owned connections on success, early returns, and errors while preserving
+  consultation counts and authorized maintenance-read neutrality.
+- **Protect shared memory during branch development
+  ([#534](https://github.com/po4erk91/thread-keeper/issues/534)).** The current
+  database guard rejects only the managed checkout layout. Extend the boundary
+  to unmerged and locally modified ordinary and task worktrees, while keeping
+  isolated development databases and supported installations usable.
+
+All 21 focused regressions and three disposable probes passed. Two synthetic
+Curator batches dispatched the same public brief; worker creation was
+intercepted. Twenty lesson lookups retained twenty connections with automatic
+collection paused; explicit collection and an explicit-close control released
+them. Simulated ordinary and task package locations passed the database guard,
+while the managed-layout control was refused; the ordinary-layout case then
+bootstrapped a temporary database. These checks used synthetic data and
+temporary databases with background daemons disabled. They launched no model
+workers or external requests and do not establish production impact.
+
 ## 2026-12-10 reviewer audit
 
-Nine verified follow-ups were recorded; four remain open. Their earlier roadmap
-entries linked only to comments on closed issues, which the automatic
+Verified follow-ups were recorded; task-content scope and cached status reads
+remain open. Their earlier roadmap entries linked only to comments on closed
+issues, which the automatic
 implementer does not pick up:
 
 - **Completed in v0.30.6: keep obsolete Curator advice retired
@@ -701,14 +730,14 @@ No external research digest was available.
   Add ownership-aware retention and dry-run size reporting, keep active tasks
   and unpublished or dirty work recoverable, and remove eligible checkouts
   through Git so its worktree records and temporary branches stay consistent.
-- **Reuse fixed public research within one Curator pass (follow-up to [#355](https://github.com/po4erk91/thread-keeper/issues/355)).** The privacy fix is complete:
+- **Reuse fixed public research within one Curator pass ([#532](https://github.com/po4erk91/thread-keeper/issues/532), follow-up to [#355](https://github.com/po4erk91/thread-keeper/issues/355)).** The privacy fix is complete:
   researchers receive only two fixed public queries. Every skill-containing
   batch still launches that same search independently. Gather one verified
   digest per pass, authorize each evaluator's use separately, and share a
   bounded retry budget. Keep the existing privacy boundary, evidence checks,
   and non-mutating fallback. This complements the local manifest slices in
   #413; it does not replace per-batch evaluation or verification.
-- **Close lesson-read connections promptly (remaining cleanup after [#293](https://github.com/po4erk91/thread-keeper/issues/293)).** Large lesson
+- **Close lesson-read connections promptly ([#533](https://github.com/po4erk91/thread-keeper/issues/533), remaining cleanup after [#293](https://github.com/po4erk91/thread-keeper/issues/293)).** Large lesson
   reviews leave one connection per read open until garbage collection. Give
   `lesson_get` and `lesson_list` explicit connection ownership on success,
   missing or invalidated lessons, empty listings, and errors. Preserve
@@ -738,7 +767,7 @@ disposable database with background daemons disabled.
 
 ## 2026-10-27 reviewer audit
 
-- **Protect shared memory during branch development.** The database guard
+- **Protect shared memory during branch development ([#534](https://github.com/po4erk91/thread-keeper/issues/534)).** The database guard
   currently rejects only the managed `evolve-repo` layout. Ordinary and
   task worktrees can still reach the shared store and run forward schema
   migrations, leaving installed clients unable to start. Extend the guard to
