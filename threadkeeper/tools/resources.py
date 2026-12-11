@@ -116,6 +116,17 @@ def resources_for_event(kind: str) -> frozenset[str]:
             "memory://agent-status",
         })
 
+    # User-model writes can change visible claims, their ordering, or validity.
+    # Observation-buffer and loop events do not change the rendered model.
+    if normalized in {
+        "dialectic_claim", "dialectic_supersede",
+        "dialectic_evidence:support", "dialectic_evidence:contradict",
+        "tier_promoted", "tier_demoted",
+    }:
+        return frozenset({
+            "memory://brief", "memory://dashboard", "memory://agent-status",
+        })
+
     # Learning-loop passes and their materialized outputs are dashboard and
     # agent-status data. A lesson/skill write is not injected into brief()
     # directly, so it must not spuriously refresh the brief resource.

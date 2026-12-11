@@ -7,6 +7,12 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.30.14 — 2026-12-11
+
+### Fixed
+
+- Refresh subscribed briefs when remembered preferences or their evidence change, so clients can stop using retired claims.
+
 ## v0.30.13 — 2026-12-11
 
 ### Fixed

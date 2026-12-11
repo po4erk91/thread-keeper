@@ -7,12 +7,12 @@
     "url": "https://github.com/po4erk91/thread-keeper",
     "source": "github"
   },
-  "version": "0.30.13",
+  "version": "0.30.14",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "threadkeeper",
-      "version": "0.30.13",
+      "version": "0.30.14",
       "transport": {
         "type": "stdio"
       }

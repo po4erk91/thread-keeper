@@ -244,7 +244,10 @@ so an automatic host pull is **side-effect-free**.
 Hosts that subscribe to a memory URI receive one content-free update per
 committed batch. Repeated subscriptions on the same connection are idempotent;
 unsubscribing or disconnecting stops that connection’s updates. Hosts that do
-not subscribe can continue to pull snapshots.
+not subscribe can continue to pull snapshots. Brief subscribers are notified
+when user-model claims are created or replaced, evidence is added, or claim
+tiers change. Observation-buffer cleanup and learning-loop passes do not by
+themselves refresh the brief.
 
 `search` and `dialog_search` also return structured hits and `resource_link`
 blocks. Read a hit's `resource_uri` with `resources/read` to inspect its evidence

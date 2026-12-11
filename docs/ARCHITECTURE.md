@@ -2845,7 +2845,9 @@ the other two for the read/act split they fit naturally:
   rows from the durable event log, coalesces a burst, and emits an update with
   the URI plus freshness metadata only. The narrow invalidation map is: thread
   mutations → brief/context/dashboard; signals → brief/dashboard; task lifecycle
-  → brief/dashboard/agent-status; learning-loop commits → dashboard/agent-status;
+  → brief/dashboard/agent-status; user-model claim, evidence, supersession and
+  tier changes → brief/dashboard/agent-status; observation maintenance and
+  other learning-loop commits → dashboard/agent-status;
   core/style/verbatim/concept/distill memory → brief/dashboard. An unsupported
   or non-subscribing host remains pull-only, and rolled-back rows never appear in
   the event log so cannot produce a notification.
