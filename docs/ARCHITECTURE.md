@@ -1912,8 +1912,11 @@ logged as `lesson_refused` events.
 pure category screen checks non-foreground lesson create/replace and full patch
 results, managed-skill create/edit/patch/support files, and restore paths. It
 recognizes network, credential, shell/global configuration, startup, permission,
-and global package changes. A procedure paragraph must identify a confirmed
-narrow precondition for that category, require consent, save the original state,
+and global package changes. Shell/global configuration includes add/edit advice
+for user-level CLI files under `~/.codex/`, `~/.claude/`, and
+`~/.config/<tool>/`, including `$HOME` and absolute home-directory forms.
+Inspection and project-local paths alone do not trigger this rule. A procedure
+paragraph must identify a confirmed narrow precondition for that category, require consent, save the original state,
 and restore it. Unconditional advice is refused with `owner_review_required`.
 This deterministic English text/command screen is conservative and does not
 claim to prove arbitrary prose safe.

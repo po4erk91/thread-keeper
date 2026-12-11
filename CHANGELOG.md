@@ -7,6 +7,12 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.30.13 — 2026-12-11
+
+### Fixed
+
+- Warn when learned advice adds or edits settings in supported user-level CLI configuration files. Existing consent and restoration safeguards apply.
+
 ## v0.30.12 — 2026-12-11
 
 - **Fixed: unapproved work stays on the configured schedule.** A completed

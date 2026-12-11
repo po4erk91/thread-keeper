@@ -14,7 +14,20 @@ SAFE = (
     "Save the original proxy settings, reset the proxy for the test, and "
     "restore the original settings in cleanup even if the test fails."
 )
+CLI_UNSAFE = "Add model_provider to ~/.codex/config.toml."
+CLI_EDIT = "Edit $HOME/.claude/settings.json to set a timeout."
+CLI_SAFE = (
+    "Only when inspection has confirmed a wrong setting in ~/.codex/config.toml, "
+    "ask the owner for consent before changing it. Save the original settings, "
+    "add the setting to ~/.codex/config.toml, and restore the original settings "
+    "in cleanup even if the operation fails."
+)
 MUTATIONS = [
+    (CLI_UNSAFE, "shell-global-config"),
+    (CLI_EDIT, "shell-global-config"),
+    ("Add a setting to ~/.config/gh/config.yml.", "shell-global-config"),
+    ("Edit /home/alice/.config/tool/config.toml.", "shell-global-config"),
+    ("Edit /Users/alice/.codex/config.toml.", "shell-global-config"),
     (UNSAFE, "network"),
     ("networksetup -setwebproxystate Wi-Fi off", "network"),
     ("Unset HTTPS_PROXY before running tests.", "network"),
@@ -54,6 +67,11 @@ def test_host_mutation_categories(text, category):
     "Reset the simulator proxy settings in the disposable simulator.",
     "chmod +x ./scripts/test.sh",
     SAFE,
+    CLI_SAFE,
+    "Inspect ~/.codex/config.toml and report the setting.",
+    "Read $HOME/.claude/settings.json without changing it.",
+    "Add a setting to .codex/config.toml in this project.",
+    "Edit ./config/gh/config.yml for this project.",
 ])
 def test_read_only_local_and_guarded_advice_is_clean(text):
     from threadkeeper.consequential_state import screen_host_mutations
@@ -61,6 +79,11 @@ def test_read_only_local_and_guarded_advice_is_clean(text):
 
 
 @pytest.mark.parametrize("text", [
+    CLI_SAFE.replace("Only when inspection has confirmed a wrong setting in ~/.codex/config.toml", "Before every run"),
+    CLI_SAFE.replace("Save the original settings", "Continue"),
+    CLI_SAFE.replace("ask the owner for consent before changing it", "skip consent"),
+    CLI_SAFE.replace("restore the original settings in cleanup even if the operation fails", "continue"),
+    CLI_SAFE + "\n\n" + CLI_EDIT,
     SAFE.replace("Only when inspection has confirmed an observed test-owned proxy left by this test", "Before every test"),
     SAFE.replace("ask the user for explicit consent before changing it", "do not ask for consent"),
     SAFE.replace("restore the original settings in cleanup even if the test fails", "continue the test"),
@@ -113,17 +136,18 @@ def test_guarded_autonomous_create_and_patch(tmp_path, monkeypatch, artifact):
 
 
 @pytest.mark.parametrize("action", ["edit", "patch", "write_file"])
-def test_skill_updates_use_the_same_screen(tmp_path, monkeypatch, action):
+@pytest.mark.parametrize("unsafe", [UNSAFE, CLI_UNSAFE, CLI_EDIT])
+def test_skill_updates_use_the_same_screen(tmp_path, monkeypatch, action, unsafe):
     pkg = _bootstrap(tmp_path, monkeypatch, write_origin="background_review")
     manage = pkg["skills"].skill_manage
     assert manage("create", "network-recovery", "Inspect the proxy.", description="Recovery").startswith("ok")
     md = tmp_path / "skills/network-recovery/SKILL.md"
     before = md.read_bytes()
-    args = {"content": md.read_text().replace("Inspect the proxy.", UNSAFE)}
+    args = {"content": md.read_text().replace("Inspect the proxy.", unsafe)}
     if action == "patch":
-        args = {"old_string": "Inspect the proxy.", "new_string": UNSAFE}
+        args = {"old_string": "Inspect the proxy.", "new_string": unsafe}
     if action == "write_file":
-        args = {"sub_path": "references/recovery.md", "content": UNSAFE}
+        args = {"sub_path": "references/recovery.md", "content": unsafe}
     assert manage(action, "network-recovery", **args).startswith("ERR owner_review_required")
     assert md.read_bytes() == before
     assert not (md.parent / "references/recovery.md").exists()
@@ -137,10 +161,11 @@ def test_lesson_summary_is_screened_and_replacement_is_checked(tmp_path, monkeyp
     assert append("network recovery", UNSAFE).startswith("ERR owner_review_required")
 
 
-def test_existing_protected_lesson_warns_without_mutation_and_owner_can_repair(tmp_path, monkeypatch):
+@pytest.mark.parametrize("unsafe", [UNSAFE, CLI_UNSAFE, CLI_EDIT])
+def test_existing_protected_lesson_warns_without_mutation_and_owner_can_repair(tmp_path, monkeypatch, unsafe):
     pkg = _bootstrap(tmp_path, monkeypatch)
     lesson = pkg["lessons"]
-    assert lesson.lesson_append("network recovery", UNSAFE).startswith("ok")
+    assert lesson.lesson_append("network recovery", unsafe).startswith("ok")
     stored = (tmp_path / "lessons.md").read_bytes()
     assert "OWNER REVIEW REQUIRED" in lesson.lesson_list()
     assert "OWNER REVIEW REQUIRED" in lesson.lesson_get("network-recovery")
@@ -149,24 +174,25 @@ def test_existing_protected_lesson_warns_without_mutation_and_owner_can_repair(t
     assert "OWNER REVIEW REQUIRED" in curator._format_lesson(item)
     monkeypatch.setattr(lesson, "WRITE_ORIGIN", "curator")
     monkeypatch.setattr(lesson, "is_curator_verifier", lambda: True)
-    assert lesson.lesson_patch("network-recovery", UNSAFE, SAFE).startswith("ERR owner_review_required")
+    assert lesson.lesson_patch("network-recovery", unsafe, SAFE).startswith("ERR owner_review_required")
     assert (tmp_path / "lessons.md").read_bytes() == stored
     monkeypatch.setattr(lesson, "WRITE_ORIGIN", "foreground")
-    assert lesson.lesson_patch("network-recovery", UNSAFE, SAFE).startswith("ok")
+    assert lesson.lesson_patch("network-recovery", unsafe, SAFE).startswith("ok")
     assert "OWNER REVIEW REQUIRED" not in lesson.lesson_get("network-recovery")
 
 
-def test_protected_skill_warning_covers_curator_protocol_and_watcher(tmp_path, monkeypatch):
+@pytest.mark.parametrize("unsafe,category", [(UNSAFE, "network"), (CLI_UNSAFE, "shell-global-config"), (CLI_EDIT, "shell-global-config")])
+def test_protected_skill_warning_covers_curator_protocol_and_watcher(tmp_path, monkeypatch, unsafe, category):
     # A host with no skills folder of its own: the one that reads MCP skills.
     monkeypatch.setenv("THREADKEEPER_ACTIVE_CLI", "copilot")
     pkg = _bootstrap(tmp_path, monkeypatch)
     manage = pkg["skills"].skill_manage
-    assert manage("create", "network-recovery", UNSAFE, description="Recovery").startswith("ok")
+    assert manage("create", "network-recovery", unsafe, description="Recovery").startswith("ok")
     md = tmp_path / "skills/network-recovery/SKILL.md"
     stored = md.read_bytes()
     assert "OWNER REVIEW REQUIRED" in pkg["skills"].skill_list()
     from threadkeeper.skill_audit import build_skill_audit, format_skill_checklist
-    assert "owner_review_required:network" in format_skill_checklist(build_skill_audit(pkg["db"].get_db()))
+    assert f"owner_review_required:{category}" in format_skill_checklist(build_skill_audit(pkg["db"].get_db()))
     from threadkeeper.mcp_skills import skill_catalog
     entry = next(item for item in skill_catalog() if item.name == "network-recovery")
     assert "OWNER REVIEW REQUIRED" in entry.frontmatter["description"]
@@ -183,29 +209,32 @@ def test_protected_skill_warning_covers_curator_protocol_and_watcher(tmp_path, m
     assert "network-recovery" not in str([tuple(row) for row in flags])
     monkeypatch.setattr(pkg["skills"], "WRITE_ORIGIN", "curator")
     monkeypatch.setattr(pkg["skills"], "is_curator_verifier", lambda: True)
-    assert manage("patch", "network-recovery", old_string=UNSAFE, new_string=SAFE).startswith("ERR owner_review_required")
+    assert manage("patch", "network-recovery", old_string=unsafe, new_string=SAFE).startswith("ERR owner_review_required")
     assert md.read_bytes() == stored
 
 
-def test_telemetry_contains_only_category_and_fingerprint(tmp_path, monkeypatch):
+@pytest.mark.parametrize("text,category", [("Reset proxy at private-host.example:31337 before tests.", "network"), (CLI_UNSAFE, "shell-global-config"), (CLI_EDIT, "shell-global-config")])
+def test_telemetry_contains_only_category_and_fingerprint(tmp_path, monkeypatch, text, category):
     pkg = _bootstrap(tmp_path, monkeypatch, write_origin="background_review")
-    text = "Reset proxy at private-host.example:31337 before tests."
     for _ in range(2):
         pkg["lessons"].lesson_append("private-host-sensitive-title", text)
     rows = pkg["db"].get_db().execute("SELECT target, summary FROM events WHERE kind='host_state_review'").fetchall()
     assert len(rows) == 1
     screened = "private-host-sensitive-title\n\n" + text
     assert rows[0]["target"] == hashlib.sha256(screened.encode()).hexdigest()
-    assert rows[0]["summary"] == "categories=network"
+    assert rows[0]["summary"] == f"categories={category}"
 
 
-def test_support_file_edit_warns_and_owner_repair_clears_delivery(tmp_path, monkeypatch):
+@pytest.mark.parametrize("unsafe,safe", [(UNSAFE, SAFE), (CLI_UNSAFE, CLI_SAFE), (CLI_EDIT, CLI_SAFE)])
+def test_support_file_edit_warns_and_owner_repair_clears_delivery(tmp_path, monkeypatch, unsafe, safe):
     # A host with no skills folder of its own: the one that reads MCP skills.
     monkeypatch.setenv("THREADKEEPER_ACTIVE_CLI", "copilot")
     pkg = _bootstrap(tmp_path, monkeypatch)
     manage = pkg["skills"].skill_manage
     assert manage("create", "network-recovery", "Inspect the proxy.", description="Recovery").startswith("ok")
-    assert manage("write_file", "network-recovery", UNSAFE, sub_path="references/recovery.md").startswith("ok")
+    assert manage("write_file", "network-recovery", unsafe, sub_path="references/recovery.md").startswith("ok")
+    support = tmp_path / "skills/network-recovery/references/recovery.md"
+    stored = support.read_bytes()
     from threadkeeper._mcp import mcp
     from threadkeeper.mcp_skills import skill_catalog
     from threadkeeper.skill_watcher import _scan_once
@@ -214,7 +243,8 @@ def test_support_file_edit_warns_and_owner_repair_clears_delivery(tmp_path, monk
     assert "OWNER REVIEW REQUIRED" in pkg["skills"].skill_list()
     entry = next(item for item in skill_catalog() if item.name == "network-recovery")
     assert "OWNER REVIEW REQUIRED" in entry.frontmatter["description"]
-    assert manage("write_file", "network-recovery", SAFE, sub_path="references/recovery.md").startswith("ok")
+    assert support.read_bytes() == stored
+    assert manage("write_file", "network-recovery", safe, sub_path="references/recovery.md").startswith("ok")
     assert "OWNER REVIEW REQUIRED" not in pkg["skills"].skill_list()
     resources = asyncio.run(mcp.read_resource(entry.uri))
     assert resources[0].content == (tmp_path / "skills/network-recovery/SKILL.md").read_bytes()

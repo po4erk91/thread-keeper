@@ -864,8 +864,9 @@ remote-exec idioms. See [`SECURITY.md`](SECURITY.md).
 
 **Host settings need consent and rollback (#390).** Background writers cannot
 save unconditional advice to reset a host proxy, remove credentials, change
-shell/global settings, control startup services, change home/system permissions,
-or alter global packages. Each procedure must state a narrow confirmed
+shell/global settings (including add/edit advice for user-level CLI configuration
+in `~/.codex/`, `~/.claude/`, and `~/.config/<tool>/`), control startup services,
+change home/system permissions, or alter global packages. Each procedure must state a narrow confirmed
 precondition, require the owner's consent, save the original state, and restore
 it during cleanup, including on failure. Read-only checks and project-local
 changes remain allowed. This is a conservative English text/command screen,

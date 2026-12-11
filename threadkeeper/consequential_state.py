@@ -16,6 +16,10 @@ _CHANGE = (
     r"\b(?:reset|unset|clear|delete|remove|disable|enable|change|rewrite|"
     r"overwrite|replace|revoke|rotate|install|uninstall|edit|set|rm|truncate)\b"
 )
+_USER_CLI_CONFIG = (
+    r"(?:~/|\$HOME/|/(?:Users|home)/[^/\s]+/)"
+    r"(?:\.codex/|\.claude/|\.config/[^/\s]+/)"
+)
 _HOST_PATH = r"(?:~/|\$HOME/|/etc/|/usr/|/Library/|/System/|/Users/|/home/)"
 _SUBJECTS = {
     "network": (
@@ -23,7 +27,7 @@ _SUBJECTS = {
         r"dns\s+(?:settings|servers)|vpn)\b|\b(?:https?|all|no)_proxy\b"
     ),
     "credential": r"\b(?:credentials?|keychain|credential\.helper)\b|(?:~/|\$HOME/)(?:\.aws|\.ssh|\.netrc|\.npmrc)|\b(?:global|system|user)\s+(?:tokens?|passwords?|keys?)\b",
-    "shell-global-config": r"(?:\.zshrc|\.bashrc|\.bash_profile|\.profile|\.gitconfig)|/etc/(?:profile|environment)|\b(?:global|system|user-wide|host-wide)\s+(?:config\w*|settings|environment)\b",
+    "shell-global-config": rf"{_USER_CLI_CONFIG}|(?:\.zshrc|\.bashrc|\.bash_profile|\.profile|\.gitconfig)|/etc/(?:profile|environment)|\b(?:global|system|user-wide|host-wide)\s+(?:config\w*|settings|environment)\b",
     "startup": r"\b(?:startup\s+(?:services?|items?)|login\s+items?|launch\s+agents?|launch\s+daemons?|system\s+services?)\b|(?:LaunchAgents|LaunchDaemons)",
     "permission": rf"\b(?:permissions?|ownership)\b.{{0,80}}(?:{_HOST_PATH}|\b(?:home|system|global)\b)",
     "package-state": r"\b(?:global|system|user-wide|host-wide)\s+packages?\b",
@@ -37,7 +41,7 @@ _COMMANDS = {
     "package-state": r"\b(?:pip\d*\s+(?:install|uninstall)\b.{0,100}--user|npm\s+(?:install|uninstall|update)\b.{0,100}(?:--global\b|-g\b)|brew\s+(?:install|uninstall|upgrade)|(?:apt(?:-get)?|dnf|yum)\s+(?:install|remove|upgrade))\b",
 }
 _NEGATIVE = re.compile(
-    rf"^(?:[-*>\s]*)(?:do\s+not|don't|never|avoid)\s+(?:automatically\s+)?(?={_CHANGE})", re.I,
+    rf"^(?:[-*>\s]*)(?:do\s+not|don't|never|avoid)\s+(?:automatically\s+)?(?=(?:{_CHANGE}|\badd\b))", re.I,
 )
 _LOCAL_NETWORK = re.compile(
     r"\b(?:simulator|container|project-local)\s+(?:network\s+)?(?:proxy|proxies|network\s+settings)\b", re.I,
@@ -69,7 +73,8 @@ def _clause_categories(clause: str) -> set[str]:
     )
     categories = set()
     for category, subject in _SUBJECTS.items():
-        advice = rf"{_CHANGE}.{{0,100}}(?:{subject})|(?:{subject}).{{0,60}}{_CHANGE}"
+        change = rf"(?:{_CHANGE}|\badd\b)" if category == "shell-global-config" else _CHANGE
+        advice = rf"{change}.{{0,100}}(?:{subject})|(?:{subject}).{{0,60}}{change}"
         command = re.search(_COMMANDS[category], clause, re.I)
         if read_only_git and category in {"credential", "shell-global-config"}:
             command = None

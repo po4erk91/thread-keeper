@@ -14,11 +14,10 @@ The following remaining findings now have open implementation issues. Their
 earlier entries referred to completed work, so the automatic implementer could not
 pick them up:
 
-- **Warn before learned advice changes user-wide CLI settings
-  ([#523](https://github.com/po4erk91/thread-keeper/issues/523)).** Ordinary
-  add/edit instructions can miss the existing owner-review screen. Extend
-  recognition while preserving consent, restoration, and clean inspection
-  and project-local cases.
+- **Completed in v0.30.13: warn before learned advice changes user-wide CLI
+  settings ([#523](https://github.com/po4erk91/thread-keeper/issues/523)).**
+  The existing owner-review screen recognizes add/edit advice for supported
+  user-level CLI paths while keeping inspection and project-local cases clean.
 - **Refresh briefs after a remembered preference changes
   ([#524](https://github.com/po4erk91/thread-keeper/issues/524)).** Replacing
   a visible claim changes a fresh brief but sends no update to subscribed
@@ -463,18 +462,17 @@ the project-owned diagnostic-guidance gap; no runtime environment dump was found
 ([#523](https://github.com/po4erk91/thread-keeper/issues/523), remaining work
 after [#390](https://github.com/po4erk91/thread-keeper/issues/390))**
 
-The host-setting screen already reads skill text support files. Its recognition
-rules still miss guidance to add settings to, or edit, a user's CLI configuration.
+The host-setting screen already reads skill text support files. Before this
+follow-up its recognition rules missed guidance to add settings to, or edit, a
+user's CLI configuration.
 In a disposable synthetic skill, both procedures returned no category or
 owner-review warning. Equivalent advice explicitly naming global configuration
 produced `shell-global-config`, while read-only inspection stayed clean.
 
-Extend the existing checks for user-wide CLI configuration paths and ordinary
-add/edit wording. Require a confirmed narrow condition, owner consent, and
-restoration on success and failure. Keep protected sources unchanged and retain
-the clean results for inspection, project-local edits, and guarded procedures.
-Issue #523 tracks this remaining recognition gap; #390's existing consent and
-recovery controls remain delivered.
+Completed in v0.30.13: the existing checks now recognize add/edit advice for
+supported user-level CLI configuration paths. The existing consent, confirmed
+condition, restoration and protected-source rules still apply; inspection,
+project-local edits and guarded procedures stay clean.
 
 **Brief freshness follow-up
 ([#524](https://github.com/po4erk91/thread-keeper/issues/524), remaining work
