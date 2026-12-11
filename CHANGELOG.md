@@ -7,6 +7,18 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.30.12 — 2026-12-11
+
+- **Fixed: unapproved work stays on the configured schedule.** A completed
+  check with only unapproved or untrusted issues no longer schedules an hourly
+  retry. Approval and trust details remain visible.
+
+## v0.30.11 — 2026-12-11
+
+- **Fixed: skill reviews avoid false missing-file warnings.** Explicitly
+  illustrative, non-bundled paths and application-root files are distinguished
+  from missing skill inputs. Ambiguous and mixed references remain visible.
+
 ## v0.30.10 — 2026-12-10
 
 - **Fixed: large worker logs use bounded memory when viewed.** Completion

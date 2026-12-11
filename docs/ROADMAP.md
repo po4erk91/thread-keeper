@@ -96,16 +96,10 @@ implementer does not pick up:
   tool and resource try to set up a database table during a read. A valid
   read-only child grant refuses that operation. Read the existing budget
   state without schema setup and keep the same access limits.
-- **Avoid missing-file warnings for examples and application files
-  ([#518](https://github.com/po4erk91/thread-keeper/issues/518)).** Explicitly
-  illustrative paths and files rooted in the target application are still
-  checked as bundled skill inputs. Recognize these contexts while keeping
-  real missing inputs and ambiguous references visible.
-- **Keep unapproved work on the normal schedule
-  ([#519](https://github.com/po4erk91/thread-keeper/issues/519)).** A successful
-  check with only unapproved or untrusted work schedules an hourly retry when
-  its result includes diagnostic details. Keep those details and approval
-  rules, but consume the configured interval after the completed check.
+- **Keep unapproved work on the normal schedule (completed in v0.30.12,
+  [#519](https://github.com/po4erk91/thread-keeper/issues/519)).** A successful
+  check with only unapproved or untrusted work consumes the configured
+  interval while keeping separate diagnostics and the existing approval rules.
 
 The December 6 legacy-suggestion retry finding is resolved on current main:
 an explicit abort or the finished-attempt limit returns the suggestion to the
@@ -383,21 +377,9 @@ recognizes explicit instructions to create a file in the target skill as
 outputs. Missing bundled inputs and ambiguous or mixed references remain
 checked in skill validation and the Curator manifest.
 
-**Resource-reference follow-up
-([#518](https://github.com/po4erk91/thread-keeper/issues/518), remaining work
-after [#382](https://github.com/po4erk91/thread-keeper/issues/382#issuecomment-6956231571))**
-
-People reviewing skills still see missing-file warnings for an explicitly
-illustrative asset and a path anchored to the target application repository.
-A disposable synthetic probe reported both as missing skill dependencies.
-Generated target-skill outputs and existing bundled inputs passed, while a
-genuinely missing bundled input was reported correctly.
-
-Extend the existing reference classification to recognize these two contexts
-without hiding ambiguous or mixed input uses. Keep skill validation and Curator
-manifests consistent, preserve protected sources, and cover the examples and
-real bundled inputs with paired regression cases. Issue #518 now tracks this
-remaining gap; #466's generated-output fix remains complete.
+**Completed in v0.30.11:** [#518](https://github.com/po4erk91/thread-keeper/issues/518)
+recognizes explicit non-bundled illustrations and application-root paths while
+keeping ambiguous and mixed input references visible in validation and Curator.
 
 **Completed in v0.30.0:** [#469](https://github.com/po4erk91/thread-keeper/issues/469)
 lets reviewers repair a lesson summary with an exact expected value. The body
@@ -412,8 +394,8 @@ the project-owned diagnostic-guidance gap; no runtime environment dump was found
 
 **Remaining issue-backed work**
 
-- **Keep approval-only queues on the normal schedule
-  ([#519](https://github.com/po4erk91/thread-keeper/issues/519), remaining work
+- **Keep approval-only queues on the normal schedule (completed in v0.30.12,
+  [#519](https://github.com/po4erk91/thread-keeper/issues/519), follow-up work
   after [#365](https://github.com/po4erk91/thread-keeper/issues/365#issuecomment-6876984665)).**
   People who record work without approving implementation can make Evolve
   check GitHub every hour instead of waiting for the configured daily or weekly
@@ -421,10 +403,9 @@ the project-owned diagnostic-guidance gap; no runtime environment dump was found
   result includes missing-approval or untrusted-author diagnostics. A paired
   disposable SQLite probe confirmed the extra retry; changing only the
   classifier in a test bench restored the normal interval while preserving
-  retries for actual failures. Classify the outcome independently of its
-  display details, keep both approval gates and diagnostics, and verify the
-  saved cursor, next retry, and next scheduler wake. Issue #519 tracks this
-  remaining diagnostic case after the completed retry-cadence work.
+  retries for actual failures. The pass now classifies the outcome separately
+  from its display details, keeps both approval gates and diagnostics, and
+  tests the saved cursor, next retry, and next scheduler wake.
 - **Expire copied behavioral observations ([#455](https://github.com/po4erk91/thread-keeper/issues/455)).**
   People who enable conversation expiry can still have the same raw text kept
   in the behavioral-inference buffer. A synthetic probe deleted two expired

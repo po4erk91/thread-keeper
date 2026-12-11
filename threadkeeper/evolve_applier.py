@@ -4629,9 +4629,11 @@ _TRANSIENT_APPLY_RETRY_S = 3600.0
 def _apply_pass_outcome(outcome: str) -> str:
     """Classify a completed apply pass for interval-consumption purposes."""
     words = (outcome or "").split()
+    if words and words[0] == "no_apply_work":
+        return _APPLY_PASS_EMPTY
     if "spawned" in words:
         return _APPLY_PASS_DISPATCHED
-    if outcome == "no_apply_work" or outcome.startswith((
+    if outcome.startswith((
         "skipped: label ",
         "roadmap_issue_skipped_label: skipped: ",
         WAITING_ON_PRS_OUTCOME,

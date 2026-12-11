@@ -1142,6 +1142,9 @@ moving the high-water forward; `force=True` bypasses this due gate.
   tracking item; no migration adds labels. Exact-number selection bypasses
   approval and trust only for that issue, but skip labels still win. Status
   reports missing approval separately from untrusted authors and skip labels.
+  A successful pass with only unapproved or untrusted issues consumes the
+  normal apply interval, without scheduling a transient retry. Failures still
+  preserve the previous cursor and use the bounded retry cadence.
   The reviewer backlog predicate still counts open, unapplied `roadmap` issues
   regardless of author trust or skip labels; it measures backlog pressure, not
   whether the applier may start work.
@@ -2009,7 +2012,10 @@ belongs to the `memory-admin` profile; autonomous aging never touches fixtures.
   Curator validation reports a missing local resource before a repair is
   mirrored when it appears as a Markdown link or as an inline-code path with a
   slash. A standalone creation instruction naming an inline file and the
-  target skill marks that occurrence as an output. Ambiguous references and
+  target skill marks that occurrence as an output. An isolated statement that
+  a path is illustrative and not shipped with the skill, or an instruction to
+  inspect a path from the target application repository root, excludes that
+  inline occurrence. Ambiguous references and
   Markdown links are checked as inputs; if a path is both an output and an
   input, the input occurrence is still checked. Inline URLs, absolute or
   escaping paths, shell fragments, and other non-path code are ignored. It
