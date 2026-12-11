@@ -22,10 +22,10 @@ pick them up:
   ([#524](https://github.com/po4erk91/thread-keeper/issues/524)).** Replacing
   a visible claim now tells subscribed clients to refresh their brief. Updates
   carry no claim content and rolled-back writes remain silent.
-- **Bound Shadow review's conversation-input memory
+- **Completed in v0.30.15: bound Shadow review's conversation-input memory
   ([#525](https://github.com/po4erk91/thread-keeper/issues/525)).** The shared
-  host loads full message bodies that its small review window never uses.
-  Read incrementally and preserve rendering, filters, and cursor progress.
+  host reads conversation bodies incrementally while preserving window output,
+  filters, and cursor progress.
 - **Reject repeated issue titles when the evidence changes
   ([#527](https://github.com/po4erk91/thread-keeper/issues/527)).** A new
   evidence body can hide an identical title from the duplicate check,
@@ -522,31 +522,13 @@ invalidate `memory://brief` as well as the existing dashboard and status views.
 Notifications remain content-free and commit-aware; observation maintenance
 and unrelated pass events do not refresh the brief.
 
-**Shadow input-memory follow-up
-([#525](https://github.com/po4erk91/thread-keeper/issues/525), remaining work
-after [#437](https://github.com/po4erk91/thread-keeper/issues/437))**
+**Shadow input-memory follow-up (done, #525, v0.30.15)**
 
-The Curator resource-hashing fix is complete. A similar allocation path remains
-in Shadow review: a large conversation backlog can consume substantial memory
-in the shared daemon before any worker is admitted. `_collect_window()` fetches
-up to 4,000 full dialog bodies before truncating turns and applying the rendered
-character budget added in [PR #459](https://github.com/po4erk91/thread-keeper/pull/459).
-
-With a 6,000-character budget, a synthetic SQLite probe returned the same
-4,631-character window and cursor for 64 messages of either 2 KiB or 1 MiB.
-Peak Python allocations grew from 0.171 MiB to 64.045 MiB. Iterating the SQLite
-cursor in a separate test bench preserved the result and reduced the large-body
-peak to 2.017 MiB. This measures allocations, not process RSS or a production
-outage; streaming still carries the cost of individual full message bodies.
-
-Stream eligible rows, stop when the window fills, and release the read cursor
-on early exit and errors. Preserve scope and child-session filters, tool-noise
-handling, and the ingest-order cursor so the first excluded turn remains for
-the next pass. Regression checks should bound unconsumed input allocation as
-the backlog grows, compare output and cursor behavior, and document the
-remaining per-message cost separately from the prompt limit.
-Issue #525 covers this conversation-input path; #437's Curator resource-hashing
-fix remains complete.
+Shadow review reads eligible conversation rows incrementally and closes the
+read cursor on completion, early stop, or failure. Its rendered prompt limit
+is separate from the allocation for each full message read before truncation.
+The ingest-order cursor leaves the first excluded turn for the next pass.
+The separate Curator resource-hashing fix remains complete in #437.
 
 **Issue-dedup follow-up
 ([#527](https://github.com/po4erk91/thread-keeper/issues/527), remaining work

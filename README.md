@@ -917,7 +917,10 @@ autonomous child lineage (no self-pollution) and strips adapter
 `[tool_result]` / `[tool_call]` noise (the "clean context" rule). One
 window carries at most `THREADKEEPER_SHADOW_REVIEW_MAX_CHARS` (300,000)
 rendered characters; after a backlog the cursor stops at the last included
-turn and the next pass continues from there. If
+turn and the next pass continues from there. Rows are read incrementally,
+so unread backlog bodies are not loaded into Python memory. Each message read
+still needs memory for its full body before it is shortened; the rendered
+character limit is not a per-message allocation limit. If
 ≥500 chars of meaningful signal remain, spawns a slim observer child
 that decides on class-level learning. It is single-flight across the shared
 DB: a non-blocking `helpers.single_flight_lock("shadow-review")` dispatch

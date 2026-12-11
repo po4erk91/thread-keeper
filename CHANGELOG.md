@@ -7,6 +7,12 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.30.15 — 2026-12-11
+
+### Fixed
+
+- Reduce memory used when Shadow review processes a large conversation backlog, while preserving review progress.
+
 ## v0.30.14 — 2026-12-11
 
 ### Fixed
