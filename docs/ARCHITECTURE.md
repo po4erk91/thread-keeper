@@ -1142,6 +1142,9 @@ moving the high-water forward; `force=True` bypasses this due gate.
   tracking item; no migration adds labels. Exact-number selection bypasses
   approval and trust only for that issue, but skip labels still win. Status
   reports missing approval separately from untrusted authors and skip labels.
+  A successful pass with only unapproved or untrusted issues consumes the
+  normal apply interval, without scheduling a transient retry. Failures still
+  preserve the previous cursor and use the bounded retry cadence.
   The reviewer backlog predicate still counts open, unapplied `roadmap` issues
   regardless of author trust or skip labels; it measures backlog pressure, not
   whether the applier may start work.
