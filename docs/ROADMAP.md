@@ -96,11 +96,10 @@ implementer does not pick up:
   tool and resource try to set up a database table during a read. A valid
   read-only child grant refuses that operation. Read the existing budget
   state without schema setup and keep the same access limits.
-- **Keep unapproved work on the normal schedule
-  ([#519](https://github.com/po4erk91/thread-keeper/issues/519)).** A successful
-  check with only unapproved or untrusted work schedules an hourly retry when
-  its result includes diagnostic details. Keep those details and approval
-  rules, but consume the configured interval after the completed check.
+- **Keep unapproved work on the normal schedule (completed in v0.30.12,
+  [#519](https://github.com/po4erk91/thread-keeper/issues/519)).** A successful
+  check with only unapproved or untrusted work consumes the configured
+  interval while keeping separate diagnostics and the existing approval rules.
 
 The December 6 legacy-suggestion retry finding is resolved on current main:
 an explicit abort or the finished-attempt limit returns the suggestion to the
@@ -395,8 +394,8 @@ the project-owned diagnostic-guidance gap; no runtime environment dump was found
 
 **Remaining issue-backed work**
 
-- **Keep approval-only queues on the normal schedule
-  ([#519](https://github.com/po4erk91/thread-keeper/issues/519), remaining work
+- **Keep approval-only queues on the normal schedule (completed in v0.30.12,
+  [#519](https://github.com/po4erk91/thread-keeper/issues/519), follow-up work
   after [#365](https://github.com/po4erk91/thread-keeper/issues/365#issuecomment-6876984665)).**
   People who record work without approving implementation can make Evolve
   check GitHub every hour instead of waiting for the configured daily or weekly
@@ -404,10 +403,9 @@ the project-owned diagnostic-guidance gap; no runtime environment dump was found
   result includes missing-approval or untrusted-author diagnostics. A paired
   disposable SQLite probe confirmed the extra retry; changing only the
   classifier in a test bench restored the normal interval while preserving
-  retries for actual failures. Classify the outcome independently of its
-  display details, keep both approval gates and diagnostics, and verify the
-  saved cursor, next retry, and next scheduler wake. Issue #519 tracks this
-  remaining diagnostic case after the completed retry-cadence work.
+  retries for actual failures. The pass now classifies the outcome separately
+  from its display details, keeps both approval gates and diagnostics, and
+  tests the saved cursor, next retry, and next scheduler wake.
 - **Expire copied behavioral observations ([#455](https://github.com/po4erk91/thread-keeper/issues/455)).**
   People who enable conversation expiry can still have the same raw text kept
   in the behavioral-inference buffer. A synthetic probe deleted two expired

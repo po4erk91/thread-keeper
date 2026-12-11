@@ -3738,6 +3738,48 @@ def test_apply_pass_empty_check_consumes_interval_but_not_dispatch(
     assert ea.run_evolve_apply_pass() == "not_due"
 
 
+@pytest.mark.parametrize(
+    ("issues", "missing", "untrusted"),
+    [
+        ([_issue(1, "unapproved", labels=())], 1, 0),
+        ([_issue(2, "untrusted", author_association="NONE")], 0, 1),
+        ([_issue(1, "unapproved", labels=()),
+          _issue(2, "untrusted", author_association="NONE")], 1, 1),
+    ],
+    ids=["missing-approval", "untrusted-author", "combined"],
+)
+def test_diagnostic_only_queue_consumes_interval(
+    tmp_path, monkeypatch, issues, missing, untrusted,
+):
+    pkg = _bootstrap(tmp_path, monkeypatch, interval="86400")
+    ea = pkg["ea"]
+    conn = pkg["db"].get_db()
+    now = [1_800_000_000]
+    monkeypatch.setattr(ea.time, "time", lambda: now[0])
+    monkeypatch.setattr(ea, "_fetch_open_issues", lambda repo_root=None: (issues, ""))
+    monkeypatch.setattr(ea, "run_evolve_landing_pass", lambda: "landing")
+    _no_spawn(monkeypatch)
+    ea._record_apply_pass(conn, now[0] - 86400, "no_apply_work")
+
+    out = ea.run_evolve_apply_pass()
+
+    assert out.startswith("no_apply_work ")
+    assert ("missing_approval=1(#1)" in out) == bool(missing)
+    assert ("untrusted=1(#2)" in out) == bool(untrusted)
+    assert ea._last_apply_ts(conn) == now[0]
+    assert ea.apply_retry_at(conn) == 0
+    status = _tool(pkg, "evolve_apply_status")()
+    assert f"roadmap_missing_approval={missing}" in status
+    assert f"roadmap_untrusted={untrusted}" in status
+    assert "next_retry_ts=0" in status
+
+    now[0] += 3600
+    assert ea._serve_tick() == "landing"
+    now[0] += 86400 - 3600
+    assert ea._serve_tick().startswith("no_apply_work ")
+    assert ea._last_apply_ts(conn) == now[0]
+
+
 def test_apply_pass_label_only_queue_is_an_intentional_empty_check(
     tmp_path, monkeypatch,
 ):
@@ -3747,6 +3789,27 @@ def test_apply_pass_label_only_queue_is_an_intentional_empty_check(
     assert ea._apply_pass_outcome(
         "roadmap_issue_skipped_label: skipped: #5 label blocked"
     ) == ea._APPLY_PASS_EMPTY
+
+
+def test_apply_pass_fetch_failure_keeps_cursor_and_retries_on_wake(
+    tmp_path, monkeypatch,
+):
+    pkg = _bootstrap(tmp_path, monkeypatch, interval="86400")
+    ea = pkg["ea"]
+    conn = pkg["db"].get_db()
+    now = [1_800_000_000]
+    monkeypatch.setattr(ea.time, "time", lambda: now[0])
+    monkeypatch.setattr(ea, "_fetch_open_issues", lambda repo_root=None: ([], "timeout"))
+    monkeypatch.setattr(ea, "run_evolve_landing_pass", lambda: "landing")
+    ea._record_apply_pass(conn, now[0] - 86400, "no_apply_work")
+
+    assert ea.run_evolve_apply_pass() == "roadmap_issue_fetch_error: timeout"
+    assert ea._last_apply_ts(conn) == now[0] - 86400
+    assert ea.apply_retry_at(conn) == now[0] + 3600
+    now[0] += 3600
+    assert ea._serve_tick() == "roadmap_issue_fetch_error: timeout"
+    assert ea._last_apply_ts(conn) == now[0] - 90000
+    assert ea.apply_retry_at(conn) == now[0] + 3600
 
 
 def test_apply_pass_status_distinguishes_attempt_dispatch_and_retry(
