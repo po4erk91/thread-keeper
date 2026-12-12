@@ -1189,7 +1189,8 @@ file, but has no web tools. External research is off by default. With explicit
 `THREADKEEPER_CURATOR_WEB_RESEARCH=1`, a separate Claude-only researcher gets
 only fixed public compatibility queries, `WebSearch`, `WebFetch`, and one
 parent-authorized handoff writer; it cannot read local memory or the
-repository. The evaluator receives that handoff as fenced, untrusted data and
+repository. One verified digest is shared by skill batches in the same pass;
+each evaluator receives its own authorized, fenced copy as untrusted data and
 writes numbered per-skill verdicts to
 `~/.threadkeeper/curator/REPORT-<isodate>.md` for a one-batch pass or
 `REPORT-<isodate>-batch-NNN-of-MMM.md` for a multi-batch pass: KEEP / REPAIR /
@@ -1307,17 +1308,17 @@ row in `agent_status` expose expected, running, failed, complete, and
 unapplied batch counts alongside the inventory hash, reports, audit manifest,
 and recovery snapshot.
 
-Each research handoff path is explicitly authorized for one pass, inventory
-fingerprint, manifest digest, and batch before its web-enabled child is
-launched. `curator_research_write` accepts only that destination from a spawned
-`curator_researcher` child carrying the matching pass ID, and records the final
-SHA-256 as provenance. Research and evaluation are two phases of each batch
-inside the durable pass: the web-free evaluator for a batch starts only after
-that batch's handoff validates. A researcher that fails or leaves a missing,
-malformed, swapped, or mismatched handoff is retried (three attempts); after
-that the batch gets a non-mutating evaluator that marks `DEFER` for decisions
-that depend on current external facts, so a later pass re-examines them. A destructive pass takes its
-recovery snapshot right before its first mutating evaluator.
+The parent authorizes a research handoff for one pass, inventory fingerprint,
+manifest digest, and batch. `curator_research_write` accepts only that destination
+from the matching researcher and records the final SHA-256 as provenance. One
+successful public digest is reused across skill batches in that pass. Before each
+web-free evaluator starts, the parent checks the shared handoff and that batch's
+own authorization; no batch receives another batch's inventory. The status shows
+shared research separately from batch evaluation. Failed, missing, malformed,
+swapped, or mismatched research uses one shared budget of three attempts. Once
+exhausted, skill batches get non-mutating evaluators that mark `DEFER` for
+decisions needing current external facts. A destructive pass takes its recovery
+snapshot right before its first mutating evaluator.
 `THREADKEEPER_CURATOR_WEB_RESEARCH=0` skips the research phase entirely (and
 its token cost); the evaluator then judges currency from local evidence only.
 A batch that holds no skills never gets a researcher: the fixed research topics

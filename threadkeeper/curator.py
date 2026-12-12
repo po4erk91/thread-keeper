@@ -10,9 +10,9 @@ minutes, the Curator REVIEWS THE STORE every few days:
      passes still run so web-backed freshness is re-checked every interval.
   4. Writes a versioned AUDIT-<isodate>.json with skill validation and lesson
      revision hashes, safe provenance, links, and duplicate-review evidence.
-  5. Spawns one or more read-only research children with bounded inventory
-     batches, web access, and a destination-scoped handoff writer.
-  6. A web-free evaluator consumes each provenanced handoff as fenced data,
+  5. Spawns a read-only research child with fixed public queries, web access,
+     and a destination-scoped handoff writer when a pass contains skills.
+  6. A web-free evaluator consumes the provenanced handoff as fenced data,
      then chooses KEEP / REPAIR / UPDATE / MERGE / SPLIT / DEPRECATE / DELETE /
      CROSS_LINK / PROMOTE_TO_SKILL / DEFER. It applies only in-place edits to
      unprotected entries and lists every destructive change, and every change
@@ -1426,7 +1426,7 @@ def curator_research_authorization(
     try:
         rows = conn.execute(
             "SELECT summary FROM events WHERE kind=? AND target=? "
-            "ORDER BY id DESC LIMIT 200",
+            "ORDER BY id DESC",
             (CURATOR_RESEARCH_AUTHORIZATION_KIND, pass_id),
         ).fetchall()
     except sqlite3.OperationalError:
@@ -1687,6 +1687,7 @@ def curator_pass_status(conn: sqlite3.Connection) -> dict[str, object]:
         "complete": 0,
         "unapplied": 0,
         "verifying": 0,
+        "shared_research": "none",
     }
     try:
         row = conn.execute(
@@ -1706,6 +1707,7 @@ def curator_pass_status(conn: sqlite3.Connection) -> dict[str, object]:
             "FROM curator_batches WHERE pass_id=?",
             (row["pass_id"],),
         ).fetchone()
+        research = _shared_research_row(conn, row["pass_id"]) if CURATOR_WEB_RESEARCH else None
     except sqlite3.OperationalError:
         return empty
     return {
@@ -1719,6 +1721,7 @@ def curator_pass_status(conn: sqlite3.Connection) -> dict[str, object]:
         "complete": int(counts["complete"] or 0),
         "unapplied": int(counts["unapplied"] or 0),
         "verifying": int(counts["verifying"] or 0),
+        "shared_research": research["research_state"] if research else "none",
     }
 
 
@@ -2168,7 +2171,6 @@ def _mark_batch_refused(
         if counts_attempt:
             conn.execute(
                 "UPDATE curator_batches SET research_state='failed', "
-                "research_task_id=NULL, "
                 "research_attempts=research_attempts+1, research_failure=? "
                 "WHERE pass_id=? AND batch_index=?",
                 (reason[:300], pass_id, index),
@@ -3470,6 +3472,19 @@ def _row_batch(row: sqlite3.Row, total: int) -> SimpleNamespace:
     )
 
 
+def _research_authorization_matches(
+    authorization: dict, pass_row: sqlite3.Row, row: sqlite3.Row, total: int,
+) -> bool:
+    return (
+        authorization["fingerprint"] == pass_row["inventory_fingerprint"]
+        and authorization["manifest_sha256"] == pass_row["audit_manifest_sha256"]
+        and authorization["batch_sha256"] == curator_batch_sha256(row["batch_text"])
+        and authorization["research_name"] == curator_research_name(
+            row["pass_id"], int(row["batch_index"]), total,
+        )
+    )
+
+
 def _research_for_row(
     conn: sqlite3.Connection, pass_id: str, row: sqlite3.Row, total: int,
 ) -> tuple[dict | None, str]:
@@ -3479,7 +3494,80 @@ def _research_for_row(
     )
     if authorization is None:
         return None, "missing_authorization"
-    return _load_curator_research(conn, authorization, _row_batch(row, total))
+    pass_row = conn.execute(
+        "SELECT inventory_fingerprint, audit_manifest_sha256 FROM curator_passes "
+        "WHERE pass_id=?", (pass_id,),
+    ).fetchone()
+    if pass_row is None or not _research_authorization_matches(
+        authorization, pass_row, row, total,
+    ):
+        return None, "authorization_mismatch"
+    owner = _shared_research_row(conn, pass_id)
+    if owner is None:
+        return None, "missing_research_owner"
+    owner_authorization = curator_research_authorization(
+        conn, pass_id, int(owner["batch_index"]), total,
+    )
+    if owner_authorization is None or not _research_authorization_matches(
+        owner_authorization, pass_row, owner, total,
+    ):
+        return None, "authorization_mismatch"
+    payload, reason = _load_curator_research(
+        conn, owner_authorization, _row_batch(owner, total),
+    )
+    if payload is None:
+        return None, reason
+    return json.loads(curator_research_payload(authorization, payload["evidence"])), "ok"
+
+
+def _shared_research_row(conn: sqlite3.Connection, pass_id: str) -> sqlite3.Row | None:
+    """Use a single durable owner, including when resuming an older pass."""
+    rows = conn.execute(
+        "SELECT * FROM curator_batches WHERE pass_id=? ORDER BY batch_index",
+        (pass_id,),
+    ).fetchall()
+    eligible = [row for row in rows if _batch_has_skills(row["batch_text"])]
+    for state in ("complete", "running", "failed"):
+        for row in eligible:
+            if row["research_state"] == state:
+                return row
+    return eligible[0] if eligible else None
+
+
+def _recover_shared_research_launch(
+    conn: sqlite3.Connection, pass_id: str, total: int, now: int,
+) -> None:
+    """Recover a child recorded by spawn before the batch update committed."""
+    owner = _shared_research_row(conn, pass_id)
+    if owner is None or owner["research_state"] in {"running", "complete"}:
+        return
+    launches = conn.execute(
+        "SELECT e.target, e.summary, t.spawned_cid FROM events e "
+        "JOIN tasks t ON t.id=e.target WHERE e.kind=? AND t.role=? "
+        "AND t.write_origin=? ORDER BY e.id DESC",
+        (CURATOR_CHILD_LAUNCH_KIND, "curator_researcher", "curator_research"),
+    ).fetchall()
+    expected = {
+        "pass_id": pass_id,
+        "batch_index": int(owner["batch_index"]),
+        "batch_total": total,
+        "authority_name": curator_research_name(pass_id, int(owner["batch_index"]), total),
+        "role": "curator_researcher",
+        "write_origin": "curator_research",
+        "phase": "research",
+    }
+    for launch in launches:
+        try:
+            payload = json.loads(launch["summary"] or "")
+        except (TypeError, ValueError):
+            continue
+        if (not isinstance(payload, dict) or not launch["spawned_cid"] or
+                payload.get("child_cid") != launch["spawned_cid"] or
+                any(payload.get(key) != value for key, value in expected.items())):
+            continue
+        if launch["target"] != owner["research_task_id"]:
+            _mark_research_launched(conn, pass_id, owner["batch_index"], launch["target"], now)
+        return
 
 
 def _refresh_research_phase(
@@ -3655,6 +3743,22 @@ def _next_batch_action(row: sqlite3.Row) -> str:
     # Research kept failing: fail closed to a non-mutating evaluation that
     # marks currency-dependent decisions DEFER for a later pass.
     return "evaluate_unresearched"
+
+
+def _next_shared_batch_action(row: sqlite3.Row, owner: sqlite3.Row | None) -> str:
+    action = _next_batch_action(row)
+    if not CURATOR_WEB_RESEARCH or not _batch_has_skills(row["batch_text"]):
+        return action
+    if action not in {"research", "evaluate_unresearched"} or owner is None:
+        return action
+    if row["batch_index"] == owner["batch_index"]:
+        return action
+    if owner["research_state"] == "complete":
+        return "evaluate"
+    if (owner["research_state"] == "failed" and
+            int(owner["research_attempts"] or 0) >= CURATOR_BATCH_MAX_ATTEMPTS):
+        return "evaluate_unresearched"
+    return ""
 
 
 @dataclass(frozen=True)
@@ -4007,6 +4111,8 @@ def _advance_pass(
     pass_id = pass_row["pass_id"]
     fingerprint = pass_row["inventory_fingerprint"]
     total = int(pass_row["expected_batches"])
+    if CURATOR_WEB_RESEARCH:
+        _recover_shared_research_launch(conn, pass_id, total, now)
     _refresh_research_phase(conn, pass_id, total, now)
     _refresh_verify_phase(conn, pass_id, total)
     if _refresh_pass_completion(conn, pass_id, now):
@@ -4042,9 +4148,10 @@ def _advance_pass(
         + (row["verify_state"] == "running")
         for row in rows
     )
+    research_owner = _shared_research_row(conn, pass_id) if CURATOR_WEB_RESEARCH else None
     actions = [
         (row, action) for row in rows
-        if (action := _next_batch_action(row))
+        if (action := _next_shared_batch_action(row, research_owner))
     ]
     if not actions and not running:
         exhausted = [row for row in rows if row["state"] == "failed"]
