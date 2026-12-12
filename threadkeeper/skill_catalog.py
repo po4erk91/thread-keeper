@@ -45,13 +45,10 @@ def _frontmatter_description(path: Path) -> str:
 
 
 def _usage_rows(conn: sqlite3.Connection) -> dict[str, sqlite3.Row]:
-    try:
-        rows = conn.execute(
-            "SELECT name, pinned, created_by_origin, use_count, state, classification "
-            "FROM skill_usage"
-        ).fetchall()
-    except sqlite3.OperationalError:
-        return {}
+    rows = conn.execute(
+        "SELECT name, pinned, created_by_origin, use_count, state, classification, availability "
+        "FROM skill_usage"
+    ).fetchall()
     return {row["name"]: row for row in rows}
 
 
@@ -93,20 +90,29 @@ def _plugin_sources(skip: set[str]) -> dict[str, Path]:
 
 def load_catalog(conn: sqlite3.Connection) -> list[CatalogEntry]:
     """Every installed skill, local first, then read-only plugin skills."""
+    from .skill_audit import source_recovery_action
+
     usage = _usage_rows(conn)
     local = _local_sources()
+
+    def eligible(name: str, path: Path) -> bool:
+        row = usage.get(name)
+        if row is not None and (row["state"] == "archived" or row["classification"] == "fixture"):
+            return False
+        return source_recovery_action(path, row["availability"] if row else None) is None
+
     entries = [
         CatalogEntry(
             name, _frontmatter_description(path), "local",
             _is_protected(usage.get(name)), int(usage[name]["use_count"]) if name in usage else 0,
         )
         for name, path in local.items()
-        if not (name in usage and usage[name]["state"] == "archived")
-        and not (name in usage and usage[name]["classification"] == "fixture")
+        if eligible(name, path)
     ]
     entries += [
         CatalogEntry(name, _frontmatter_description(path), "plugin", True, 0)
         for name, path in _plugin_sources(set(local)).items()
+        if eligible(name, path)
     ]
     return entries
 

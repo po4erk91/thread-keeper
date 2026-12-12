@@ -1,9 +1,11 @@
 """Full skill catalog for loop writers and duplicate detection by meaning."""
 from __future__ import annotations
 
+import json
+
 import numpy as np
 
-from tests.test_skills import _bootstrap_skills
+from tests.test_skills import _bootstrap_skills, _seed_skill, _tool
 
 
 def _skill(root, name, description):
@@ -65,3 +67,62 @@ def test_no_embeddings_means_no_duplicate_verdict(tmp_path, monkeypatch):
     entries = [skill_catalog.CatalogEntry("a", "x", "local", False, 0)]
     assert skill_catalog.semantic_neighbors(entries, "b", "y") is None
     assert skill_catalog.duplicate_pairs(entries * 2, 0.5) is None
+
+
+def test_review_routing_requires_readable_source_and_validated_recovery(tmp_path, monkeypatch):
+    pkg = _bootstrap_skills(tmp_path, monkeypatch)
+    from threadkeeper import skill_audit, skill_catalog
+    from threadkeeper.tools import skills
+
+    root = pkg["skills_root"]
+    monkeypatch.setattr(skills, "_skill_roots", lambda: [root])
+    plugin = tmp_path / "plugin" / "plugin-skill"
+    _skill(plugin.parent, plugin.name, "Use for plugin tasks.")
+    monkeypatch.setattr(skill_audit, "_external_skill_index", lambda: {plugin.name: [plugin / "SKILL.md"]})
+    missing = _seed_skill(pkg, "recover-me")
+    body = missing.read_text(encoding="utf-8")
+    _seed_skill(pkg, "still-available")
+    _seed_skill(pkg, "archived-skill")
+    _seed_skill(pkg, "fixture-skill")
+    conn = pkg["db"].get_db()
+    conn.execute("UPDATE skill_usage SET last_used_at=strftime('%s','now')")
+    conn.execute("UPDATE skill_usage SET state='archived' WHERE name='archived-skill'")
+    conn.execute("UPDATE skill_usage SET classification='fixture' WHERE name='fixture-skill'")
+    conn.commit()
+    missing.unlink()
+
+    def assert_routes(excluded):
+        before = [tuple(row) for row in conn.execute("SELECT * FROM skill_usage ORDER BY name")]
+        normal = skills._review_context_blocks(conn, "missing-thread")
+        with monkeypatch.context() as context:
+            context.setattr(skill_catalog, "catalog_prompt_block", lambda conn: (_ for _ in ()).throw(OSError()))
+            fallback = skills._review_context_blocks(conn, "missing-thread")
+        assert ("recover-me" not in normal) == excluded
+        assert ("recover-me" not in fallback) == excluded
+        assert "still-available" in normal and "still-available" in fallback
+        assert "plugin-skill [PLUGIN]" in normal
+        assert "archived-skill" not in normal + fallback
+        assert "fixture-skill" not in normal + fallback
+        assert before == [tuple(row) for row in conn.execute("SELECT * FROM skill_usage ORDER BY name")]
+
+    assert_routes(True)
+    before_listing = [tuple(row) for row in conn.execute("SELECT * FROM skill_usage ORDER BY name")]
+    assert "owner_action=restore_source" in _tool(pkg, "skill_list")()
+    assert before_listing == [tuple(row) for row in conn.execute("SELECT * FROM skill_usage ORDER BY name")]
+    assert json.loads(_tool(pkg, "skill_validate")(name="recover-me"))["skill"]["availability"] == "unavailable"
+    assert_routes(True)
+    missing.write_text(body, encoding="utf-8")
+    assert_routes(True)
+    assert "owner_action=validate_restore" in _tool(pkg, "skill_list")()
+    assert json.loads(_tool(pkg, "skill_validate")(name="recover-me"))["skill"]["availability"] == "available"
+    assert_routes(False)
+
+    original_read = type(missing).read_text
+    def unreadable(path, *args, **kwargs):
+        if path == missing:
+            raise PermissionError("unreadable")
+        return original_read(path, *args, **kwargs)
+
+    monkeypatch.setattr(type(missing), "read_text", unreadable)
+    assert_routes(True)
+    assert "owner_action=restore_source" in _tool(pkg, "skill_list")()

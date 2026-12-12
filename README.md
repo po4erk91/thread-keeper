@@ -1177,7 +1177,11 @@ for semantic review. System and installed-plugin sources are resolved from
 their read-only caches rather than misreported as missing mirrors. A telemetry
 row with no readable primary source becomes `unavailable`, is non-compatible,
 and shows only `restore_source` until validation sees a source again; repeated
-validation does not create duplicate repair work. A scoped Curator verifier can
+validation does not create duplicate repair work. Skill listings show
+`validate_restore` when an unavailable source returns. Review catalogs and
+fallback patch suggestions exclude missing, unreadable, and still-unavailable
+sources until validation restores their eligibility; listing and routing do not
+change the saved availability. A scoped Curator verifier can
 archive or remove a confirmed registry-only orphan only after rechecking every
 configured root, the primary archive, and external cache and saving its usage row plus
 audit evidence to recovery trash. The same inventory also
