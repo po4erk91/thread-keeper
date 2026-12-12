@@ -147,3 +147,36 @@ def test_codex_child_preapproves_default_and_role_tools(mp_with_cid, monkeypatch
             in args
         ), tool
     assert not any("tools.Read." in a or "tools.WebSearch." in a for a in args)
+
+
+def test_codex_evolve_reviewer_grants_required_tools(mp_with_cid, monkeypatch):
+    pkg = mp_with_cid(_FAKE_CID)
+    import threadkeeper.adapters.codex as codex_mod
+    import threadkeeper.identity as identity
+    import threadkeeper.spawn_config as spawn_config
+    import threadkeeper.tools.spawn as spawn_mod
+
+    monkeypatch.setattr(identity, "_active_cli", "codex")
+    monkeypatch.setattr(spawn_config, "resolve_agent", lambda role, active_cli=None: "codex")
+    monkeypatch.setattr(spawn_config, "resolve_model", lambda cli, role="": "")
+    monkeypatch.setattr(codex_mod.shutil, "which", lambda name: "/fake/bin/codex")
+    monkeypatch.setattr(codex_mod, "_supports_ignore_user_config", lambda _: True)
+    monkeypatch.setattr(spawn_mod, "_install_gh_safety_wrapper", lambda _: (pkg["tmp"], "gh"))
+    captured = []
+
+    class FakePopen:
+        def __init__(self, args, **kwargs):
+            captured.append(list(args))
+            self.pid = 4245
+
+    monkeypatch.setattr(spawn_mod.subprocess, "Popen", FakePopen)
+    result = spawn_mod._spawn_evolve_reviewer(
+        prompt="audit", cwd=str(pkg["tmp"]), visible=False, capture_output=False,
+        extra_allowed_tools="mcp__thread-keeper__evolve_issue_create,mcp__thread-keeper__evolve_decide",
+    )
+    assert result.startswith("ok task="), result
+    assert any(arg.startswith("mcp_servers.thread-keeper.enabled_tools=") for arg in captured[0]), captured[0]
+    granted = next(arg for arg in captured[0] if arg.startswith("mcp_servers.thread-keeper.enabled_tools="))
+    for tool in ("evolve_issue_create", "evolve_decide", "broadcast"):
+        assert f'"{tool}"' in granted
+        assert f'mcp_servers.thread-keeper.tools.{tool}.approval_mode="approve"' in captured[0]

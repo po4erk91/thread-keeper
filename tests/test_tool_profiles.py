@@ -228,3 +228,16 @@ def test_memory_admin_profile_has_every_tool_the_lesson_instructions_name():
     for tool in ("lesson_list", "lesson_get", "lesson_neighbors", "lesson_patch", "lesson_append"):
         assert f"`{tool}" in MANAGED_INSTRUCTIONS_BLOCK
         assert tool in MEMORY_ADMIN_TOOLS
+
+
+def test_legacy_retry_recovers_assignment_requirements():
+    from threadkeeper.tools.spawn import _legacy_retry_required_tools
+
+    assert set(_legacy_retry_required_tools("evolve_reviewer", None, "")) == {
+        "broadcast", "evolve_decide", "evolve_issue_create",
+    }
+    assert set(_legacy_retry_required_tools(
+        "evolve_applier", None, "Read,mcp__thread-keeper__evolve_mark_applied",
+    )) == {"broadcast", "evolve_mark_applied"}
+    assert _legacy_retry_required_tools("curator", object(),
+        "Read,mcp__thread-keeper__curator_report_write") == ("curator_report_write",)

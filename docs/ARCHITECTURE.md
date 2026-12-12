@@ -240,6 +240,15 @@ reject accepted-memory writes from read/propose connections, and lesson/skill
 filesystem writers check the same capability. Operational signals and bounded,
 parent-authorized report handoffs use their existing ownership checks.
 
+Before reservation, Evolve assignments and Curator evaluation and verification
+check their required tools against the child profile after parent intersection
+and the applicable Claude or Codex grants. A missing capability returns
+`required_tools_missing` with the catalog or adapter tool names; it does not
+consume a Curator attempt. Operators can expose the named tools in the parent
+and choose a compatible child profile before retrying. Continuations retain the
+original requirements. Restricted research retains its separate handoff and
+adapter isolation checks.
+
 The proposal-review loop decides the queue (`memory_proposal_decide` does the
 same for one proposal from a foreground session). Both go through
 `decide_proposal`: it claims a pending proposal once, validates references
@@ -2307,22 +2316,20 @@ belongs to the `memory-admin` profile; autonomous aging never touches fixtures.
   the merged-away entry is removed. Without a replacement, the delete result
   reports every dangling source as `lesson:<slug>` or `skill:<name>`.
 
-- **Curator research/evaluation boundary** — one pass first dispatches a
-  `curator_researcher` with only read tools, `WebSearch`/`WebFetch`, and
-  `curator_research_write`. The parent authorizes exactly one JSON handoff path
-  per pass and inventory batch, binding the handoff to the inventory and audit
-  manifest digests. The writer records a content hash as provenance. Only a
-  complete, matching, provenanced handoff can dispatch the web-free `curator`
-  evaluator; it receives the JSON inside an untrusted data fence. The evaluator
-  has the lesson/skill/concept mutation tools appropriate to destructive or
-  advisory mode, but never web tools. Both phases run per batch inside the
-  durable pass manifest (`research_state`, `research_attempts`); a researcher
-  that fails or leaves a missing, malformed, swapped, or mismatched handoff is
-  retried three times, then the batch falls back to a non-mutating evaluator
-  that marks `DEFER`. The recovery snapshot is taken right before a
-  destructive pass's first mutating child.
-  `THREADKEEPER_CURATOR_WEB_RESEARCH=0` skips the research phase.
-  A batch whose `## SKILLS (n=0)` section is empty skips research too.
+- **Curator research/evaluation boundary** — a skill-containing pass dispatches
+  one `curator_researcher` with only `WebSearch`/`WebFetch` and the authorized
+  handoff writer. Its fixed public brief contains no local inventory. The parent
+  validates the bounded JSON and writer provenance, then shares its evidence
+  with each web-free evaluator in a separate envelope bound to that evaluator's
+  own pass, batch, inventory fingerprint, and audit manifest. The owning batch's
+  durable research state records the task and one shared retry budget. The
+  single-flight lock protects dispatch across processes, and restart reconciles
+  the saved task and handoff. Missing or altered evidence or authorization fails
+  closed; exhausted research falls back to non-mutating evaluations that mark
+  `DEFER`. Status shows the shared research state separately from batch counts.
+  The recovery snapshot is taken before the first mutating evaluator.
+  `THREADKEEPER_CURATOR_WEB_RESEARCH=0` skips research; batches without skills
+  also skip it and can evaluate while research runs.
 
 - **skill_manage write_origin** — `THREADKEEPER_WRITE_ORIGIN`
   (`foreground` default | `background_review` | `shadow_review` | loop-specific

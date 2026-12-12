@@ -7,6 +7,18 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.31.0 — 2026-12-12
+
+### Added
+
+- Reuse one verified public research digest across skill batches in a Curator pass, reducing repeated searches while keeping each review separately authorized.
+
+## v0.30.18 — 2026-12-12
+
+### Fixed
+
+- Refuse Evolve and Curator workers that lack tools required for their assigned work before reserving capacity.
+
 ## v0.30.17 — 2026-12-12
 
 ### Fixed

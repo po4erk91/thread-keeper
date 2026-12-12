@@ -4312,6 +4312,7 @@ def _start_roadmap_issue_child(
             visible=False,
             capture_output=True,
             slim=True,
+            required_tools=("evolve_mark_roadmap_issue_applied", "broadcast"),
             extra_allowed_tools=(
                 "Bash,Edit,Write,Read,Glob,Grep,"
                 "mcp__thread-keeper__evolve_mark_roadmap_issue_applied,"
@@ -4522,6 +4523,11 @@ def apply_curator_report(report_path: str = "") -> str:
                     "in the user prompt."
                 ),
                 slim=True,
+                required_tools=(
+                    "lesson_list", "lesson_get", "lesson_patch", "skill_list",
+                    "skill_manage", "list_concepts", "expand_concept",
+                    "concept_manage", "evolve_mark_curator_report_applied", "broadcast",
+                ),
                 extra_allowed_tools=(
                     "Read,"
                     "mcp__thread-keeper__lesson_list,"
@@ -4598,6 +4604,7 @@ def apply_evolve(evolve_id: int) -> str:
                 visible=False,
                 capture_output=True,
                 slim=True,
+                required_tools=("evolve_mark_applied", "evolve_review", "broadcast"),
                 extra_allowed_tools=(
                     "Bash,Edit,Write,Read,Glob,Grep,"
                     "mcp__thread-keeper__evolve_mark_applied,"
