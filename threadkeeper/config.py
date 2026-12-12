@@ -791,6 +791,7 @@ _EXTRA_THREADKEEPER_ENV_KEYS = {
     "THREADKEEPER_ENV_FILE",
     "THREADKEEPER_EXTRA_SKILLS_DIRS",
     "THREADKEEPER_FORCE_CID",
+    "THREADKEEPER_ISOLATED_DB",
     "THREADKEEPER_MEMORY_ACCESS",
     "THREADKEEPER_MEMORY_TOKEN",
     "THREADKEEPER_MEMORY_NAMESPACE",
@@ -1212,6 +1213,8 @@ def reload_settings(env: Optional[dict] = None,
     reloaded (hot-swapping the embedding backend in a live process is unsafe).
     """
     global settings
+    changed_env_keys = set(remove or ()) | set(env or ())
+    previous_env = {key: os.environ.get(key) for key in changed_env_keys}
     if remove:
         for k in remove:
             os.environ.pop(k, None)
@@ -1226,7 +1229,18 @@ def reload_settings(env: Optional[dict] = None,
         for const, field in _RELOAD_PRESERVABLE_FIELDS.items()
         if const in (preserve or set())
     }
-    settings = refreshed.model_copy(update=preserved) if preserved else refreshed
+    candidate = refreshed.model_copy(update=preserved) if preserved else refreshed
+    from .source_guard import guard_shared_database
+    try:
+        guard_shared_database(candidate.db, __file__, _ENV_FILE)
+    except RuntimeError:
+        for key, value in previous_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        raise
+    settings = candidate
     _warn_unknown_threadkeeper_env_keys()
     new = _derive_constants(settings)
 
@@ -1302,6 +1316,12 @@ BACKGROUND_DAEMONS_ALLOWED: bool = (
 
 # ── DB-path setup + legacy migration ─────────────────────────────────────────
 
+from .source_guard import SourceCheckoutError, guard_shared_database
+
+try:
+    guard_shared_database(DB_PATH, __file__, _ENV_FILE)
+except SourceCheckoutError as error:
+    raise SystemExit(str(error)) from None
 DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 _harden_current_storage()
 

@@ -68,6 +68,9 @@ def _empty_snapshot() -> dict[str, Any]:
 def _read_existing_db() -> Iterator[sqlite3.Connection | None]:
     """Open an existing database read-only without invoking bootstrap code."""
     path = Path(DB_PATH)
+    from .source_guard import guard_shared_database
+
+    guard_shared_database(path, __file__)
     if not path.is_file():
         yield None
         return

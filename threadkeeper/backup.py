@@ -36,11 +36,15 @@ class RestoreResult:
 def _default_db_path() -> Path:
     from .config import DB_PATH
 
-    return DB_PATH
+    return _expand(DB_PATH)
 
 
 def _expand(path: str | os.PathLike[str]) -> Path:
-    return Path(path).expanduser()
+    from .source_guard import guard_shared_database
+
+    expanded = Path(path).expanduser()
+    guard_shared_database(expanded, __file__)
+    return expanded
 
 
 def _ro_uri(path: Path) -> str:
@@ -320,6 +324,8 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from .source_guard import SourceCheckoutError
+
     parser = _build_parser()
     args = parser.parse_args(argv)
     started = time.time()
@@ -359,7 +365,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"elapsed_s={elapsed:.2f}"
             )
             return 0
-    except BackupError as exc:
+    except (BackupError, SourceCheckoutError) as exc:
         print(f"ERR {exc}", file=sys.stderr)
         return 1
     parser.error(f"unknown command: {args.command}")

@@ -129,7 +129,11 @@ def _sqlcipher_driver() -> Any:
 
 
 def _path(path: str | os.PathLike[str]) -> Path:
-    return Path(path).expanduser()
+    from .source_guard import guard_shared_database
+
+    expanded = Path(path).expanduser()
+    guard_shared_database(expanded, __file__)
+    return expanded
 
 
 def _keyring_account(path: Path, *, pending: bool = False) -> str:
@@ -693,6 +697,8 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from .source_guard import SourceCheckoutError
+
     args = _parser().parse_args(argv)
     try:
         if args.command == "init":
@@ -731,7 +737,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"integrity={result.integrity}"
             )
         return 0
-    except StorageError as exc:
+    except (StorageError, SourceCheckoutError) as exc:
         print(f"ERR {exc}")
         return 1
 

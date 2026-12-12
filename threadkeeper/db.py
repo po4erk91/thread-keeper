@@ -1807,7 +1807,8 @@ def _guard_managed_checkout_live_db() -> None:
     if package_root == managed_checkout:
         raise RuntimeError(
             "managed evolve checkout cannot open the live ThreadKeeper DB; "
-            "set THREADKEEPER_DB to an isolated task database or use the "
+            "set THREADKEEPER_DB to an isolated task database and "
+            "THREADKEEPER_ISOLATED_DB=1, or use the "
             "configured ThreadKeeper MCP server"
         )
 
@@ -2041,6 +2042,8 @@ def bootstrap_db(force: bool = False) -> None:
     """
     global _BOOTSTRAPPED
     _guard_managed_checkout_live_db()
+    from .source_guard import guard_shared_database
+    guard_shared_database(DB_PATH, __file__, _ENV_FILE)
     if _BOOTSTRAPPED and not force:
         return
     with _BOOTSTRAP_LOCK:

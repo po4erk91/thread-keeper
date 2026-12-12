@@ -668,6 +668,10 @@ def finish_task_from_path(db_path: str, task_id: str) -> None:
         return
     try:
         import sqlite3
+        from pathlib import Path
+        from .source_guard import guard_shared_database
+
+        guard_shared_database(Path(db_path), __file__)
         conn = sqlite3.connect(db_path, timeout=5)
         conn.row_factory = sqlite3.Row
         try:

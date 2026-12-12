@@ -142,8 +142,7 @@ bounded evidence windows, annotations, and dual-era protocol tests. No new
 research-specific issue was warranted. The log-read bound in #512 is complete
 in v0.30.10; task-content scope and the other linked follow-ups remain open.
 
-Three older roadmap items gained implementation issues. Shared public research
-is now delivered; the other two remain open:
+Three older roadmap items gained implementation issues:
 
 - **Completed in v0.31.0: reuse public research within one Curator pass
   ([#532](https://github.com/po4erk91/thread-keeper/issues/532)).** Every
@@ -155,11 +154,9 @@ is now delivered; the other two remain open:
   lesson lookups retain database connections until garbage collection. Close
   owned connections on success, early returns, and errors while preserving
   consultation counts and authorized maintenance-read neutrality.
-- **Protect shared memory during branch development
-  ([#534](https://github.com/po4erk91/thread-keeper/issues/534)).** The current
-  database guard rejects only the managed checkout layout. Extend the boundary
-  to unmerged and locally modified ordinary and task worktrees, while keeping
-  isolated development databases and supported installations usable.
+- **Completed in v0.31.2: protect shared memory during branch development
+  ([#534](https://github.com/po4erk91/thread-keeper/issues/534)).** Unmerged and
+  modified checkouts must use explicitly isolated development data.
 
 All 21 focused regressions and three disposable probes passed. Two synthetic
 Curator batches dispatched the same public brief; worker creation was
@@ -843,15 +840,7 @@ disposable database with background daemons disabled.
 
 ## 2026-10-27 reviewer audit
 
-- **Protect shared memory during branch development ([#534](https://github.com/po4erk91/thread-keeper/issues/534)).** The database guard
-  currently rejects only the managed `evolve-repo` layout. Ordinary and
-  task worktrees can still reach the shared store and run forward schema
-  migrations, leaving installed clients unable to start. Extend the guard to
-  unmerged and locally modified source checkouts before any database or file
-  mutation. Require an explicit disposable database for development, including
-  when a caller explicitly names or aliases the live store. Keep released
-  packages and the documented merged editable-install path working. Cover all
-  connection entry points with disposable repository and database tests.
+- **Protect shared memory during branch development ([#534](https://github.com/po4erk91/thread-keeper/issues/534)).** ✅ DONE. Unmerged or modified source checkouts require an explicitly isolated disposable database before startup or maintenance can touch shared storage. Merged editable checkouts and installed releases remain supported.
 - **Unavailable skill routing
   ([#538](https://github.com/po4erk91/thread-keeper/issues/538), remaining work
   after [#373](https://github.com/po4erk91/thread-keeper/issues/373)).**

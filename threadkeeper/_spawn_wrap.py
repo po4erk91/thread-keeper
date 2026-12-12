@@ -247,13 +247,14 @@ def _record(db_path: str, task_id: str, rc: int, usage_text: str = "") -> None:
     usage = parse_usage(usage_text)
     ended_at = int(time.time())
     try:
+        package_root = str(Path(__file__).resolve().parents[1])
+        if package_root not in sys.path:
+            sys.path.insert(0, package_root)
+        from threadkeeper.source_guard import guard_shared_database
+
+        guard_shared_database(Path(db_path), __file__)
         if os.environ.get("THREADKEEPER_STORAGE_PROFILE", "sqlite").lower() == "sqlcipher":
-            # This wrapper normally avoids importing threadkeeper altogether.
-            # The encrypted profile is the exception: SQLCipher must retrieve
-            # the key from the OS secret store, never from this process argv.
-            package_root = str(Path(__file__).resolve().parents[1])
-            if package_root not in sys.path:
-                sys.path.insert(0, package_root)
+            # SQLCipher retrieves its key from the OS secret store.
             from threadkeeper.storage import connect
 
             conn = connect(db_path, profile="sqlcipher", create=False, timeout=30)
