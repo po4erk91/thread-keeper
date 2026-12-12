@@ -7,6 +7,12 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.30.17 — 2026-12-12
+
+### Fixed
+
+- Let approved workers continue after a timeout with their original access and pending handoff, while refusing recovery when the saved authority cannot be verified.
+
 ## v0.30.16 — 2026-12-11
 
 ### Fixed

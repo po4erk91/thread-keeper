@@ -71,6 +71,7 @@ _PERMISSION_MODES = frozenset({
 # This object is intentionally private and never accepted by an MCP tool.  The
 # Evolve-only launchers below are the only code paths that hold it.
 _EVOLVE_BYPASS_CAPABILITY = object()
+_RETRY_CAPABILITY = object()
 _CURATOR_CAPABILITY_ENV = frozenset({
     "THREADKEEPER_CURATOR_PASS_ID",
     "THREADKEEPER_CURATOR_SNAPSHOT_DIR",
@@ -858,7 +859,9 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
                 _curator_launch: object | None = None,
                 memory_access: str = "read_only",
                 _memory_capability: object | None = None,
-                _audit_base_branch: str = "") -> str:
+                _audit_base_branch: str = "",
+                _retry_policy: dict | None = None,
+                _retry_capability: object | None = None) -> str:
     """Launch a NEW claude session in parallel — your primary parallelism primitive.
 
     REACH FOR THIS WHEN:
@@ -908,6 +911,8 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
     prompt = prompt.strip()
     if not prompt:
         return "ERR empty_prompt"
+    if _retry_policy is not None and _retry_capability is not _RETRY_CAPABILITY:
+        return "ERR invalid_retry_capability"
     # A loop child without an explicit cwd must not inherit this process's cwd:
     # the daemon host keeps the directory of whichever session started it, so
     # the child would run (workspace-write, with that project's agent
@@ -1044,7 +1049,7 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
         return "ERR invalid_memory_access"
     trusted_memory = _memory_capability is TRUSTED_LAUNCH or (
         curator_launch is not None and curator_launch.role == "curator"
-    )
+    ) or (_retry_policy is not None and _retry_capability is _RETRY_CAPABILITY)
     if memory_access == "write" and (not trusted_memory or parent_memory.child):
         return "ERR memory_write_requires_trusted_launcher"
     if parent_memory.child and parent_memory.access == "read_only" and memory_access == "propose":
@@ -1062,10 +1067,16 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
         parent_memory.namespace if parent_memory.child
         else ("*" if memory_access == "write" else launch_namespace or "")
     )
+    if _retry_policy is not None:
+        memory_namespace = _retry_policy["namespace"]
     # Foreground/user are never child provenance, even for trusted launchers.
     write_origin = (
         write_origin if write_origin not in {"foreground", "user", ""}
         else "spawned"
+    )
+    grant_origin = (
+        _retry_policy["origin"] if _retry_policy is not None
+        else write_origin if trusted_memory else "spawned"
     )
     child_env = {
         **{
@@ -1111,6 +1122,12 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
             return "ERR research_restriction_missing_handoff_tool"
         child_env[TOOL_PROFILE_ENV] = "full"
         child_env[TOOL_PARENT_ALLOWLIST_ENV] = ",".join(sorted(research_mcp_tools))
+    if _retry_policy is not None:
+        from ..tool_profiles import TOOL_PROFILE_ENV
+        allowed_names = set(filter(None, _retry_policy["profile"][TOOL_PARENT_ALLOWLIST_ENV].split(",")))
+        if not allowed_names <= set(active_tool_names()):
+            return "ERR retry_tool_profile_unavailable"
+        child_env.update(_retry_policy["profile"])
     for trace_env in (TRACEPARENT_ENV, TRACESTATE_ENV, BAGGAGE_ENV):
         child_env.pop(trace_env, None)
     child_trace = new_child_trace(
@@ -1198,6 +1215,13 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
                     "reason=restricted_mode_unavailable")
         permission_mode = "dontAsk"
         native_tools_override = research_policy[0]
+    if _retry_policy is not None:
+        saved_native = _retry_policy["native_tools"]
+        if research_policy and (saved_native is None or not set(saved_native) <= set(research_policy[0])):
+            return "ERR retry_research_policy_inconsistent"
+        if research_policy and not set(filter(None, child_env[TOOL_PARENT_ALLOWLIST_ENV].split(","))) <= research_policy[1]:
+            return "ERR retry_research_policy_inconsistent"
+        native_tools_override = tuple(saved_native) if saved_native is not None else None
     chosen_model = model or _sc.resolve_model(chosen_cli, role or "")
     chosen_effort = effort or _sc.resolve_effort(chosen_cli, role or "")
     if chosen_cli == "claude" and not bin_:
@@ -1226,6 +1250,8 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
         child_allowed_tools = list(research_policy[0]) + [
             _THREAD_KEEPER_TOOL_PREFIX + name for name in sorted(research_policy[1])
         ]
+    if _retry_policy is not None:
+        child_allowed_tools = list(_retry_policy["allowed_tools"])
     if chosen_cli != "claude":
         from ..adapters import get_adapter
         _ad = get_adapter(chosen_cli)
@@ -1298,6 +1324,10 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
                 # the user configured; refuse instead of widening it.
                 return "ERR slim_mcp_config_failed"
             cmd += ["--mcp-config", str(slim_cfg), "--strict-mcp-config"]
+    from ..launch_policy import adapter_restrictions
+    adapter_digest = adapter_restrictions(chosen_cli, slim_cfg, cmd)
+    if _retry_policy is not None and adapter_digest != _retry_policy["adapter_digest"]:
+        return "ERR retry_adapter_policy_changed"
     log_path: Optional[Path] = None
     try:
         task_log_dir = ensure_task_spool_dir(TASK_LOG_DIR)
@@ -1332,6 +1362,9 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
     # the writer lock: git, spool files, and Popen run between two short
     # transactions, and a launch that never happens deletes its reservation.
     def _reserve(conn: sqlite3.Connection) -> str:
+        from ..launch_policy import record_launch_policy, retry_policy
+        if _retry_policy is not None and retry_policy(conn, retry_of) != _retry_policy:
+            return "retry_policy_changed"
         ok, reason = check_budget(conn, _new_kb)
         if not ok:
             return reason
@@ -1366,7 +1399,25 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
             "(child_cid,task_id,token_hash,access,namespace,origin,created_at) "
             "VALUES (?,?,?,?,?,?,?)",
             (child_cid, task_id, token_digest(memory_token), memory_access,
-             memory_namespace, write_origin if trusted_memory else "spawned", now_t),
+             memory_namespace, grant_origin, now_t),
+        )
+        if _retry_policy is not None:
+            old_cid = _retry_policy["task"]["spawned_cid"]
+            if _retry_policy["handoff"]:
+                conn.execute(
+                    "UPDATE evolve_research_handoffs SET owner_cid=? WHERE pass_id=? AND owner_cid=? AND status='pending'",
+                    (child_cid, _retry_policy["handoff"], old_cid),
+                )
+            conn.execute("DELETE FROM child_memory_grants WHERE child_cid=?", (old_cid,))
+        from ..tool_profiles import TOOL_PROFILE_ENV
+        record_launch_policy(
+            conn, task_id, child_cid, access=memory_access, namespace=memory_namespace,
+            origin=grant_origin,
+            allowed_tools=child_allowed_tools, native_tools=native_tools_override,
+            profile={key: child_env[key] for key in (TOOL_PROFILE_ENV, TOOL_PARENT_ALLOWLIST_ENV)},
+            assignment_prompt=_retry_policy["assignment_prompt"] if _retry_policy is not None else None,
+            curator_launch=curator_launch,
+            adapter_digest=adapter_digest,
         )
         if curator_launch is not None:
             from ..curator import _record_curator_child_launch
@@ -1376,11 +1427,21 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
         return ""
 
     def _release(reason: str) -> str:
+        def release_reservation(conn: sqlite3.Connection) -> None:
+            conn.execute("DELETE FROM child_memory_grants WHERE task_id=?", (task_id,))
+            conn.execute("DELETE FROM child_launch_policies WHERE task_id=?", (task_id,))
+            if _retry_policy is not None:
+                if _retry_policy["handoff"]:
+                    conn.execute(
+                        "UPDATE evolve_research_handoffs SET status='failed', failure='retry_launch_failed', completed_at=? "
+                        "WHERE pass_id=? AND owner_cid=? AND status='pending'",
+                        (int(time.time()), _retry_policy["handoff"], child_cid),
+                    )
+            conn.execute("DELETE FROM tasks WHERE id=?", (task_id,))
+
         try:
-            run_write(
-                "spawn_release",
-                lambda c: c.execute("DELETE FROM tasks WHERE id=?", (task_id,)),
-            )
+            with issuing_grant():
+                run_write("spawn_release", release_reservation)
         except sqlite3.Error:
             # The unlaunched row keeps pid=0, so the budget sweep reaps it
             # after SPAWN_VISIBLE_TTL_S instead of pinning capacity forever.
@@ -1599,14 +1660,17 @@ exit $rc
         raise
 
     def _record_launch(conn: sqlite3.Connection) -> None:
+        from ..launch_policy import record_launch_cwd
         conn.execute(
             "UPDATE tasks SET pid=?, cwd=? WHERE id=?", (proc_pid, cwd, task_id),
         )
+        record_launch_cwd(conn, task_id, cwd)
         _emit(conn, "spawn", target=task_id, summary=prompt[:140])
 
     pid_note = ""
     try:
-        run_write("spawn_record", _record_launch)
+        with issuing_grant():
+            run_write("spawn_record", _record_launch)
     except sqlite3.Error as e:
         # The child is already running under its committed reservation, so
         # this is not a failed launch: a caller that retried would start a

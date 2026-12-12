@@ -509,6 +509,11 @@ CREATE TABLE IF NOT EXISTS child_memory_grants (
     origin TEXT NOT NULL,
     created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS child_launch_policies (
+    task_id TEXT PRIMARY KEY,
+    child_cid TEXT NOT NULL,
+    payload TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS memory_proposals (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     child_cid TEXT NOT NULL,
@@ -783,6 +788,12 @@ CREATE TABLE IF NOT EXISTS tasks (
     trace_queue_wait_ms INTEGER,
     trace_exported_at INTEGER
 );
+
+CREATE TRIGGER IF NOT EXISTS task_launch_authority_cleanup
+AFTER DELETE ON tasks BEGIN
+    DELETE FROM child_launch_policies WHERE task_id=OLD.id;
+    DELETE FROM child_memory_grants WHERE task_id=OLD.id;
+END;
 
 -- Independent of tasks: history pruning must not erase cleanup ownership.
 CREATE TABLE IF NOT EXISTS task_worktrees (
