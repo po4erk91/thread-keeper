@@ -780,13 +780,11 @@ No external research digest was available.
   Add ownership-aware retention and dry-run size reporting, keep active tasks
   and unpublished or dirty work recoverable, and remove eligible checkouts
   through Git so its worktree records and temporary branches stay consistent.
-- **Reuse fixed public research within one Curator pass ([#532](https://github.com/po4erk91/thread-keeper/issues/532), follow-up to [#355](https://github.com/po4erk91/thread-keeper/issues/355)).** The privacy fix is complete:
-  researchers receive only two fixed public queries. Every skill-containing
-  batch still launches that same search independently. Gather one verified
-  digest per pass, authorize each evaluator's use separately, and share a
-  bounded retry budget. Keep the existing privacy boundary, evidence checks,
-  and non-mutating fallback. This complements the local manifest slices in
-  #413; it does not replace per-batch evaluation or verification.
+- **Completed in v0.31.0: reuse fixed public research within one Curator pass
+  ([#532](https://github.com/po4erk91/thread-keeper/issues/532), follow-up to
+  [#355](https://github.com/po4erk91/thread-keeper/issues/355)).** Skill batches
+  share one verified public digest and one retry budget. Each evaluation remains
+  bound to its own batch, and unavailable evidence keeps the review advisory.
 - **Close lesson-read connections promptly ([#533](https://github.com/po4erk91/thread-keeper/issues/533), remaining cleanup after [#293](https://github.com/po4erk91/thread-keeper/issues/293)).** Large lesson
   reviews leave one connection per read open until garbage collection. Give
   `lesson_get` and `lesson_list` explicit connection ownership on success,

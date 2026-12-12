@@ -3775,3 +3775,230 @@ def test_idle_tick_after_a_real_outcome_waits_a_whole_interval(
     pkg = _bootstrap(tmp_path, monkeypatch, interval=str(week))
 
     assert pkg["curator"]._idle_wait_s("unchanged_inventory") == week
+
+
+def _multi_batch_research_pass(tmp_path, monkeypatch):
+    pkg = _bootstrap(tmp_path, monkeypatch, min_lessons="1", destructive="1",
+                     web_research="1", max_concurrent="8")
+    for index in range(3):
+        _add_skill(pkg, f"research-skill-{index}")
+    monkeypatch.setattr(pkg["curator"], "CURATOR_BATCH_MAX_ENTRIES", 1)
+    import threadkeeper.tools.spawn as spawn_mod
+    captured = []
+    monkeypatch.setattr(
+        spawn_mod, "_spawn_impl",
+        lambda **kw: captured.append(kw) or f"ok task=tk_shared{len(captured)} pid=0",
+    )
+    return pkg, captured
+
+
+def test_multiple_skill_batches_share_research_after_resume(tmp_path, monkeypatch):
+    pkg, captured = _multi_batch_research_pass(tmp_path, monkeypatch)
+    curator = pkg["curator"]
+    conn = pkg["db"].get_db()
+    curator.run_curator_pass(force=True)
+    rows = conn.execute("SELECT * FROM curator_batches ORDER BY batch_index").fetchall()
+    assert len(rows) >= 3
+    assert len([item for item in captured if item["role"] == "curator_researcher"]) == 1
+    curator.run_curator_pass(force=True)
+    assert len(captured) == 1
+    _finish_research(pkg)
+    curator.run_curator_pass(force=True)
+    evaluators = [item for item in captured if item["role"] == "curator"]
+    assert len(evaluators) == len(rows)
+    for row, evaluator in zip(rows, evaluators):
+        assert 'CURATOR_RESEARCH_COMPLETE' in evaluator['prompt']
+        assert f'"batch_index": {row["batch_index"]}' in evaluator['prompt']
+    assert len([item for item in captured if item["role"] == "curator_researcher"]) == 1
+
+
+def test_shared_research_has_one_retry_budget(tmp_path, monkeypatch):
+    pkg, captured = _multi_batch_research_pass(tmp_path, monkeypatch)
+    curator = pkg["curator"]
+    for _ in range(curator.CURATOR_BATCH_MAX_ATTEMPTS):
+        curator.run_curator_pass(force=True)
+        _finish_research(pkg, write=False)
+    curator.run_curator_pass(force=True)
+    researchers = [item for item in captured if item["role"] == "curator_researcher"]
+    evaluators = [item for item in captured if item["role"] == "curator"]
+    assert len(researchers) == curator.CURATOR_BATCH_MAX_ATTEMPTS
+    assert len(evaluators) >= 3
+    assert all("RESEARCH UNAVAILABLE" in item["prompt"] for item in evaluators)
+    assert all("ADVISORY MODE" in item["prompt"] for item in evaluators)
+
+
+@pytest.mark.parametrize("damage", ["missing", "changed", "wrong_pass", "missing_provenance", "missing_batch_grant"])
+def test_shared_research_and_batch_grant_fail_closed(tmp_path, monkeypatch, damage):
+    pkg, captured = _multi_batch_research_pass(tmp_path, monkeypatch)
+    curator = pkg["curator"]
+    conn = pkg["db"].get_db()
+    curator.run_curator_pass(force=True)
+    _finish_research(pkg)
+    pass_row = conn.execute("SELECT * FROM curator_passes").fetchone()
+    pass_id, total = pass_row["pass_id"], pass_row["expected_batches"]
+    curator._refresh_research_phase(conn, pass_id, total, int(time.time()))
+    owner = curator._shared_research_row(conn, pass_id)
+    assert owner["research_state"] == "complete"
+    auth = curator.curator_research_authorization(conn, pass_id, owner["batch_index"], total)
+    target = pkg["reports_dir"] / auth["research_name"]
+    if damage == "missing":
+        target.unlink()
+    elif damage == "changed":
+        target.write_text(target.read_text().replace("evidence", "altered"))
+    elif damage == "wrong_pass":
+        data = json.loads(target.read_text())
+        data["pass_id"] = "other-pass"
+        target.write_text(json.dumps(data))
+    elif damage == "missing_provenance":
+        conn.execute("DELETE FROM events WHERE kind=?", (curator.CURATOR_RESEARCH_PROVENANCE_KIND,))
+    else:
+        second = conn.execute("SELECT * FROM curator_batches ORDER BY batch_index LIMIT 1 OFFSET 1").fetchone()
+        auth2 = curator.curator_research_authorization(conn, pass_id, second["batch_index"], total)
+        conn.execute("DELETE FROM events WHERE kind=? AND summary=?", (
+            curator.CURATOR_RESEARCH_AUTHORIZATION_KIND,
+            json.dumps(auth2, sort_keys=True, separators=(",", ":")),
+        ))
+    conn.commit()
+    curator.run_curator_pass(force=True)
+    evaluators = [item for item in captured if item["role"] == "curator"]
+    assert len(evaluators) >= 3
+    advisory = [item for item in evaluators if "ADVISORY MODE" in item["prompt"]]
+    assert len(advisory) == (1 if damage == "missing_batch_grant" else len(evaluators))
+    assert len([item for item in captured if item["role"] == "curator_researcher"]) == 1
+
+
+def test_shared_research_survives_process_restart(tmp_path, monkeypatch):
+    import subprocess
+
+    pkg, captured = _multi_batch_research_pass(tmp_path, monkeypatch)
+    curator = pkg["curator"]
+    curator.run_curator_pass(force=True)
+    _finish_research(pkg)
+    script = '''
+import json
+from threadkeeper import curator
+calls = []
+def fake_spawn(*args, **kwargs):
+    calls.append(kwargs["role"])
+    return f"ok task=tk_restart{len(calls)} pid=0"
+curator._spawn_batch_child = fake_spawn
+curator.run_curator_pass(force=True)
+print(json.dumps(calls))
+'''
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=60,
+        env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])},
+    )
+    assert result.returncode == 0, result.stderr
+    calls = json.loads(result.stdout.strip().splitlines()[-1])
+    assert len(calls) >= 3
+    assert set(calls) == {"curator"}, result.stderr
+    assert len(captured) == 1
+
+
+def test_concurrent_advancement_starts_only_one_shared_researcher(tmp_path, monkeypatch):
+    import threading
+
+    pkg, captured = _multi_batch_research_pass(tmp_path, monkeypatch)
+    curator = pkg["curator"]
+    entered, release = threading.Event(), threading.Event()
+    import threadkeeper.tools.spawn as spawn_mod
+
+    def blocked_spawn(**kwargs):
+        captured.append(kwargs)
+        entered.set()
+        assert release.wait(10)
+        return "ok task=tk_shared_concurrent pid=0"
+
+    monkeypatch.setattr(spawn_mod, "_spawn_impl", blocked_spawn)
+    results = []
+    worker = threading.Thread(target=lambda: results.append(curator.run_curator_pass(force=True)))
+    worker.start()
+    try:
+        assert entered.wait(10)
+        competing = curator.run_curator_pass(force=True)
+        assert "single-flight" in competing
+    finally:
+        release.set()
+        worker.join(timeout=10)
+    assert not worker.is_alive()
+    assert len(results) == 1
+    assert len(captured) == 1
+    assert captured[0]["role"] == "curator_researcher"
+    _finish_research(pkg)
+    monkeypatch.setattr(spawn_mod, "_spawn_impl", lambda **kw: captured.append(kw) or f"ok task=tk_next{len(captured)} pid=0")
+    curator.run_curator_pass(force=True)
+    assert len([item for item in captured if item["role"] == "curator_researcher"]) == 1
+
+
+def test_lesson_batch_evaluates_while_shared_research_runs(tmp_path, monkeypatch):
+    pkg, captured = _multi_batch_research_pass(tmp_path, monkeypatch)
+    pkg["lessons"].append_lesson(title="independent lesson", body="body", source="shadow")
+    curator = pkg["curator"]
+    curator.run_curator_pass(force=True)
+    researchers = [item for item in captured if item["role"] == "curator_researcher"]
+    evaluators = [item for item in captured if item["role"] == "curator"]
+    assert len(researchers) == 1
+    assert len(evaluators) == 1
+    assert "NO WEB RESEARCH FOR THIS BATCH" in evaluators[0]["prompt"]
+    status = curator.curator_pass_status(pkg["db"].get_db())
+    assert status["shared_research"] == "running"
+    assert status["running"] == 1
+
+
+def test_restart_recovers_research_launched_before_batch_record(tmp_path, monkeypatch):
+    pkg, captured = _multi_batch_research_pass(tmp_path, monkeypatch)
+    curator, conn = pkg["curator"], pkg["db"].get_db()
+    curator.run_curator_pass(force=True)
+    _finish_research(pkg)
+    owner = curator._shared_research_row(conn, conn.execute("SELECT pass_id FROM curator_passes").fetchone()[0])
+    total = conn.execute("SELECT expected_batches FROM curator_passes").fetchone()[0]
+    launch = curator._new_curator_launch(
+        owner["pass_id"], None, owner["batch_index"], total,
+        role="curator_researcher", write_origin="curator_research", phase="research",
+    )
+    conn.execute("UPDATE tasks SET spawned_cid=?, role=?, write_origin=? WHERE id=?", (
+        _FAKE_CID, "curator_researcher", "curator_research", owner["research_task_id"],
+    ))
+    curator._record_curator_child_launch(conn, launch, owner["research_task_id"], _FAKE_CID)
+    conn.execute("UPDATE curator_batches SET research_state='pending', research_task_id=NULL, "
+                 "research_attempts=0 WHERE pass_id=? AND batch_index=?",
+                 (owner["pass_id"], owner["batch_index"]))
+    conn.commit()
+    curator.run_curator_pass(force=True)
+    assert len([item for item in captured if item["role"] == "curator_researcher"]) == 1
+    assert len([item for item in captured if item["role"] == "curator"]) >= 3
+
+
+def test_failed_launch_recovery_does_not_repeat_an_old_task(tmp_path, monkeypatch):
+    pkg, captured = _multi_batch_research_pass(tmp_path, monkeypatch)
+    curator, conn = pkg["curator"], pkg["db"].get_db()
+    curator.run_curator_pass(force=True)
+    _finish_research(pkg, write=False)
+    owner = curator._shared_research_row(conn, conn.execute("SELECT pass_id FROM curator_passes").fetchone()[0])
+    total = conn.execute("SELECT expected_batches FROM curator_passes").fetchone()[0]
+    launch = curator._new_curator_launch(
+        owner["pass_id"], None, owner["batch_index"], total,
+        role="curator_researcher", write_origin="curator_research", phase="research",
+    )
+    conn.execute("UPDATE tasks SET spawned_cid=?, role=?, write_origin=? WHERE id=?", (
+        _FAKE_CID, "curator_researcher", "curator_research", owner["research_task_id"],
+    ))
+    curator._record_curator_child_launch(conn, launch, owner["research_task_id"], _FAKE_CID)
+    conn.commit()
+    curator._refresh_research_phase(conn, owner["pass_id"], total, int(time.time()))
+    curator._mark_batch_refused(
+        conn, owner["pass_id"], owner["batch_index"], "spawn failed",
+        counts_attempt=True, now=int(time.time()), phase="research",
+    )
+    curator.run_curator_pass(force=True)
+    owner = curator._shared_research_row(conn, owner["pass_id"])
+    assert owner["research_attempts"] == 3
+    assert len([item for item in captured if item["role"] == "curator_researcher"]) == 2
+
+
+def test_curator_review_status_shows_shared_research(tmp_path, monkeypatch):
+    pkg, _ = _multi_batch_research_pass(tmp_path, monkeypatch)
+    pkg["curator"].run_curator_pass(force=True)
+    from threadkeeper.tools.curator import curator_review_status
+    assert "shared_research=running" in curator_review_status()

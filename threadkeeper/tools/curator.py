@@ -227,6 +227,7 @@ def curator_review_status() -> str:
         f"failed={batch_state['failed']} "
         f"complete={batch_state['complete']} "
         f"unapplied={batch_state['unapplied']} "
+        f"shared_research={batch_state['shared_research']} "
         f"endorsed={int(bool(batch_state['endorsed']))}"
     )
     try:
