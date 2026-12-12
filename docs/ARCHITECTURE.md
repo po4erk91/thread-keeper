@@ -220,6 +220,19 @@ runtime is fully on the package.
 
 ## Storage layers
 
+Source checkouts must prove they are clean and that HEAD is an ancestor of the
+locally recorded `origin/main` before using shared storage. With unmerged,
+modified, or unverifiable source, set both `THREADKEEPER_DB` to a disposable
+path and `THREADKEEPER_ISOLATED_DB=1`. The guard runs before config import can
+create directories, harden permissions, or migrate legacy data, and again at
+connection and maintenance entry points. It compares resolved paths and file
+identity against the default and configured `.env` targets. The isolation flag
+is a user's declaration for paths whose shared status is not recorded there;
+it cannot detect a shared path configured only in another process. Installed
+packages and clean merged editable checkouts continue to work. A managed Evolve
+checkout still cannot open its co-located database.
+
+
 ### Spawned-child memory capabilities
 
 Schema v6 adds `child_memory_grants` and `memory_proposals` without rewriting

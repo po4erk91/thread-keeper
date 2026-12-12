@@ -7,6 +7,12 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.31.2 — 2026-12-12
+
+### Fixed
+
+- Protect shared memory from unmerged or modified source checkouts before startup or maintenance can change it. Development runs must explicitly select isolated test data.
+
 ## v0.31.1 — 2026-12-12
 
 ### Fixed

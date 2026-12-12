@@ -201,6 +201,9 @@ def _summarize(verdict: str, slots: dict, criteria: dict) -> str:
 
 def _ro_connect(db_path: str | Path) -> sqlite3.Connection:
     """Open the live DB strictly read-only (never mutate production data)."""
+    from .source_guard import guard_shared_database
+
+    guard_shared_database(Path(db_path), __file__)
     uri = f"file:{Path(db_path)}?mode=ro"
     conn = sqlite3.connect(uri, uri=True)
     conn.row_factory = sqlite3.Row

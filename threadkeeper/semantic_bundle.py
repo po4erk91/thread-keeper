@@ -166,11 +166,20 @@ def _select_rows(conn: sqlite3.Connection, table: str, order_by: str) -> list[di
     return [_row_dict(row, columns) for row in cursor.fetchall()]
 
 
+def _guard_connection(conn: sqlite3.Connection) -> None:
+    from .source_guard import guard_shared_database
+
+    for _index, _name, path in conn.execute("PRAGMA database_list"):
+        if path:
+            guard_shared_database(Path(path), __file__)
+
+
 @contextmanager
 def _source_connection(
     source: sqlite3.Connection | str | os.PathLike[str] | None,
 ) -> Iterator[sqlite3.Connection]:
     if isinstance(source, sqlite3.Connection):
+        _guard_connection(source)
         yield source
         return
     if source is None:
@@ -184,6 +193,8 @@ def _source_connection(
                 conn.rollback()
         return
     source_path = Path(source).expanduser()
+    from .source_guard import guard_shared_database
+    guard_shared_database(source_path, __file__)
     if not source_path.is_file():
         raise SemanticBundleError(f"source database does not exist: {source_path}")
     conn = sqlite3.connect(f"file:{source_path.resolve()}?mode=ro", uri=True)
@@ -202,6 +213,7 @@ def _destination_connection(
     destination: sqlite3.Connection | str | os.PathLike[str] | None,
 ) -> Iterator[sqlite3.Connection]:
     if isinstance(destination, sqlite3.Connection):
+        _guard_connection(destination)
         yield destination
         return
     if destination is None:
@@ -214,6 +226,8 @@ def _destination_connection(
             conn.close()
         return
     destination_path = Path(destination).expanduser()
+    from .source_guard import guard_shared_database
+    guard_shared_database(destination_path, __file__)
     if not destination_path.is_file():
         raise SemanticBundleError(
             f"destination database does not exist: {destination_path}; initialize it first"
@@ -1089,6 +1103,8 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from .source_guard import SourceCheckoutError
+
     args = _build_parser().parse_args(argv)
     try:
         if args.command == "export":
@@ -1118,7 +1134,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(_canonical_json(report.as_dict()))
         return 0
-    except SemanticBundleError as exc:
+    except (SemanticBundleError, SourceCheckoutError) as exc:
         print(f"ERR {exc}", file=sys.stderr)
         return 1
 

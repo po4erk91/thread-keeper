@@ -177,6 +177,27 @@ cd ~/thread-keeper && python3 -m venv .venv
 .venv/bin/thread-keeper-setup
 ```
 
+Development branches and task worktrees must use a disposable database. For
+example, in the checkout run:
+
+```bash
+export THREADKEEPER_DB="$(mktemp -d)/db.sqlite"
+export THREADKEEPER_ISOLATED_DB=1
+.venv/bin/python -m threadkeeper.server
+```
+
+A clean checkout whose HEAD is in the locally known `origin/main` history may
+use the shared database, as may an installed release. The managed Evolve checkout
+cannot open its co-located database. If a launch is refused,
+fetch `origin`, check for tracked or untracked changes, or use the isolated
+settings above. The guard checks the default database and the paths configured
+in the standard and selected `.env` files, including symlinks and hard links.
+The isolation flag is a declaration that all other paths used by that process
+are disposable; do not set it for shared data configured only elsewhere, such
+as in an MCP client's environment. It is not a security boundary against a
+user who deliberately misidentifies a shared file. Configured MCP launches
+remain pinned to their selected installation.
+
 To preview without writing anything:
 
 ```bash
@@ -2075,6 +2096,7 @@ use it as the fallback on hosts that lack native deferred tool discovery.
 | `THREADKEEPER_TOOL_EXCLUDE` | "" | exact comma-separated tool names to remove from the selected profile; unknown or overlapping names fail closed |
 | `THREADKEEPER_CHILD_TOOL_PROFILE` | role default | spawned-child profile override; always intersected with the parent’s resolved tool surface |
 | `THREADKEEPER_DB` | `~/.threadkeeper/db.sqlite` | SQLite file |
+| `THREADKEEPER_ISOLATED_DB` | unset | Declare that non-shared database paths used by a development checkout are disposable (`1` or `true`) |
 | `THREADKEEPER_TASK_LOG_DIR` | `~/.threadkeeper/tasks` | owner-only task spool for spawn logs, stdin prompts, command scripts, and small runtime logs |
 | `THREADKEEPER_RETENTION_INTERVAL_S` | 0 (off) | SQLite retention/compaction daemon tick; 0 disables the daemon |
 | `THREADKEEPER_DIALOG_RETENTION_DAYS` | 0 | prune aged `dialog_messages` (their FTS entries follow via trigger) plus `dialog_vec` sidecars; 0 keeps forever |

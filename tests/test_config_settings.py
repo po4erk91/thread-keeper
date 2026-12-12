@@ -24,6 +24,8 @@ def _fresh_config(monkeypatch, env=None, env_file=None):
         monkeypatch.setenv("THREADKEEPER_ENV_FILE", env_file)
     for k, v in (env or {}).items():
         monkeypatch.setenv(k, v)
+    from threadkeeper import source_guard
+    monkeypatch.setattr(source_guard, "_verified_merged_checkout", lambda root: True)
     import threadkeeper.config as c
     return importlib.reload(c)
 

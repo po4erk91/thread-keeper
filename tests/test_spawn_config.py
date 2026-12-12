@@ -20,6 +20,8 @@ def _reset(monkeypatch, tmp_path, env=None, env_file=None):
     for k in list(os.environ):
         if k.startswith("THREADKEEPER_") or k in ("CLAUDE_SKILLS_DIR", "CLAUDE_PROJECTS_DIR"):
             monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("THREADKEEPER_DB", str(tmp_path / "test-db.sqlite"))
+    monkeypatch.setenv("THREADKEEPER_ISOLATED_DB", "1")
     monkeypatch.setenv("THREADKEEPER_ENV_FILE", env_file or str(tmp_path / "none.env"))
     monkeypatch.setenv("THREADKEEPER_MODEL_ROUTER_INTERVAL_S", "0")
     for k, v in (env or {}).items():

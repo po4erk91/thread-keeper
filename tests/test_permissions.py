@@ -45,6 +45,8 @@ def test_get_db_hardens_default_threadkeeper_storage(tmp_path, monkeypatch):
     for name in [m for m in list(sys.modules) if m.startswith("threadkeeper")]:
         del sys.modules[name]
 
+    from threadkeeper import source_guard
+    monkeypatch.setattr(source_guard, "_verified_merged_checkout", lambda root: True)
     from threadkeeper import config, db
 
     conn = db.get_db()
