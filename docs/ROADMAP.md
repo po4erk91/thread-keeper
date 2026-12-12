@@ -10,6 +10,32 @@ question. Below is the current work and the history behind it.
 
 ## 2026-12-12 reviewer audit
 
+**Keep status summaries accurate when worker details are limited
+([#552](https://github.com/po4erk91/thread-keeper/issues/552)).**
+
+People monitoring background work can see lower memory totals and an idle
+review loop just because its worker is outside the displayed rows. The status
+summary is calculated from the same limited list as the details. Count workers,
+sum cached memory, and determine each loop's activity independently of that
+display limit. Keep details bounded, show when some are omitted, and preserve
+the existing access limits and read-only behavior. Project access remains
+separate work in #513; the budget measurement fixes in #93 remain complete.
+
+A disposable probe with two running workers reported one worker and 200 MiB
+at a one-row limit, but two workers and 300 MiB with a larger limit. Curator
+changed from idle to running without any task change. With 51 workers, the
+default 50-row limit also hid the oldest Curator worker from its loop summary.
+An ended-worker control stayed excluded, and the reads changed no durable
+rows. These are synthetic cached values, not process-memory measurements; the
+probe launched no worker or external request.
+
+Verification: 499 focused Evolve, Curator, status, research-launch, authority,
+memory-evaluation, annotation, tracing, resource, and documentation checks
+passed, along with the paired status probe. One semantic smoke check was
+excluded; this does not establish hybrid retrieval quality or live model
+behavior. All checkout imports used temporary databases with background
+daemons disabled.
+
 **Keep local files out of Evolve's public research
 ([#545](https://github.com/po4erk91/thread-keeper/issues/545)).**
 
@@ -116,13 +142,14 @@ bounded evidence windows, annotations, and dual-era protocol tests. No new
 research-specific issue was warranted. The log-read bound in #512 is complete
 in v0.30.10; task-content scope and the other linked follow-ups remain open.
 
-Three older roadmap items also remain reproducible and now have open issues:
+Three older roadmap items gained implementation issues. Shared public research
+is now delivered; the other two remain open:
 
-- **Reuse public research within one Curator pass
+- **Completed in v0.31.0: reuse public research within one Curator pass
   ([#532](https://github.com/po4erk91/thread-keeper/issues/532)).** Every
-  skill-containing batch requests the same fixed public research. Gather one
-  verified digest per pass, retain each evaluator's own authorization, and
-  share a bounded retry budget without widening research access.
+  eligible skill batch now shares one verified public digest and one bounded
+  retry budget. Each evaluator keeps its own authorization, and unavailable
+  research keeps the review advisory.
 - **Release lesson-read connections promptly
   ([#533](https://github.com/po4erk91/thread-keeper/issues/533)).** Repeated
   lesson lookups retain database connections until garbage collection. Close
@@ -236,9 +263,9 @@ issue or dismiss it with the reason.
 
 The research leads remain covered by evidence-versus-answer evaluation and
 temporal cases (#71, #347), poisoning and full-store forgetting checks (#338,
-#371), and MCP annotations and read-purity tests (#67, #348). Existing open
-#502 and #503 cover the remaining recovery and proposal-erasure gaps. These
-leads do not justify duplicate issues.
+#371), and MCP annotations and read-purity tests (#67, #348). Approved worker
+recovery (#502) is complete in v0.30.17; proposal erasure (#503) remains open.
+These leads do not justify duplicate issues.
 
 Verification: three disposable probes reproduced the follow-up gaps, and 34
 existing focused report, retention, liveness, worktree, retry, memory-lifecycle,
@@ -357,7 +384,7 @@ A cross-path regression covers both retention policies, cleanup, and restart.
 
 ## 2026-12-06 reviewer audit
 
-**Completed on main, unreleased: bound failed promoted-suggestion attempts
+**Completed in v0.30.8: bound failed promoted-suggestion attempts
 ([#365 follow-up](https://github.com/po4erk91/thread-keeper/issues/365#issuecomment-7453256131)).**
 
 People keeping improvement ideas in the legacy queue no longer pay for the
@@ -411,15 +438,15 @@ findings and plans from those dates.
   require a registered task and stay inside its task spool. Unknown or invalid
   task IDs and unsafe file or directory links are refused without changing
   permissions. The project-access and log-memory follow-ups below remain open.
-- **Shared host settings, on main and unreleased.** The background host now
+- **Shared host settings, released in v0.30.8.** The background host now
   respects loop settings in the shared environment file even when the client
   that starts it has different values. One client's settings no longer replace
   the shared cadence for every session.
-- **Schedule after a restart, on main and unreleased.** The reviewer, Curator,
+- **Schedule after a restart, released in v0.30.8.** The reviewer, Curator,
   and probe now wait until their saved pass is due after a host restart. A check that
   finds work is not due no longer adds a whole interval to that wait. The
   safety-thread supervision follow-up below was completed in v0.30.8.
-- **Public text redaction, on main and unreleased.** The GitHub wrapper now
+- **Public text redaction, released in v0.30.8.** The GitHub wrapper now
   covers titles, body files, piped text, edits, reviews, and API text fields.
   The shell-startup gap in
   [#453](https://github.com/po4erk91/thread-keeper/issues/453) remains open:
@@ -616,7 +643,8 @@ The earlier behavioral-inference suggestion
 has its verified retention gap in #455; provider policy and inference-quality
 work remain covered by #74 and #339.
 
-**Capability follow-up ([#528](https://github.com/po4erk91/thread-keeper/issues/528))**
+**Capability follow-up (completed in v0.30.18,
+[#528](https://github.com/po4erk91/thread-keeper/issues/528))**
 
 Curator's phase tool sets and cold-host catalog were repaired in
 [PR #452](https://github.com/po4erk91/thread-keeper/pull/452). The follow-up
@@ -666,8 +694,8 @@ research retains its handoff check and separation from privileged writes.
   bodies. A report counts as complete only when its completion marker is on a
   separate final line; a marker inside unfinished prose cannot complete a batch
   or release a report for application. These fixes address the corresponding
-  Curator tool-set gaps recorded in the October audits; the dispatch validation
-  follow-up above remains open.
+  Curator tool-set gaps recorded in the October audits. The dispatch validation
+  follow-up above is complete in v0.30.18 (#528).
 - **Evidence for Curator skill changes is released in v0.27.0
   ([PR #443](https://github.com/po4erk91/thread-keeper/pull/443)).** When
   Caliper is configured, the verifier compares at least five task cases with
