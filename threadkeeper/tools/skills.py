@@ -2047,6 +2047,7 @@ def skill_list(include_archived: bool = False, include_fixtures: bool = False) -
     counts uses the user corrected right after, plus 'wrong' reports.
     """
     from ..skill_outcomes import contribution
+    from ..skill_audit import _external_skill_index, _source_for, source_recovery_action
 
     conn = get_db()
     _ensure_session(conn)
@@ -2062,6 +2063,8 @@ def skill_list(include_archived: bool = False, include_fixtures: bool = False) -
     if not rows:
         return "no_skills_tracked"
     now = int(time.time())
+    roots = _skill_roots()
+    external = _external_skill_index()
     out: list[str] = []
     for r in rows:
         if r["classification"] == "fixture" and not include_fixtures:
@@ -2098,15 +2101,18 @@ def skill_list(include_archived: bool = False, include_fixtures: bool = False) -
             else 0
         )
         value = contribution(conn, r["name"])
+        source, _kind = _source_for(r["name"], roots, r["state"], external, r["classification"])
+        action = source_recovery_action(source, r["availability"])
+        recovery = f" owner_action={action}" if action else ""
         out.append(
             f"{r['name']} tier={tier} origin={r['created_by_origin']} "
-            f"state={r['state']} availability={r['availability']} "
+            f"state={r['state']} availability={'unavailable' if action else 'available'} "
             f"classification={r['classification']} "
             f"uses={r['use_count']} "
             f"fg_uses={fg_uses} views={r['view_count'] or 0} "
             f"patches={r['patch_count']} wrong={wrong_n} "
             f"helpful={value.helpful} harmful={value.harmful} "
-            f"pinned={r['pinned']} last_active={age}_ago "
+            f"pinned={r['pinned']} last_active={age}_ago{recovery} "
             f"{review_warning(skill_review_categories(_skill_dir(r['name'])))}".rstrip()
         )
     return "\n".join(out) or "no_skills_tracked"
@@ -2143,11 +2149,13 @@ def _recent_active_skills_dump(
     "Touched" = use_count, view_count, or patch_count incremented within
     the window. Sorted by most-recent activity desc.
     """
+    from ..skill_audit import _source_for, source_recovery_action
+
     now = int(time.time())
     cutoff = now - window_days * 86400
     try:
         rows = conn.execute(
-            "SELECT name, use_count, view_count, patch_count, pinned, "
+            "SELECT name, use_count, view_count, patch_count, pinned, availability, "
             "       MAX("
             "         COALESCE(last_used_at, 0), "
             "         COALESCE(last_viewed_at, 0), "
@@ -2156,18 +2164,25 @@ def _recent_active_skills_dump(
             "FROM skill_usage "
             "WHERE state='active' AND classification='production' "
             "  AND last_active > ? "
-            "ORDER BY last_active DESC "
-            "LIMIT ?",
-            (cutoff, limit),
+            "ORDER BY last_active DESC",
+            (cutoff,),
         ).fetchall()
-    except sqlite3.OperationalError:
+        roots = _skill_roots()
+        eligible = []
+        for row in rows:
+            source, kind = _source_for(row["name"], roots, "active", {})
+            if kind == "managed" and source_recovery_action(source, row["availability"]) is None:
+                eligible.append(row)
+            if len(eligible) >= limit:
+                break
+    except (OSError, sqlite3.OperationalError):
         return ""
-    if not rows:
+    if not eligible or limit <= 0:
         return ""
     lines = [
         "RECENTLY ACTIVE SKILLS (prefer PATCH/extend over CREATE — see Q4):",
     ]
-    for r in rows:
+    for r in eligible:
         pin = " pinned" if r["pinned"] else ""
         lines.append(
             f"  - {r['name']} "

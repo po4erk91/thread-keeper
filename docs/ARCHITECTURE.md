@@ -2112,7 +2112,9 @@ belongs to the `memory-admin` profile; autonomous aging never touches fixtures.
   read-only plugin skills, with name, description, protection and uses. The
   candidate, shadow and thread reviewers receive the whole catalog instead of
   recently active skills, and the duplicate gate and `skill_validate`'s
-  `semantic_duplicates` use it. `skill_recurrence.py` lists other real
+  `semantic_duplicates` use it. Catalog and fallback routing exclude unreadable
+  sources and records marked unavailable until validation restores them; these
+  checks do not change saved availability. `skill_recurrence.py` lists other real
   sessions whose user turns match a reviewed thread, so a thread review can
   cite evidence or fall back to a lesson.
 
@@ -2178,7 +2180,9 @@ belongs to the `memory-admin` profile; autonomous aging never touches fixtures.
 - **Source availability** — validation keeps `availability` separate from the
   active/stale/archived lifecycle. If no configured root or external cache has
   a readable primary source, the record becomes `unavailable`, is never
-  compatible, and exposes one owner action: `restore_source`. Revalidating a
+  compatible, and exposes one owner action: `restore_source`. Listings show
+  `validate_restore` when the source has returned but remains unavailable.
+  Revalidating a
   restored source returns the record to its saved lifecycle state. Unavailable
   records do not age into archive. Curator cleanup rechecks every configured
   root, the primary archive, and external cache and refuses whenever a readable source is

@@ -168,16 +168,15 @@ bootstrapped a temporary database. These checks used synthetic data and
 temporary databases with background daemons disabled. They launched no model
 workers or external requests and do not establish production impact.
 
-Two older roadmap gaps now have open issues, and a separate memory
-allocation gap was verified:
+Two older roadmap gaps gained issues, and a separate memory allocation gap
+was verified:
 
-- **Keep unavailable skills out of patch recommendations
+- **Completed in v0.31.3: keep unavailable skills out of patch recommendations
   ([#538](https://github.com/po4erk91/thread-keeper/issues/538)).** When the
-  main catalog fails, review context can still recommend patching a skill
-  whose source was validated as missing. A restored file can also reappear in
-  the ordinary catalog before its unavailable state is cleared. Apply the
-  existing recovery rules to both routes and show the recovery action in
-  owner listings. The availability and cleanup work in #373 is complete.
+  main catalog fails, review context no longer recommends a skill whose source
+  is missing or unavailable. A restored file stays out of both routes until
+  validation clears its unavailable state. Owner listings show the recovery
+  action. The availability and cleanup work in #373 is complete.
 - **Define required and optional skill roots
   ([#539](https://github.com/po4erk91/thread-keeper/issues/539), needs design).**
   An empty configured root produces a missing-copy warning for every skill,
@@ -822,8 +821,8 @@ No external research digest was available.
 
 Disposable probes confirmed the worktree and research gaps. The existing worktree, task-retention,
 and Curator research checks passed all 10 focused tests. The branch-development
-database guard, Curator capability coverage, unavailable-skill routing, and
-mirror-root policy recorded below remain open. A follow-up reviewed all five
+Curator capability coverage and mirror-root policy recorded below remain open.
+A follow-up reviewed all five
 legacy suggestions: source availability belongs to #373, mirror-root policy
 belongs to #388, and connection cleanup is distinct from the neutral-read
 telemetry already delivered by #402. No external research digest was available.
@@ -841,13 +840,13 @@ disposable database with background daemons disabled.
 ## 2026-10-27 reviewer audit
 
 - **Protect shared memory during branch development ([#534](https://github.com/po4erk91/thread-keeper/issues/534)).** ✅ DONE. Unmerged or modified source checkouts require an explicitly isolated disposable database before startup or maintenance can touch shared storage. Merged editable checkouts and installed releases remain supported.
-- **Unavailable skill routing
+- **Completed in v0.31.3: unavailable skill routing
   ([#538](https://github.com/po4erk91/thread-keeper/issues/538), remaining work
   after [#373](https://github.com/po4erk91/thread-keeper/issues/373)).**
-  Validation already marks a missing source unavailable and supports recovery
-  and registry cleanup. Apply that eligibility boundary before ordinary and
-  fallback routing, and show the applicable recovery action in owner listings.
-  Routing checks must remain observational.
+  Validation marks a missing source unavailable and supports recovery and
+  registry cleanup. Ordinary and fallback routing now exclude unavailable or
+  unreadable sources, while owner listings show the recovery action. Routing
+  checks remain observational.
 
 The Curator capability and mirror-root gaps recorded below remain open. A
 controlled profile check confirms that `curator_report_write` is present, while

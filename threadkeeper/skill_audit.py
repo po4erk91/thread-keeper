@@ -544,6 +544,19 @@ def source_requires_recovery(record: dict) -> bool:
     )
 
 
+def source_recovery_action(source: Path | None, availability: str | None) -> str | None:
+    """Check routing eligibility without changing the saved lifecycle state."""
+    if source is None:
+        return "restore_source"
+    try:
+        source.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return "restore_source"
+    if availability == "unavailable":
+        return "validate_restore"
+    return None
+
+
 def _apply_availability_contract(record: dict) -> None:
     """Attach the source-availability and owner-recovery contract."""
     missing_source = source_requires_recovery(record)

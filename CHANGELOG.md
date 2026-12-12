@@ -7,6 +7,12 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.31.3 — 2026-12-12
+
+### Fixed
+
+- Keep unavailable or unreadable skills out of review suggestions until their sources are restored and validated. Skill listings show the recovery action.
+
 ## v0.31.2 — 2026-12-12
 
 ### Fixed
