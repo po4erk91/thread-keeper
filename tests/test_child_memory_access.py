@@ -62,6 +62,8 @@ def test_storage_and_filesystem_writers_fail_closed(fresh_mp, monkeypatch):
         "INSERT INTO style(key,value,updated_at) VALUES ('p','bad',1)",
         "UPDATE memory_authority SET authority_class='trusted'",
         "UPDATE child_memory_grants SET access='write'",
+        "INSERT INTO child_launch_policies VALUES ('tk_fake','child','{}')",
+        "DELETE FROM child_launch_policies",
         "INSERT INTO memory_proposals(child_cid,tool_name,arguments,memory_scope,created_at) VALUES ('x','note','{}','global',1)",
     ]:
         with pytest.raises(sqlite3.DatabaseError):

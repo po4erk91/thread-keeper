@@ -247,7 +247,7 @@ self-managed recovery remain quiet; existing notification controls apply.
 
 ## 2026-12-08 reviewer audit
 
-**Preserve approved access during timeout recovery
+**Completed in v0.30.17: preserve approved access during timeout recovery
 ([#502](https://github.com/po4erk91/thread-keeper/issues/502)).**
 
 This covers the recovery gap after
@@ -269,14 +269,12 @@ authorization, not data export or a production incident. Eight existing focused
 launch, ownership, and watchdog tests passed without covering this combined
 recovery path.
 
-Recover the verified access, namespace, effective tool restriction, and pending
-handoff ownership for each continuation. Issue fresh child credentials, refuse
-the previous writer after ownership transfers, and retain read-only and proposal
-limits. Missing or inconsistent authority must refuse a retry before a worker
-starts. Cover real completion and handoff calls, old-owner rejection, accepted
-handoff replay, and Curator pass/batch/snapshot binding with intercepted launches.
-Keep timeout verdicts, retry caps, and admission checks. This extends the existing
-research boundary and task-grant work in #263, #366, and #385.
+Continuations now use the verified access, namespace and tool restrictions from
+their approved launch. Pending handoffs transfer with fresh credentials, and the
+old writer loses access. Missing, inconsistent or unverifiable authority stops
+the retry before reservation. Existing tasks without a policy record cannot be
+recovered this way. Timeout verdicts, retry limits and admission checks remain.
+This extends the research boundary and task-grant work in #263, #366 and #385.
 
 **Keep forgotten proposals from restoring erased text
 ([#503](https://github.com/po4erk91/thread-keeper/issues/503)).**

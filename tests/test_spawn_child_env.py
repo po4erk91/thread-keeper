@@ -168,3 +168,250 @@ def test_curator_evaluator_is_trusted_but_researcher_is_read_only(mp_with_cid, m
         assert out.startswith('ok task='), out
         assert launched[-1]['env']['THREADKEEPER_MEMORY_ACCESS'] == access
         assert launched[-1]['env']['THREADKEEPER_WRITE_ORIGIN'] == origin
+
+
+def test_watchdog_continuation_keeps_approved_writer_access(mp_with_cid, monkeypatch):
+    pkg, spawn_mod, launched = _setup(mp_with_cid, monkeypatch, routed_cli='claude')
+    from threadkeeper import spawn_budget
+
+    monkeypatch.setattr(spawn_budget, 'SPAWN_TIMEOUT_RETRY_LIMIT', 1)
+    monkeypatch.setattr(spawn_budget, 'SPAWN_TIMEOUT_RETRY_DELAY_S', 0)
+    out = spawn_mod._spawn_evolve_applier_maintenance(
+        prompt='Finish the assignment', cwd=str(pkg['tmp']), visible=False,
+        capture_output=False,
+    )
+    assert out.startswith('ok task='), out
+    tool = pkg['mcp']._tool_manager._tools['evolve_mark_roadmap_issue_applied'].fn
+    with monkeypatch.context() as child:
+        child.setattr(pkg['config'], 'SPAWNED_CHILD', True)
+        child.setenv('THREADKEEPER_FORCE_CID', launched[0]['env']['THREADKEEPER_FORCE_CID'])
+        child.setenv('THREADKEEPER_MEMORY_TOKEN', launched[0]['env']['THREADKEEPER_MEMORY_TOKEN'])
+        assert 'applied=1' in tool(101, 'https://github.com/o/r/pull/101')
+    conn = pkg['db'].get_db()
+    conn.execute('UPDATE tasks SET ended_at=1, return_code=124')
+    conn.commit()
+    row = conn.execute('SELECT * FROM tasks').fetchone()
+    spawn_budget._respawn_timed_out(conn, row, 3600)
+    assert len(launched) == 2
+    assert launched[1]['env']['THREADKEEPER_MEMORY_ACCESS'] == 'write'
+    assert launched[1]['env']['THREADKEEPER_MEMORY_TOKEN'] != launched[0]['env']['THREADKEEPER_MEMORY_TOKEN']
+    with monkeypatch.context() as child:
+        child.setattr(pkg['config'], 'SPAWNED_CHILD', True)
+        child.setenv('THREADKEEPER_FORCE_CID', launched[0]['env']['THREADKEEPER_FORCE_CID'])
+        child.setenv('THREADKEEPER_MEMORY_TOKEN', launched[0]['env']['THREADKEEPER_MEMORY_TOKEN'])
+        assert tool(102, 'https://github.com/o/r/pull/102') == 'ERR memory_access_denied'
+        child.setenv('THREADKEEPER_FORCE_CID', launched[1]['env']['THREADKEEPER_FORCE_CID'])
+        child.setenv('THREADKEEPER_MEMORY_TOKEN', launched[1]['env']['THREADKEEPER_MEMORY_TOKEN'])
+        assert 'applied=1' in tool(102, 'https://github.com/o/r/pull/102')
+    conn.close()
+
+
+@pytest.mark.parametrize('access', ['read_only', 'propose'])
+def test_watchdog_continuation_keeps_public_memory_limits(mp_with_cid, monkeypatch, access):
+    pkg, spawn_mod, launched = _setup(mp_with_cid, monkeypatch, routed_cli='claude')
+    from threadkeeper import spawn_budget
+
+    monkeypatch.setattr(spawn_budget, 'SPAWN_TIMEOUT_RETRY_LIMIT', 1)
+    monkeypatch.setattr(spawn_budget, 'SPAWN_TIMEOUT_RETRY_DELAY_S', 0)
+    out = spawn_mod.spawn(prompt='x', cwd=str(pkg['tmp']), visible=False,
+                          capture_output=False, memory_access=access)
+    assert out.startswith('ok task='), out
+    conn = pkg['db'].get_db()
+    conn.execute('UPDATE tasks SET ended_at=1, return_code=124')
+    conn.commit()
+    spawn_budget._respawn_timed_out(conn, conn.execute('SELECT * FROM tasks').fetchone(), 3600)
+    assert len(launched) == 2
+    assert launched[1]['env']['THREADKEEPER_MEMORY_ACCESS'] == access
+    assert launched[1]['env']['THREADKEEPER_MEMORY_NAMESPACE'] == launched[0]['env']['THREADKEEPER_MEMORY_NAMESPACE']
+    with monkeypatch.context() as child:
+        child.setattr(pkg['config'], 'SPAWNED_CHILD', True)
+        child.setenv('THREADKEEPER_FORCE_CID', launched[1]['env']['THREADKEEPER_FORCE_CID'])
+        child.setenv('THREADKEEPER_MEMORY_TOKEN', launched[1]['env']['THREADKEEPER_MEMORY_TOKEN'])
+        verbatim = pkg['mcp']._tool_manager._tools['verbatim_user'].fn
+        result = verbatim('generated claim')
+        if access == 'propose':
+            assert 'status=pending' in result
+        else:
+            assert result == 'ERR memory_access_denied'
+    assert conn.execute('SELECT COUNT(*) FROM verbatim').fetchone()[0] == 0
+    conn.close()
+
+
+def test_watchdog_refuses_missing_task_grant_before_launch(mp_with_cid, monkeypatch):
+    pkg, spawn_mod, launched = _setup(mp_with_cid, monkeypatch, routed_cli='claude')
+    from threadkeeper import spawn_budget
+
+    monkeypatch.setattr(spawn_budget, 'SPAWN_TIMEOUT_RETRY_LIMIT', 1)
+    monkeypatch.setattr(spawn_budget, 'SPAWN_TIMEOUT_RETRY_DELAY_S', 0)
+    assert spawn_mod.spawn(prompt='x', cwd=str(pkg['tmp']), visible=False,
+                           capture_output=False).startswith('ok task=')
+    conn = pkg['db'].get_db()
+    conn.execute('UPDATE tasks SET ended_at=1, return_code=124')
+    conn.execute('DELETE FROM child_memory_grants')
+    conn.commit()
+    spawn_budget._respawn_timed_out(conn, conn.execute('SELECT * FROM tasks').fetchone(), 3600)
+    assert len(launched) == 1
+    assert conn.execute('SELECT count(*) FROM tasks').fetchone()[0] == 1
+    conn.close()
+
+
+@pytest.mark.parametrize('change', ['namespace', 'access', 'task', 'policy', 'tool_config'])
+def test_watchdog_refuses_inconsistent_launch_authority(mp_with_cid, monkeypatch, change):
+    pkg, spawn_mod, launched = _setup(mp_with_cid, monkeypatch, routed_cli='claude')
+    from threadkeeper import spawn_budget
+
+    monkeypatch.setattr(spawn_budget, 'SPAWN_TIMEOUT_RETRY_LIMIT', 1)
+    monkeypatch.setattr(spawn_budget, 'SPAWN_TIMEOUT_RETRY_DELAY_S', 0)
+    assert spawn_mod.spawn(prompt='x', cwd=str(pkg['tmp']), visible=False,
+                           capture_output=False).startswith('ok task=')
+    conn = pkg['db'].get_db()
+    conn.execute('UPDATE tasks SET ended_at=1, return_code=124')
+    if change == 'namespace':
+        conn.execute("UPDATE child_memory_grants SET namespace='unapproved'")
+    elif change == 'access':
+        conn.execute("UPDATE child_memory_grants SET access='write'")
+    elif change == 'task':
+        conn.execute("UPDATE tasks SET role='curator', write_origin='curator'")
+    elif change == 'policy':
+        conn.execute('DELETE FROM child_launch_policies')
+    else:
+        (spawn_mod.Path.home() / '.claude.json').write_text(
+            '{"mcpServers":{"thread-keeper":{"command":"changed"}}}'
+        )
+    conn.commit()
+    spawn_budget._respawn_timed_out(conn, conn.execute('SELECT * FROM tasks').fetchone(), 3600)
+    assert len(launched) == 1
+    assert conn.execute('SELECT count(*) FROM tasks').fetchone()[0] == 1
+    conn.close()
+
+
+def test_watchdog_preserves_curator_report_binding(mp_with_cid, monkeypatch):
+    pkg, spawn_mod, launched = _setup(mp_with_cid, monkeypatch, routed_cli='claude')
+    from threadkeeper import curator, spawn_budget
+    import threadkeeper.tools.curator as curator_tools
+
+    monkeypatch.setattr(spawn_budget, 'SPAWN_TIMEOUT_RETRY_LIMIT', 1)
+    monkeypatch.setattr(spawn_budget, 'SPAWN_TIMEOUT_RETRY_DELAY_S', 0)
+    reports = pkg['tmp'] / 'reports'
+    monkeypatch.setattr(curator, 'CURATOR_REPORTS_DIR', reports)
+    monkeypatch.setattr(curator_tools, 'CURATOR_REPORTS_DIR', reports)
+    snapshot = reports / 'snapshots' / 'pass-9'
+    snapshot.mkdir(parents=True)
+    out = curator._spawn_batch_child(
+        'pass-9', snapshot, 'Complete the report', '', phase='verify',
+        verify_batch=1, batch_index=1, batch_total=2,
+    )
+    assert out.startswith('ok task='), out
+    conn = pkg['db'].get_db()
+    conn.execute('UPDATE tasks SET ended_at=1, return_code=124')
+    conn.commit()
+    spawn_budget._respawn_timed_out(conn, conn.execute('SELECT * FROM tasks').fetchone(), 3600)
+    assert len(launched) == 2
+    new_env = launched[1]['env']
+    assert new_env['THREADKEEPER_CURATOR_PASS_ID'] == 'pass-9'
+    assert new_env['THREADKEEPER_CURATOR_SNAPSHOT_DIR'] == str(snapshot)
+    assert new_env['THREADKEEPER_CURATOR_PHASE'] == 'verify'
+    assert new_env['THREADKEEPER_CURATOR_VERIFY_BATCH'] == '1'
+    write = pkg['mcp']._tool_manager._tools['curator_report_write'].fn
+    with monkeypatch.context() as child:
+        child.setattr(pkg['config'], 'SPAWNED_CHILD', True)
+        child.setattr(curator_tools, 'SPAWNED_CHILD', True)
+        child.setattr(curator_tools, 'WRITE_ORIGIN', 'curator')
+        for key in ('THREADKEEPER_CURATOR_PASS_ID', 'THREADKEEPER_CURATOR_SNAPSHOT_DIR',
+                    'THREADKEEPER_CURATOR_PHASE', 'THREADKEEPER_CURATOR_VERIFY_BATCH'):
+            child.setenv(key, new_env[key])
+        child.setenv('THREADKEEPER_FORCE_CID', launched[0]['env']['THREADKEEPER_FORCE_CID'])
+        child.setenv('THREADKEEPER_MEMORY_TOKEN', launched[0]['env']['THREADKEEPER_MEMORY_TOKEN'])
+        assert write(pass_id='pass-9', batch_index=1, batch_total=2,
+                     phase='verify', content='old') == 'ERR report_write_not_authorized'
+        child.setenv('THREADKEEPER_FORCE_CID', new_env['THREADKEEPER_FORCE_CID'])
+        child.setenv('THREADKEEPER_MEMORY_TOKEN', new_env['THREADKEEPER_MEMORY_TOKEN'])
+        assert write(pass_id='pass-9', batch_index=2, batch_total=2,
+                     phase='verify', content='wrong batch') == 'ERR report_write_not_authorized'
+        result = write(pass_id='pass-9', batch_index=1, batch_total=2,
+                       phase='verify', content='CURATOR_VERIFY_COMPLETE')
+        assert result.startswith('ok path='), result
+    conn.close()
+
+
+def test_failed_retry_releases_its_reservation_and_revokes_old_writer(mp_with_cid, monkeypatch):
+    pkg, spawn_mod, launched = _setup(mp_with_cid, monkeypatch, routed_cli='claude')
+    from threadkeeper import spawn_budget
+
+    monkeypatch.setattr(spawn_budget, 'SPAWN_TIMEOUT_RETRY_LIMIT', 1)
+    monkeypatch.setattr(spawn_budget, 'SPAWN_TIMEOUT_RETRY_DELAY_S', 0)
+    assert spawn_mod._spawn_evolve_applier_maintenance(
+        prompt='x', cwd=str(pkg['tmp']), visible=False, capture_output=False,
+    ).startswith('ok task=')
+    conn = pkg['db'].get_db()
+    conn.execute('UPDATE tasks SET ended_at=1, return_code=124')
+    conn.commit()
+    def fail_launch(*args, **kwargs):
+        raise OSError('simulated launch failure')
+    monkeypatch.setattr(spawn_mod.subprocess, 'Popen', fail_launch)
+    spawn_budget._respawn_timed_out(conn, conn.execute('SELECT * FROM tasks').fetchone(), 3600)
+    assert conn.execute('SELECT count(*) FROM tasks').fetchone()[0] == 1
+    assert conn.execute('SELECT timeout_respawned_as FROM tasks').fetchone()[0] is None
+    assert conn.execute('SELECT count(*) FROM child_memory_grants').fetchone()[0] == 0
+    assert conn.execute('SELECT count(*) FROM child_launch_policies').fetchone()[0] == 1
+    assert conn.execute("SELECT 1 FROM events WHERE kind='spawn_timeout_retry_failed'").fetchone()
+    conn.close()
+
+
+def test_pruning_a_task_removes_its_launch_policy_and_grant(mp_with_cid, monkeypatch):
+    pkg, spawn_mod, _ = _setup(mp_with_cid, monkeypatch, routed_cli='claude')
+    assert spawn_mod.spawn(prompt='x', cwd=str(pkg['tmp']), visible=False,
+                           capture_output=False).startswith('ok task=')
+    conn = pkg['db'].get_db()
+    conn.execute('DELETE FROM tasks')
+    assert conn.execute('SELECT count(*) FROM child_memory_grants').fetchone()[0] == 0
+    assert conn.execute('SELECT count(*) FROM child_launch_policies').fetchone()[0] == 0
+    conn.close()
+
+
+def test_codex_writer_retry_keeps_adapter_restrictions(mp_with_cid, monkeypatch):
+    pkg, spawn_mod, launched = _setup(mp_with_cid, monkeypatch, routed_cli='codex')
+    from threadkeeper import spawn_budget
+    import threadkeeper.adapters.codex as codex
+
+    monkeypatch.setattr(codex, 'find_cli_executable', lambda *args: '/fake/codex')
+    monkeypatch.setattr(codex, '_supports_ignore_user_config', lambda _: True)
+    monkeypatch.setattr(spawn_budget, 'SPAWN_TIMEOUT_RETRY_LIMIT', 1)
+    monkeypatch.setattr(spawn_budget, 'SPAWN_TIMEOUT_RETRY_DELAY_S', 0)
+    out = spawn_mod._spawn_evolve_applier_maintenance(
+        prompt='Finish', cwd=str(pkg['tmp']), visible=False, capture_output=False,
+        extra_allowed_tools='mcp__thread-keeper__evolve_mark_roadmap_issue_applied',
+    )
+    assert out.startswith('ok task='), out
+    conn = pkg['db'].get_db()
+    conn.execute('UPDATE tasks SET ended_at=1, return_code=124')
+    conn.commit()
+    spawn_budget._respawn_timed_out(conn, conn.execute('SELECT * FROM tasks').fetchone(), 3600)
+    assert len(launched) == 2
+    assert launched[1]['env']['THREADKEEPER_MEMORY_ACCESS'] == 'write'
+    def mcp_options(args):
+        return [args[i + 1] for i, value in enumerate(args[:-1])
+                if value == '-c' and args[i + 1].startswith('mcp_servers.')]
+    assert mcp_options(launched[0]['args']) == mcp_options(launched[1]['args'])
+    conn.close()
+
+
+def test_watchdog_refuses_changed_curator_binding(mp_with_cid, monkeypatch):
+    pkg, spawn_mod, launched = _setup(mp_with_cid, monkeypatch, routed_cli='claude')
+    from threadkeeper import curator, spawn_budget
+
+    monkeypatch.setattr(spawn_budget, 'SPAWN_TIMEOUT_RETRY_LIMIT', 1)
+    monkeypatch.setattr(spawn_budget, 'SPAWN_TIMEOUT_RETRY_DELAY_S', 0)
+    out = curator._spawn_batch_child('pass-9', None, 'report', '', batch_index=1, batch_total=2)
+    assert out.startswith('ok task='), out
+    conn = pkg['db'].get_db()
+    conn.execute('UPDATE tasks SET ended_at=1, return_code=124')
+    conn.execute(
+        "UPDATE events SET summary=replace(summary, 'pass-9', 'pass-8') WHERE kind=?",
+        (curator.CURATOR_CHILD_LAUNCH_KIND,),
+    )
+    conn.commit()
+    spawn_budget._respawn_timed_out(conn, conn.execute('SELECT * FROM tasks').fetchone(), 3600)
+    assert len(launched) == 1
+    assert conn.execute('SELECT count(*) FROM tasks').fetchone()[0] == 1
+    conn.close()

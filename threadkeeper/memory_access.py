@@ -151,8 +151,9 @@ def protect_connection(conn: sqlite3.Connection) -> None:
         if action in (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE):
             if table in {'lesson_guards', 'lesson_guard_history', 'lesson_guard_exemptions'}:
                 return sqlite3.SQLITE_DENY
-            if table == 'child_memory_grants':
-                return sqlite3.SQLITE_OK if action == sqlite3.SQLITE_INSERT and _grant_issuance.get() else sqlite3.SQLITE_DENY
+            if table in {'child_memory_grants', 'child_launch_policies'}:
+                cleanup = action == sqlite3.SQLITE_DELETE and source == 'task_launch_authority_cleanup'
+                return sqlite3.SQLITE_OK if _grant_issuance.get() or cleanup else sqlite3.SQLITE_DENY
             if policy.access != 'write' and table not in _OPERATIONAL_TABLES:
                 return sqlite3.SQLITE_DENY
         if action in (

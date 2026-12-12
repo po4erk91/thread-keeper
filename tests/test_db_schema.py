@@ -251,3 +251,17 @@ def test_v5_database_without_namespaces_gets_them_and_keeps_memory_global(tmp_pa
         "SELECT global_rows FROM project_scope_migration_report WHERE table_name='threads'"
     ).fetchone()
     assert report[0] == 1
+
+
+def test_bootstrap_adds_launch_policy_table_to_current_version_db(fresh_mp):
+    db = fresh_mp['db']
+    conn = db.get_db()
+    conn.execute('DROP TABLE child_launch_policies')
+    conn.commit()
+    conn.close()
+    db._BOOTSTRAPPED = False
+    db.bootstrap_db()
+    conn = db.get_db()
+    assert conn.execute('PRAGMA user_version').fetchone()[0] == db.CURRENT_SCHEMA_VERSION
+    assert conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='child_launch_policies'").fetchone()
+    conn.close()

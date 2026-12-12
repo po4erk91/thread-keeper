@@ -61,6 +61,24 @@ def _insert_running(pkg, task_id, pid, started_at, prompt="test"):
     return conn
 
 
+def _record_test_policy(conn, task_id):
+    from threadkeeper.launch_policy import record_launch_policy
+    from threadkeeper.curator import _curator_launch_for_continuation
+    child_cid = conn.execute('SELECT spawned_cid FROM tasks WHERE id=?', (task_id,)).fetchone()[0]
+    conn.execute(
+        'INSERT INTO child_memory_grants VALUES (?,?,?,?,?,?,?)',
+        (child_cid, task_id, 'a' * 64, 'read_only', '', 'spawned', 1),
+    )
+    record_launch_policy(
+        conn, task_id, child_cid, access='read_only', namespace='', origin='spawned',
+        allowed_tools=[], native_tools=None,
+        profile={'THREADKEEPER_TOOL_PROFILE': 'full', 'THREADKEEPER_TOOL_PARENT_ALLOWLIST': ''},
+        curator_launch=_curator_launch_for_continuation(conn, task_id),
+        adapter_digest='a' * 64,
+    )
+    conn.commit()
+
+
 def _spawn_detached_sleeper() -> int:
     """Start a long-lived sleeper that is NOT this process's waitable child.
 
@@ -198,6 +216,7 @@ def test_timeout_verdict_survives_wrapper_recording_first(mp_with_cid, monkeypat
                            int(time.time()) - 200)
     pkg["identity"]._ensure_session(conn)
     conn.commit()
+    _record_test_policy(conn, "tk_wrapped")
 
     sb._refresh_all_running(conn)
 
@@ -287,6 +306,7 @@ def test_watchdog_immediately_respawns_with_continuation_prompt(
         ),
     )
     conn.commit()
+    _record_test_policy(conn, "tk_hung_retry")
 
     sb._refresh_all_running(conn)
 
@@ -365,6 +385,7 @@ def test_watchdog_restores_only_recorded_curator_launch_authority(
         conn, launch, "tk_curator_retry", "child-tk_curator_retry",
     )
     conn.commit()
+    _record_test_policy(conn, "tk_curator_retry")
 
     sb._refresh_all_running(conn)
 
@@ -596,6 +617,7 @@ def test_watchdog_continuation_inherits_curator_pass_identity(
         conn, launch, "tk_curator_batch", "child-tk_curator_batch",
     )
     conn.commit()
+    _record_test_policy(conn, "tk_curator_batch")
     pkg["identity"]._ensure_session(conn)
 
     sb._refresh_all_running(conn)
@@ -657,6 +679,7 @@ def test_terminal_timeout_reaches_failure_views(mp_with_cid, monkeypatch, case):
     conn.execute("UPDATE tasks SET role=?, retry_attempt=? WHERE id='tk_case'",
                  (role, 1 if case == "exhausted" else 0))
     conn.commit()
+    _record_test_policy(conn, "tk_case")
     sb._refresh_all_running(conn)
     sb._refresh_all_running(conn)
 
