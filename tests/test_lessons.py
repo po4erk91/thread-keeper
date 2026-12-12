@@ -6,9 +6,11 @@ see issue #7.
 """
 from __future__ import annotations
 
+import gc
 import multiprocessing as mp
 import os
 import re
+import sqlite3
 import sys
 import time
 from pathlib import Path
@@ -740,6 +742,120 @@ def test_shadow_lesson_append_semantic_distinct_creates_new_lesson(
 
     assert out.startswith("ok slug=github-issue-claim-race")
     assert pkg["lessons"].count_lessons() == 2
+
+
+@pytest.mark.parametrize("case", ["empty", "missing", "invalidated", "success"])
+def test_lesson_reads_close_connections_without_gc(tmp_path, monkeypatch, case):
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    from threadkeeper.identity import ensure_session_started
+    ensure_session_started()
+    get = _tool(pkg, "lesson_get")
+    listing = _tool(pkg, "lesson_list")
+    if case in {"invalidated", "success"}:
+        pkg["lessons"].append_lesson(title="sample", body="sample body")
+    if case == "invalidated":
+        conn = pkg["db"].get_db()
+        conn.execute(
+            "INSERT INTO memory_authority VALUES "
+            "('lesson', 'sample', 'trusted', 'user', 'test', 0, 1, 'test')"
+        )
+        conn.commit()
+        conn.close()
+    gc.collect()
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        baseline = pkg["db"].legacy_connection_stats()["open"]
+        for _ in range(5):
+            if case == "empty":
+                assert listing() == "no_lessons"
+            elif case == "missing":
+                assert get(slug="missing") == "ERR not_found slug=missing"
+            elif case == "invalidated":
+                assert get(slug="sample") == "ERR invalidated slug=sample"
+                assert listing() == "no_lessons"
+            else:
+                assert "sample body" in get(slug="sample")
+                assert "sample" in listing()
+            assert pkg["db"].legacy_connection_stats()["open"] == baseline
+    finally:
+        if enabled:
+            gc.enable()
+
+
+@pytest.mark.parametrize("tool_name, failure", [
+    ("lesson_get", "session"), ("lesson_list", "session"),
+    ("lesson_list", "ranking"), ("lesson_get", "telemetry"),
+    ("lesson_list", "telemetry"), ("lesson_get", "database"),
+    ("lesson_list", "database"), ("lesson_get", "commit"),
+    ("lesson_list", "commit"), ("lesson_get", "warnings"),
+    ("lesson_list", "warnings"),
+])
+def test_lesson_read_failures_release_connections_and_writes(
+    tmp_path, monkeypatch, tool_name, failure,
+):
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    from threadkeeper.identity import ensure_session_started
+    ensure_session_started()
+    pkg["lessons"].append_lesson(title="sample", body="sample body")
+    import threadkeeper.tools.lessons as lesson_tools
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("injected failure")
+
+    if failure == "session":
+        monkeypatch.setattr(lesson_tools, "_ensure_session", fail)
+    elif failure == "ranking":
+        monkeypatch.setattr(lesson_tools, "_rank_for_query", fail)
+    elif failure == "telemetry":
+        original = lesson_tools.record_lesson_access
+
+        def fail_after_write(conn, item, **kwargs):
+            original(conn, item, **kwargs)
+            raise RuntimeError("injected failure")
+
+        monkeypatch.setattr(lesson_tools, "record_lesson_access", fail_after_write)
+    elif failure == "warnings":
+        monkeypatch.setattr(lesson_tools, "verification_warnings", fail)
+    elif failure == "database":
+        original_execute = pkg["db"]._LegacyConnection.execute
+
+        def fail_query(conn, sql, *args):
+            if "SELECT 1 FROM memory_authority" in sql:
+                raise sqlite3.OperationalError("injected failure")
+            return original_execute(conn, sql, *args)
+
+        monkeypatch.setattr(pkg["db"]._LegacyConnection, "execute", fail_query)
+    else:
+        monkeypatch.setattr(pkg["db"]._LegacyConnection, "commit", fail)
+    gc.collect()
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        baseline = pkg["db"].legacy_connection_stats()["open"]
+        args = {"slug": "sample"} if tool_name == "lesson_get" else {}
+        if failure == "ranking":
+            args["query"] = "sample"
+        with pytest.raises((RuntimeError, sqlite3.OperationalError), match="injected failure"):
+            _tool(pkg, tool_name)(**args)
+        assert pkg["db"].legacy_connection_stats()["open"] == baseline
+        conn = pkg["db"].get_db()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            if failure in {"telemetry", "commit"} or (
+                failure == "warnings" and tool_name == "lesson_list"
+            ):
+                assert conn.execute("SELECT COUNT(*) FROM lesson_usage").fetchone()[0] == 0
+            if failure == "warnings" and tool_name == "lesson_get":
+                assert conn.execute(
+                    "SELECT use_count FROM lesson_usage WHERE slug='sample'"
+                ).fetchone()[0] == 1
+            conn.rollback()
+        finally:
+            conn.close()
+    finally:
+        if enabled:
+            gc.enable()
 
 
 def test_mcp_lesson_list_returns_summary(tmp_path, monkeypatch):

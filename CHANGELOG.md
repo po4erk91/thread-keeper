@@ -7,6 +7,12 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.31.1 — 2026-12-12
+
+### Fixed
+
+- Release database connections promptly after lesson lookups and listings, including failed and empty reads.
+
 ## v0.31.0 — 2026-12-12
 
 ### Added

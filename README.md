@@ -2514,8 +2514,11 @@ or write. `run_write()` opens a fresh connection, acquires `BEGIN IMMEDIATE`,
 runs a DB-only callback, and closes it; only `SQLITE_BUSY`/`SQLITE_LOCKED` are
 retried with bounded jitter, including a lock hit while the connection is being
 set up. `get_db()` remains a compatibility API for older low-level call sites;
-its connections are tracked, and the daemon host logs the call site of any
-that keeps a write transaction open for a minute or more.
+its callers own and close their connections on every return or error, rolling
+back uncommitted changes on close. Lesson lookups and listings follow this rule
+while preserving their read counts. Connections are tracked, and the daemon
+host logs the call site of any that keeps a write transaction open for a minute
+or more.
 
 Schema migration uses SQLite `PRAGMA user_version`: a current database skips
 legacy `ALTER TABLE` work, while an old or fresh v0 database migrates once

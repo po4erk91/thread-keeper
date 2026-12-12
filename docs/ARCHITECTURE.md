@@ -414,7 +414,10 @@ Steady-state access is split by intent:
   the lock or failed to write, so it is a victim and is listed apart (the
   change count rebases on every commit and rollback). Failed writes on these
   connections roll back (`rollback_quietly`) instead of leaving the
-  transaction open. The daemon host samples it every heartbeat and logs any holder seen
+  transaction open. Callers own each connection and must close it on every
+  return and exception; closing also rolls back uncommitted changes.
+  `lesson_get` and `lesson_list` follow this ownership rule while preserving
+  their consultation and view commits. The daemon host samples it every heartbeat and logs any holder seen
   in one write transaction for 60s or more, `run_write` names in-process
   holders when its deadline runs out, and `mp_health` shows the answering
   process's counts (#293).
