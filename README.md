@@ -521,6 +521,15 @@ verdict cannot be written, the kill waits for the next sweep. The watchdog then 
 the new child receives the original assignment plus the previous task/cid/log
 and is instructed to inspect current workspace state, preserve completed work,
 repair partial work, and continue rather than restart blindly.
+Each new launch records its approved memory access, namespace and tool
+restrictions with the task. A continuation uses that verified policy and a
+fresh credential; pending research handoffs move to the replacement, and the
+old credential can no longer write. Missing or inconsistent records, changed
+server restrictions, and launch types whose restrictions cannot be verified
+stop recovery before a replacement is reserved. This includes older tasks
+without a policy record, non-slim Claude launches, Codex launches without
+isolated user configuration, and other adapters. Curator retries also retain
+their original pass, batch, phase, snapshot and report destination.
 `THREADKEEPER_SPAWN_TIMEOUT_RETRY_LIMIT` (default 3; 0 disables) bounds the
 retry chain, with `THREADKEEPER_SPAWN_TIMEOUT_RETRY_DELAY_S` available for a
 non-zero delay. When retries are exhausted or disabled, the stopped task

@@ -1507,8 +1507,8 @@ for branch/commit/PR creation. The exposed `spawn()` MCP tool always refuses
 unless the operator explicitly sets `THREADKEEPER_ALLOW_BYPASS_PERMISSIONS_SPAWN=1`.
 The reviewer and applier instead use private server-owned launchers that attach
 an in-process capability and fixed provenance; neither appears in the MCP tool
-schema. A watchdog continuation of a timed-out privileged child inherits the
-capability from its server-recorded task row. Every child gets one tool
+schema. A watchdog continuation recovers authority only from its task-bound
+launch policy and matching memory grant. Every child gets one tool
 allowlist: the default ThreadKeeper set (or `allowed_tools_override`) plus the
 caller's `extra_allowed_tools`. When the caller is an MCP client rather than a
 server-owned loop, `spawn()` accepts only thread-keeper tools and `Read`,
@@ -1802,6 +1802,17 @@ optional 24h spawned-child token and dollar ceilings when
   its role and safe reason. Retry launch failures are reported as well.
   Self-managed recovery and successful continuations stay quiet. Notification
   toggles, cursor and per-role cooldown still apply; status reads do not write.
+  The launch transaction records the approved memory grant, namespace, native
+  and client tool lists, server profile, adapter restriction fingerprint, and
+  Curator binding. A retry validates these records against the timed-out task
+  before launch and again under the reservation lock. It preserves those
+  restrictions, creates a fresh credential, revokes the previous grant, and
+  transfers a pending Evolve research handoff in that same transaction.
+  Accepted or mismatched handoffs cannot be transferred. A missing, changed,
+  or unverifiable policy refuses recovery before reservation; this includes
+  legacy records, non-slim Claude launches, Codex without isolated user
+  configuration, and unsupported adapters. Task deletion removes its policy
+  and grant. Failed launches do not restore the previous credential.
   The retry prompt points at the
   previous task/cid/log and tells the new child to inspect current state,
   preserve completed work, repair partial work, and continue. The kill is

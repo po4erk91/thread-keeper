@@ -130,3 +130,59 @@ def test_research_tool_parent_allowlist_cannot_be_widened(mp_with_cid):
         available_names={"note", "spawn", "evolve_research_handoff", "broadcast"},
     )
     assert selected == {"evolve_research_handoff", "broadcast"}
+
+
+def test_watchdog_transfers_pending_research_handoff_and_restrictions(mp_with_cid, monkeypatch):
+    pkg = mp_with_cid(CID)
+    from threadkeeper import spawn_budget
+    import threadkeeper.evolve_daemon as evolve
+    spawn = _configure(monkeypatch, 'claude')
+    monkeypatch.setattr(spawn_budget, 'SPAWN_TIMEOUT_RETRY_LIMIT', 1)
+    monkeypatch.setattr(spawn_budget, 'SPAWN_TIMEOUT_RETRY_DELAY_S', 0)
+    (spawn.Path.home() / '.claude.json').write_text(json.dumps({
+        'mcpServers': {'thread-keeper': {'command': '/other/server'}},
+    }))
+    calls = []
+
+    class FakePopen:
+        pid = 12345
+
+        def __init__(self, args, **kwargs):
+            calls.append((list(args), dict(kwargs['env'])))
+
+    monkeypatch.setattr(spawn.subprocess, 'Popen', FakePopen)
+    out = _launch_research('evolve', pkg)
+    assert out.startswith('spawned research'), out
+    conn = pkg['db'].get_db()
+    handoff = conn.execute('SELECT * FROM evolve_research_handoffs').fetchone()
+    old_owner, pass_id = handoff['owner_cid'], handoff['pass_id']
+    conn.execute('UPDATE tasks SET ended_at=1, return_code=124')
+    conn.commit()
+    spawn_budget._respawn_timed_out(conn, conn.execute('SELECT * FROM tasks').fetchone(), 3600)
+    assert len(calls) == 2
+    new_owner = calls[1][1]['THREADKEEPER_FORCE_CID']
+    assert new_owner != old_owner
+    assert conn.execute('SELECT owner_cid FROM evolve_research_handoffs').fetchone()[0] == new_owner
+    def option_values(args, flag):
+        values = []
+        for value in args[args.index(flag) + 1:]:
+            if value.startswith('--'):
+                break
+            values.append(value)
+        return values
+
+    for flag in ('--tools', '--allowedTools'):
+        assert option_values(calls[0][0], flag) == option_values(calls[1][0], flag)
+    assert 'mcp__thread-keeper__search' not in option_values(calls[1][0], '--allowedTools')
+    for key in ('THREADKEEPER_TOOL_PROFILE', 'THREADKEEPER_TOOL_PARENT_ALLOWLIST'):
+        config0 = json.loads(spawn.Path(calls[0][0][calls[0][0].index('--mcp-config') + 1]).read_text())
+        config1 = json.loads(spawn.Path(calls[1][0][calls[1][0].index('--mcp-config') + 1]).read_text())
+        assert config0['mcpServers']['thread-keeper']['env'][key] == config1['mcpServers']['thread-keeper']['env'][key]
+    monkeypatch.setenv('THREADKEEPER_SPAWNED_CHILD', '1')
+    monkeypatch.setenv('THREADKEEPER_WRITE_ORIGIN', 'evolve')
+    monkeypatch.setattr(evolve.identity, '_detect_self_cid', lambda: old_owner)
+    assert evolve.submit_research_handoff(pass_id, 'old') == 'ERR research_handoff_not_authorized'
+    monkeypatch.setattr(evolve.identity, '_detect_self_cid', lambda: new_owner)
+    assert evolve.submit_research_handoff(pass_id, 'new').startswith('ok pass_id=')
+    assert evolve.submit_research_handoff(pass_id, 'replay') == 'ERR research_handoff_not_pending status=accepted'
+    conn.close()

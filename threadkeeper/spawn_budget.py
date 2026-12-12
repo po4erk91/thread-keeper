@@ -461,8 +461,10 @@ def _as_bool(value, default: bool) -> bool:
     return bool(value)
 
 
-def _continuation_prompt(conn, row, age: int, attempt: int, root_id: str) -> str:
-    original_prompt = _root_prompt(conn, root_id, str(row["prompt"] or ""))
+def _continuation_prompt(conn, row, age: int, attempt: int, root_id: str,
+                         original_prompt: str | None = None) -> str:
+    if original_prompt is None:
+        original_prompt = _root_prompt(conn, root_id, str(row["prompt"] or ""))
     prev_id = str(row["id"])
     prev_cid = str(_row_get(row, "spawned_cid", "") or "")
     log_path = TASK_LOG_DIR / f"{prev_id}.log"
@@ -545,8 +547,25 @@ def _respawn_timed_out(conn, row, age: int) -> None:
     if SPAWN_TIMEOUT_RETRY_DELAY_S > 0:
         time.sleep(float(SPAWN_TIMEOUT_RETRY_DELAY_S))
 
+    from .launch_policy import curator_binding, retry_policy
+    approved_policy = retry_policy(conn, str(row["id"]))
+    if approved_policy is None:
+        _record_retry_skipped(conn, row["id"], "launch_policy_missing_or_inconsistent", terminal=True)
+        return
+    row = approved_policy["task"]
+    role = str(_row_get(row, "role", "") or "")
+    if role in _SELF_RETRYING_ROLES:
+        _record_retry_skipped(conn, row["id"], f"loop_retries_itself role={role}")
+        return
+    current_attempt = int(_row_get(row, "retry_attempt", 0) or 0)
+    next_attempt = current_attempt + 1
+    if next_attempt > SPAWN_TIMEOUT_RETRY_LIMIT:
+        _record_retry_skipped(conn, row["id"], "attempts_exhausted", terminal=True)
+        return
     root_id = _retry_chain_root(conn, row)
-    prompt = _continuation_prompt(conn, row, age, next_attempt, root_id)
+    prompt = _continuation_prompt(
+        conn, row, age, next_attempt, root_id, approved_policy["assignment_prompt"],
+    )
     write_origin = str(_row_get(row, "write_origin", "") or "")
     curator_launch = None
     if (role, write_origin) in {
@@ -556,15 +575,19 @@ def _respawn_timed_out(conn, row, age: int) -> None:
         from .curator import _curator_launch_for_continuation
 
         curator_launch = _curator_launch_for_continuation(conn, str(row["id"]))
-        if curator_launch is None:
+        if curator_launch is None or curator_binding(curator_launch) != approved_policy["curator"]:
             _record_retry_skipped(
                 conn,
                 row["id"],
                 "curator_launch_authorization_missing",
+                terminal=True,
             )
             return
+    elif approved_policy["curator"] is not None:
+        _record_retry_skipped(conn, row["id"], "curator_launch_authorization_inconsistent", terminal=True)
+        return
     try:
-        from .tools.spawn import _retry_bypass_capability, _spawn_impl
+        from .tools.spawn import _retry_bypass_capability, _spawn_impl, _RETRY_CAPABILITY
         permission_mode = str(_row_get(row, "permission_mode", "auto") or "auto")
         result = _spawn_impl(
             prompt=prompt,
@@ -578,7 +601,7 @@ def _respawn_timed_out(conn, row, age: int) -> None:
             visible=_as_bool(_row_get(row, "visible", 0), False),
             role=role,
             write_origin=write_origin,
-            memory_access="read_only",
+            memory_access=approved_policy["access"],
             slim=_as_bool(_row_get(row, "slim", 1), True),
             retry_of=str(row["id"]),
             retry_root=root_id,
@@ -590,6 +613,8 @@ def _respawn_timed_out(conn, row, age: int) -> None:
             baggage_override=str(_row_get(row, "trace_baggage", "") or ""),
             _bypass_capability=_retry_bypass_capability(permission_mode),
             _curator_launch=curator_launch,
+            _retry_policy=approved_policy,
+            _retry_capability=_RETRY_CAPABILITY,
         )
     except Exception as e:
         logger.warning("spawn watchdog retry failed for %s: %s", row["id"], e)
