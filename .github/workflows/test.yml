@@ -51,6 +51,9 @@ jobs:
           key: huggingface-${{ runner.os }}-py${{ matrix.python }}-${{ hashFiles('threadkeeper/config.py') }}
 
       - name: Pre-fetch pinned embedding snapshot
+        env:
+          THREADKEEPER_DB: ${{ runner.temp }}/prefetch.sqlite
+          THREADKEEPER_ISOLATED_DB: "1"
         run: |
           python -c 'from threadkeeper.embeddings import prefetch_embedding_model; print(prefetch_embedding_model())'
 
@@ -145,6 +148,7 @@ jobs:
           THREADKEEPER_DISABLE_BG_DAEMONS: "1"
           THREADKEEPER_NO_EMBEDDINGS: "1"
           THREADKEEPER_MENUBAR_AUTO_LAUNCH: "0"
+          THREADKEEPER_ISOLATED_DB: "1"
         run: |
           set -euo pipefail
           export HOME="$RUNNER_TEMP/conformance-home"
