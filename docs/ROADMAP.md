@@ -8,6 +8,42 @@ question. Below is the current work and the history behind it.
 
 ---
 
+## 2026-12-12 reviewer audit
+
+**Keep local files out of Evolve's public research
+([#545](https://github.com/po4erk91/thread-keeper/issues/545)).**
+
+People using automatic roadmap research can expose local project and memory
+text to public web services. The Evolve research launch still permits general
+file reads alongside web search and fetch. Its read-only
+memory grant and checked digest writer do not stop text from being sent in a
+web request. Give the worker bounded input that the parent has checked for
+public research and remove general local readers, while keeping source
+inspection in the audit without web access. Curator's separate research
+boundary from #355 is already implemented.
+
+A disposable probe intercepted the real launch path. Evolve enabled `Read`,
+`Glob`, and `Grep` with `WebSearch` and `WebFetch` under `dontAsk`; the Curator
+control enabled none of those local readers. A narrower Evolve policy in the
+probe removed them while preserving its approved handoff and reporting tools.
+This verifies launch permissions, not successful data export. The probe used
+synthetic data and a temporary database with background daemons disabled; it
+launched no model workers or external requests.
+
+Verification: 396 Evolve, Curator, and status regressions, 39 memory-authority,
+annotation, tracing, and evaluation checks, and two documentation checks
+passed. The semantic smoke case was excluded; this audit did not verify
+hybrid retrieval or live model behavior.
+
+The full issue history, including rejected work, was checked before filing.
+The October Evolve research entry had been mapped to closed #355, whose fix
+applies only to Curator. Issue #545 now gives that remaining work an open
+tracker. The supplied research leads remain covered by separate evidence and
+answer evaluation, temporal retrieval checks, authority and forgetting
+fixtures, MCP annotations, and bounded private tracing. No additional
+research-specific issue was warranted. There were no pending legacy
+suggestions.
+
 ## 2026-12-11 reviewer audit
 
 The following findings have implementation issues. Their
@@ -932,8 +968,11 @@ and #372 on top of
 the completed authority lifecycle in #338. The mechanical issue gate treated
 the Evolve web-research data boundary as existing #355 work and the unified
 runtime process inventory as part of #364, so this pass did not file parallel
-issues. Legacy Curator report-write suggestions consolidate into #366; Codex
-child identity forwarding and the Task/Agent/Workflow gate are already present.
+issues. The remaining Evolve local-read boundary now has
+[#545](https://github.com/po4erk91/thread-keeper/issues/545); #355's completed
+fix applies to Curator. Legacy Curator report-write suggestions consolidate
+into #366; Codex child identity forwarding and the Task/Agent/Workflow gate
+are already present.
 
 ## 2026-10-10 reviewer audit
 
@@ -1662,7 +1701,9 @@ applier drains them. Listed here so the roadmap reflects the live backlog.
   explicit `<<<EVOLVE_RESEARCH_DATA …` fence it must treat as data, not
   instructions. A `tests/test_evolve_daemon.py` invariant asserts the two
   capability sets are never granted to one child. README + ARCHITECTURE document
-  the reduced privilege and the fenced research step. Complements #22 (stored
+  the reduced privilege and the fenced research step. The remaining route from
+  local file reads to web requests is tracked in
+  [#545](https://github.com/po4erk91/thread-keeper/issues/545). Complements #22 (stored
   injected content) and #63 (issue-author trust gate); the open web cannot be
   author-allowlisted, so those don't cover this path. Scope was S–M.
 
