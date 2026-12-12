@@ -2156,8 +2156,8 @@ def _mark_batch_refused(
 ) -> None:
     """Record a launch that spawn admission refused.
 
-    A budget refusal keeps the batch's state for the next poll; any other
-    refusal is a failed attempt that counts toward the retry cap.
+    Budget and missing-capability refusals keep the batch for the next poll;
+    other refusals count toward the retry cap.
     """
     if phase == "verify":
         _mark_verify_refused(
@@ -4097,11 +4097,13 @@ def _advance_pass(
             result = parse_spawn_result(f"ERR spawn_exception={exc}")
         if not result.ok:
             refusal_kind = budget_refusal_kind(result.reason)
-            # A budget refusal is back-pressure: the batch waits for the next
-            # poll without using an attempt. Anything else is a failed attempt.
+            missing_tools = result.reason.startswith((
+                "required_tools_missing ", "research_restriction_missing_handoff_tool",
+            ))
+            # Configuration and budget refusals do not run a worker.
             _mark_batch_refused(
                 conn, pass_id, index, result.reason,
-                counts_attempt=not refusal_kind, now=now, phase=spec.phase,
+                counts_attempt=not (refusal_kind or missing_tools), now=now, phase=spec.phase,
             )
             refusal = f"batch={index}/{total}: {result.reason}"
             break
@@ -4165,6 +4167,11 @@ def _spawn_batch_child(
         extra_allowed_tools=allowed_tools,
         base_allowed_tools=base_allowed_tools,
         _curator_launch=launch,
+        _required_tools=tuple(
+            tool.removeprefix("mcp__thread-keeper__")
+            for tool in allowed_tools.split(",")
+            if tool.startswith("mcp__thread-keeper__")
+        ) if role == "curator" else (),
         memory_access="write" if role == "curator" else "read_only",
     )
 

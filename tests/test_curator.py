@@ -1548,6 +1548,17 @@ def test_spend_cap_refusal_alerts_without_using_an_attempt(
     assert (first["state"], first["dispatch_count"]) == ("pending", 0)
 
 
+def test_missing_required_tool_keeps_batch_pending_without_attempt(tmp_path, monkeypatch):
+    pkg = _bootstrap(tmp_path, monkeypatch, min_lessons="1")
+    pkg["lessons"].append_lesson(title="one", body="body", source="shadow")
+    _batch_spawner(monkeypatch, lambda idx, attempt: "ERR required_tools_missing catalog=curator_report_write")
+    out = pkg["curator"].run_curator_pass(force=True)
+    assert "required_tools_missing catalog=curator_report_write" in out
+    conn = pkg["db"].get_db()
+    row = conn.execute("SELECT state, dispatch_count FROM curator_batches").fetchone()
+    assert (row["state"], row["dispatch_count"]) == ("pending", 0)
+
+
 def test_batch_that_keeps_failing_abandons_the_pass(tmp_path, monkeypatch):
     pkg = _bootstrap(tmp_path, monkeypatch, min_lessons="2")
     pkg["lessons"].append_lesson(title="one", body="b1", source="shadow")
@@ -3336,6 +3347,24 @@ def test_report_without_proposals_endorses_without_a_verifier(
     assert pkg["curator"].run_curator_pass(force=True).startswith("endorsed pass_id=")
     assert len(launches) == 1
     assert _batch(pkg)["verify_state"] == "none"
+
+
+def test_missing_tool_does_not_count_as_verifier_attempt(tmp_path, monkeypatch):
+    pkg = _bootstrap(tmp_path, monkeypatch, min_lessons="2")
+    _two_shadow_lessons(pkg)
+    _recording_spawn(monkeypatch)
+    curator = pkg["curator"]
+    curator.run_curator_pass(force=True)
+    evaluator = _batch(pkg)
+    _finish_child(
+        pkg, task_id=evaluator["task_id"], report_name=evaluator["report_name"],
+        content=_PROPOSAL_REPORT,
+    )
+    import threadkeeper.tools.spawn as spawn_mod
+    monkeypatch.setattr(spawn_mod, "_spawn_impl", lambda **kw: "ERR required_tools_missing adapter=curator_report_write")
+    out = curator.run_curator_pass(force=True)
+    assert "required_tools_missing adapter=curator_report_write" in out
+    assert _batch(pkg)["verify_attempts"] == 0
 
 
 def test_failed_verifier_retries_then_stops_blocking_the_pass(

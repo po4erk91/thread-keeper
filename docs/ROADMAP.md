@@ -92,11 +92,10 @@ pick them up:
   ([#527](https://github.com/po4erk91/thread-keeper/issues/527)).** A new
   evidence body no longer hides a matching normalized title, including
   requests already rejected. Unrelated work remains eligible.
-- **Check required tools before starting background work
+- **Completed in v0.30.18: check required tools before starting background work
   ([#528](https://github.com/po4erk91/thread-keeper/issues/528)).** An audit
-  worker can start without the tools it needs to record its findings. Check
-  each phase's effective access before reserving capacity or starting a
-  worker, while preserving the parent's limits.
+  worker needs the tools to record its findings. Dispatch now checks each
+  phase before reserving capacity, while preserving the parent's limits.
 
 The first three gaps reproduced on current main with paired controls. The
 probes used synthetic data and temporary databases with background daemons disabled;
@@ -617,29 +616,14 @@ The earlier behavioral-inference suggestion
 has its verified retention gap in #455; provider policy and inference-quality
 work remain covered by #74 and #339.
 
-**Capability follow-up
-([#528](https://github.com/po4erk91/thread-keeper/issues/528), remaining work
-after [#353](https://github.com/po4erk91/thread-keeper/issues/353))**
+**Capability follow-up ([#528](https://github.com/po4erk91/thread-keeper/issues/528))**
 
 Curator's phase tool sets and cold-host catalog were repaired in
-[PR #452](https://github.com/po4erk91/thread-keeper/pull/452), released in
-v0.27.0. The remaining gap is checking required tools before dispatch,
-including Evolve. A reviewer can request `full` while its parent hides
-`evolve_issue_create`, queue decisions, and reporting tools. The parent
-allowlist correctly stays an upper bound, but dispatch does not check whether
-the child can finish its assigned work. Validate the required tools for each
-phase against both the server profile and adapter grants before reserving or
-launching a child. If the parent does not grant them, report the missing
-capability without widening access or spending a worker attempt. Preserve the
-existing separation of web research and privileged writes.
-
-A current-main probe reached the reviewer's process-start boundary and reserved
-a task while both its child environment and strict MCP configuration lacked
-the issue gate and queue-decision tools. A complete-parent control retained the
-required tools. A test-bench preflight refused the missing-tool case before
-reservation and still allowed the complete case. Process creation was
-intercepted throughout. Issue #528 tracks this dispatch gap; restricted
-research's existing handoff-tool preflight remains in place.
+[PR #452](https://github.com/po4erk91/thread-keeper/pull/452). The follow-up
+checks Evolve and Curator assignment requirements against the effective child
+catalog and applicable adapter grants before dispatch. Missing capabilities
+are reported without widening access or consuming a Curator attempt. Restricted
+research retains its handoff check and separation from privileged writes.
 
 **Delivered work**
 

@@ -2055,7 +2055,12 @@ children. The server receives the
 parent’s resolved allowlist and intersects it with the child profile, so a
 child cannot regain a tool its parent did not expose.
 `THREADKEEPER_CHILD_TOOL_PROFILE` explicitly selects a different child profile,
-still under that parent constraint.
+still under that parent constraint. Evolve and Curator check their assignment's
+required tools before reserving a worker. A `required_tools_missing` error names
+the missing catalog or adapter grants; expose those tools in the parent and
+select a child profile that includes them, then retry. Curator does not count
+this refusal as a worker attempt. Research keeps its separate restricted
+handoff check and never gains privileged write access.
 
 Profiles based on `core` include read-only `capability_search(query)`. It returns
 at most six matching capability *families* with a summary and the profile that

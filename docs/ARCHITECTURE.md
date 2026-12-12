@@ -240,6 +240,15 @@ reject accepted-memory writes from read/propose connections, and lesson/skill
 filesystem writers check the same capability. Operational signals and bounded,
 parent-authorized report handoffs use their existing ownership checks.
 
+Before reservation, Evolve assignments and Curator evaluation and verification
+check their required tools against the child profile after parent intersection
+and the applicable Claude or Codex grants. A missing capability returns
+`required_tools_missing` with the catalog or adapter tool names; it does not
+consume a Curator attempt. Operators can expose the named tools in the parent
+and choose a compatible child profile before retrying. Continuations retain the
+original requirements. Restricted research retains its separate handoff and
+adapter isolation checks.
+
 The proposal-review loop decides the queue (`memory_proposal_decide` does the
 same for one proposal from a foreground session). Both go through
 `decide_proposal`: it claims a pending proposal once, validates references
