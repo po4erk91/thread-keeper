@@ -813,7 +813,7 @@ No external research digest was available.
   [#355](https://github.com/po4erk91/thread-keeper/issues/355)).** Skill batches
   share one verified public digest and one retry budget. Each evaluation remains
   bound to its own batch, and unavailable evidence keeps the review advisory.
-- **Close lesson-read connections promptly ([#533](https://github.com/po4erk91/thread-keeper/issues/533), remaining cleanup after [#293](https://github.com/po4erk91/thread-keeper/issues/293)).** Large lesson
+- **Completed in v0.31.1: close lesson-read connections promptly ([#533](https://github.com/po4erk91/thread-keeper/issues/533), remaining cleanup after [#293](https://github.com/po4erk91/thread-keeper/issues/293)).** Large lesson
   reviews leave one connection per read open until garbage collection. Give
   `lesson_get` and `lesson_list` explicit connection ownership on success,
   missing or invalidated lessons, empty listings, and errors. Preserve

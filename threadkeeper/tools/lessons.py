@@ -39,6 +39,7 @@ from __future__ import annotations
 
 from array import array
 from collections import Counter
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
 import hashlib
@@ -1248,37 +1249,37 @@ def lesson_list(k: int = 20, query: str = "") -> str:
 
     Format per line: `<age>  <slug>  src=<src>  [score=<s>]  <summary>`
     """
-    conn = get_db()
-    _ensure_session(conn)
-    items = [item for item in iter_lessons() if not conn.execute(
-        "SELECT 1 FROM memory_authority WHERE artifact_kind='lesson' "
-        "AND artifact_id=? AND invalidated_at IS NOT NULL", (item["slug"],)
-    ).fetchone()]
-    if not items:
-        return "no_lessons"
-    limit = max(1, k)
-    header = f"lessons total={len(items)} path={get_path()}"
-    if query.strip():
-        ranked, mode = _rank_for_query(query.strip(), items)
-        selected = ranked[:limit]
-        header += f" query_mode={mode}"
-    else:
-        items.sort(key=lambda x: x["ts"], reverse=True)
-        selected = [(item, None) for item in items[:limit]]
-    now = int(datetime.now().timestamp())
-    out: list[str] = [header]
-    for it, score in selected:
-        record_lesson_access(conn, it, kind="view", now=now)
-        age = _age_label(max(0, now - it["ts"]))
-        src = it["source"] or "?"
-        score_part = f"score={score:.2f}  " if score is not None else ""
-        out.append(
-            f"  {age:>5s}  {it['slug']:30s}  src={src:8s}  {score_part}"
-            f"{_lesson_snippet(it)}"
-        )
-        out.extend(f"    {warning}" for warning in verification_warnings(conn, it))
-    conn.commit()
-    return "\n".join(out)
+    with closing(get_db()) as conn:
+        _ensure_session(conn)
+        items = [item for item in iter_lessons() if not conn.execute(
+            "SELECT 1 FROM memory_authority WHERE artifact_kind='lesson' "
+            "AND artifact_id=? AND invalidated_at IS NOT NULL", (item["slug"],)
+        ).fetchone()]
+        if not items:
+            return "no_lessons"
+        limit = max(1, k)
+        header = f"lessons total={len(items)} path={get_path()}"
+        if query.strip():
+            ranked, mode = _rank_for_query(query.strip(), items)
+            selected = ranked[:limit]
+            header += f" query_mode={mode}"
+        else:
+            items.sort(key=lambda x: x["ts"], reverse=True)
+            selected = [(item, None) for item in items[:limit]]
+        now = int(datetime.now().timestamp())
+        out: list[str] = [header]
+        for it, score in selected:
+            record_lesson_access(conn, it, kind="view", now=now)
+            age = _age_label(max(0, now - it["ts"]))
+            src = it["source"] or "?"
+            score_part = f"score={score:.2f}  " if score is not None else ""
+            out.append(
+                f"  {age:>5s}  {it['slug']:30s}  src={src:8s}  {score_part}"
+                f"{_lesson_snippet(it)}"
+            )
+            out.extend(f"    {warning}" for warning in verification_warnings(conn, it))
+        conn.commit()
+        return "\n".join(out)
 
 
 @write_tool()
@@ -1286,26 +1287,26 @@ def lesson_get(slug: str) -> str:
     """Return the full body of one lesson by slug. Useful when
     `lesson_list` surfaced something you want to read in full. Records a
     consultation except for server-authorized Curator audit tasks."""
-    conn = get_db()
-    _ensure_session(conn)
-    for it in iter_lessons():
-        if it["slug"] == slug:
-            blocked = conn.execute(
-                "SELECT 1 FROM memory_authority WHERE artifact_kind='lesson' "
-                "AND artifact_id=? AND invalidated_at IS NOT NULL", (slug,)
-            ).fetchone()
-            if blocked:
-                return f"ERR invalidated slug={slug}"
-            was_counted = record_lesson_access(conn, it, kind="use")
-            conn.commit()
-            if was_counted:
-                relist_opened_lesson(slug)
-            warnings = verification_warnings(conn, it)
-            owner_warning = owner_review_warning(it["body"])
-            if owner_warning:
-                warnings.insert(0, owner_warning)
-            return "\n\n".join([*warnings, it["body"]])
-    return f"ERR not_found slug={slug}"
+    with closing(get_db()) as conn:
+        _ensure_session(conn)
+        for it in iter_lessons():
+            if it["slug"] == slug:
+                blocked = conn.execute(
+                    "SELECT 1 FROM memory_authority WHERE artifact_kind='lesson' "
+                    "AND artifact_id=? AND invalidated_at IS NOT NULL", (slug,)
+                ).fetchone()
+                if blocked:
+                    return f"ERR invalidated slug={slug}"
+                was_counted = record_lesson_access(conn, it, kind="use")
+                conn.commit()
+                if was_counted:
+                    relist_opened_lesson(slug)
+                warnings = verification_warnings(conn, it)
+                owner_warning = owner_review_warning(it["body"])
+                if owner_warning:
+                    warnings.insert(0, owner_warning)
+                return "\n\n".join([*warnings, it["body"]])
+        return f"ERR not_found slug={slug}"
 
 
 @read_tool()
