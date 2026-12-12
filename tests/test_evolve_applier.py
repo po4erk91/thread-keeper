@@ -357,6 +357,7 @@ def test_apply_evolve_builds_spawn_call(tmp_path, monkeypatch):
     tools = calls["extra_allowed_tools"]
     assert "Bash" in tools and "Edit" in tools and "Write" in tools
     assert "evolve_mark_applied" in tools
+    assert {"evolve_mark_applied", "broadcast"} <= set(calls["_required_tools"])
 
     # prompt carries the suggestion + rationale + the required workflow
     p = calls["prompt"]
@@ -449,6 +450,7 @@ def test_apply_curator_report_builds_evolve_applier_spawn(
     assert "lesson_patch" in tools
     assert "skill_manage" in tools
     assert "evolve_mark_curator_report_applied" in tools
+    assert {"evolve_mark_curator_report_applied", "lesson_get", "broadcast"} <= set(calls["_required_tools"])
     assert "Bash" not in tools and "Edit" not in tools
     prompt = calls["prompt"]
     assert "Curator REPORT" in prompt
@@ -2110,6 +2112,7 @@ def test_apply_roadmap_issue_builds_evolve_applier_spawn(
     tools = calls["extra_allowed_tools"]
     assert "Bash" in tools and "Edit" in tools and "Write" in tools
     assert "evolve_mark_roadmap_issue_applied" in tools
+    assert {"evolve_mark_roadmap_issue_applied", "broadcast"} <= set(calls["_required_tools"])
     prompt = calls["prompt"]
     assert "ISSUE #6: Telemetry dashboard" in prompt
     assert "Need 24h counters" in prompt

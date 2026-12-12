@@ -64,7 +64,7 @@ def adapter_restrictions(cli, slim_config, argv):
 
 def record_launch_policy(conn, task_id, child_cid, *, access, namespace, origin,
                          allowed_tools, native_tools, profile, assignment_prompt=None,
-                         curator_launch=None, adapter_digest=None):
+                         curator_launch=None, adapter_digest=None, required_tools=()):
     task = conn.execute('SELECT * FROM tasks WHERE id=?', (task_id,)).fetchone()
     handoff = conn.execute(
         "SELECT pass_id FROM evolve_research_handoffs WHERE owner_cid=? AND status='pending'",
@@ -79,7 +79,7 @@ def record_launch_policy(conn, task_id, child_cid, *, access, namespace, origin,
         'handoff': handoff[0]['pass_id'] if len(handoff) == 1 else '',
         'assignment_prompt': task['prompt'] if assignment_prompt is None else assignment_prompt,
         'curator': curator_binding(curator_launch),
-        'adapter_digest': adapter_digest,
+        'adapter_digest': adapter_digest, 'required_tools': list(required_tools),
     }
     conn.execute(
         'INSERT INTO child_launch_policies(task_id,child_cid,payload) VALUES (?,?,?)',
@@ -132,6 +132,8 @@ def _valid_policy(policy, row):
         if not isinstance(policy['assignment_prompt'], str) or not policy['assignment_prompt']:
             return False
         if policy['curator'] is not None and not isinstance(policy['curator'], dict):
+            return False
+        if not _string_list(policy.get('required_tools', [])):
             return False
         digest = policy['adapter_digest']
         return isinstance(digest, str) and bool(re.fullmatch(r'[0-9a-f]{64}', digest))

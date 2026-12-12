@@ -99,6 +99,39 @@ _RESEARCH_POLICIES = {
 }
 
 
+def _required_tool_refusal(required, catalog, allowed_tools, cli):
+    """Check the selected catalog and adapter grants before reserving work."""
+    required = frozenset(required)
+    missing = required - set(catalog)
+    if missing:
+        return "ERR required_tools_missing catalog=" + ",".join(sorted(missing))
+    if cli in {"claude", "codex"}:
+        granted = {
+            name[len(_THREAD_KEEPER_TOOL_PREFIX):]
+            for name in allowed_tools if name.startswith(_THREAD_KEEPER_TOOL_PREFIX)
+        }
+        missing = required - granted
+        if missing:
+            return "ERR required_tools_missing adapter=" + ",".join(sorted(missing))
+    return ""
+
+
+def _legacy_retry_required_tools(role, curator_launch, extra_allowed_tools):
+    """Recover assignment requirements from a policy saved before this check."""
+    if role == "evolve_reviewer":
+        return ("broadcast", "evolve_decide", "evolve_issue_create")
+    if role != "evolve_applier" and curator_launch is None:
+        return ()
+    required = {
+        tool.removeprefix(_THREAD_KEEPER_TOOL_PREFIX)
+        for tool in extra_allowed_tools.split(",")
+        if tool.startswith(_THREAD_KEEPER_TOOL_PREFIX)
+    }
+    if role == "evolve_applier":
+        required.add("broadcast")
+    return tuple(sorted(required))
+
+
 def _claude_supports_restricted(bin_path: str) -> bool:
     """Fail closed when the installed CLI cannot isolate research settings."""
     try:
@@ -860,6 +893,7 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
                 memory_access: str = "read_only",
                 _memory_capability: object | None = None,
                 _audit_base_branch: str = "",
+                _required_tools: tuple[str, ...] = (),
                 _retry_policy: dict | None = None,
                 _retry_capability: object | None = None) -> str:
     """Launch a NEW claude session in parallel — your primary parallelism primitive.
@@ -1252,6 +1286,19 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
         ]
     if _retry_policy is not None:
         child_allowed_tools = list(_retry_policy["allowed_tools"])
+    required_tools = _required_tools
+    if _retry_policy is not None:
+        saved_requirements = _retry_policy.get("required_tools")
+        required_tools = (
+            tuple(saved_requirements) if saved_requirements is not None
+            else _legacy_retry_required_tools(role_clean, curator_launch, extra_allowed_tools)
+        )
+    refusal = _required_tool_refusal(
+        required_tools, filter(None, child_env[TOOL_PARENT_ALLOWLIST_ENV].split(",")),
+        child_allowed_tools, chosen_cli,
+    )
+    if refusal:
+        return refusal
     if chosen_cli != "claude":
         from ..adapters import get_adapter
         _ad = get_adapter(chosen_cli)
@@ -1417,7 +1464,7 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
             profile={key: child_env[key] for key in (TOOL_PROFILE_ENV, TOOL_PARENT_ALLOWLIST_ENV)},
             assignment_prompt=_retry_policy["assignment_prompt"] if _retry_policy is not None else None,
             curator_launch=curator_launch,
-            adapter_digest=adapter_digest,
+            adapter_digest=adapter_digest, required_tools=required_tools,
         )
         if curator_launch is not None:
             from ..curator import _record_curator_child_launch
@@ -1713,6 +1760,7 @@ def _spawn_evolve_reviewer(prompt: str, cwd: str = "", append_system: str = "",
         _memory_capability=TRUSTED_LAUNCH,
         _bypass_capability=_EVOLVE_BYPASS_CAPABILITY,
         _audit_base_branch=audit_base_branch,
+        _required_tools=("evolve_issue_create", "evolve_decide", "broadcast"),
     )
 
 
@@ -1721,7 +1769,8 @@ def _spawn_evolve_applier(prompt: str, cwd: str = "", append_system: str = "",
                           extra_allowed_tools: str = "",
                           capture_output: bool = True,
                           visible: bool = True,
-                          slim: bool = True) -> str:
+                          slim: bool = True,
+                          required_tools: tuple[str, ...] = ("broadcast",)) -> str:
     """Launch the privileged applier through a server-owned capability."""
     from ..memory_access import TRUSTED_LAUNCH
     return _spawn_impl(
@@ -1740,6 +1789,7 @@ def _spawn_evolve_applier(prompt: str, cwd: str = "", append_system: str = "",
         memory_access="write",
         _memory_capability=TRUSTED_LAUNCH,
         _bypass_capability=_EVOLVE_BYPASS_CAPABILITY,
+        _required_tools=required_tools,
     )
 
 
@@ -1775,6 +1825,7 @@ def _spawn_evolve_applier_maintenance(
     prompt: str, cwd: str = "", append_system: str = "", model: str = "",
     effort: str = "", extra_allowed_tools: str = "",
     capture_output: bool = True, visible: bool = True, slim: bool = True,
+    required_tools: tuple[str, ...] = ("broadcast",),
 ) -> str:
     """Launch an applier maintenance child with fixed provenance, no bypass."""
     from ..memory_access import TRUSTED_LAUNCH
@@ -1793,6 +1844,7 @@ def _spawn_evolve_applier_maintenance(
         slim=slim,
         memory_access="write",
         _memory_capability=TRUSTED_LAUNCH,
+        _required_tools=required_tools,
     )
 
 

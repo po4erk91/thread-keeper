@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import pytest
+from pathlib import Path
 
 _FAKE_CID = "44445555-6666-7777-8888-999900001111"
 
@@ -145,8 +146,11 @@ def test_public_and_private_generic_spawn_cannot_grant_write(mp_with_cid, monkey
 def test_trusted_evolve_launchers_have_explicit_memory_write(mp_with_cid, monkeypatch, launcher):
     pkg, spawn_mod, launched = _setup(mp_with_cid, monkeypatch, routed_cli='claude')
     monkeypatch.setattr(spawn_mod, '_install_gh_safety_wrapper', lambda _: (pkg['tmp'], 'gh'))
-    out = getattr(spawn_mod, launcher)(prompt='x', cwd=str(pkg['tmp']),
-                                     visible=False, capture_output=False)
+    out = getattr(spawn_mod, launcher)(
+        prompt='x', cwd=str(pkg['tmp']), visible=False, capture_output=False,
+        extra_allowed_tools='mcp__thread-keeper__evolve_issue_create,'
+                            'mcp__thread-keeper__evolve_decide',
+    )
     assert out.startswith('ok task='), out
     assert launched[0]['env']['THREADKEEPER_MEMORY_ACCESS'] == 'write'
     assert launched[0]['env']['THREADKEEPER_WRITE_ORIGIN'] in {'evolve', 'evolve_apply'}
@@ -415,3 +419,126 @@ def test_watchdog_refuses_changed_curator_binding(mp_with_cid, monkeypatch):
     assert len(launched) == 1
     assert conn.execute('SELECT count(*) FROM tasks').fetchone()[0] == 1
     conn.close()
+
+
+@pytest.mark.parametrize("missing", ["evolve_issue_create", "evolve_decide", "broadcast"])
+def test_reviewer_missing_required_tool_never_reserves_or_launches(mp_with_cid, monkeypatch, missing):
+    pkg, spawn_mod, launched = _setup(mp_with_cid, monkeypatch, routed_cli="claude")
+    import threadkeeper._mcp as registry
+    parent = set(registry.active_tool_names()) - {missing}
+    monkeypatch.setattr(registry, "active_tool_names", lambda: parent)
+    monkeypatch.setattr(spawn_mod, "_install_gh_safety_wrapper", lambda _: (pkg["tmp"], "gh"))
+    result = spawn_mod._spawn_evolve_reviewer(
+        "audit", cwd=str(pkg["tmp"]), visible=False, capture_output=False,
+        extra_allowed_tools="mcp__thread-keeper__evolve_issue_create,mcp__thread-keeper__evolve_decide",
+    )
+    assert result == f"ERR required_tools_missing catalog={missing}"
+    assert not launched
+    conn = pkg["db"].get_db()
+    assert conn.execute("SELECT count(*) FROM tasks").fetchone()[0] == 0
+    conn.close()
+
+
+def test_reviewer_complete_catalog_launches_with_strict_child_config(mp_with_cid, monkeypatch):
+    import json
+    pkg, spawn_mod, launched = _setup(mp_with_cid, monkeypatch, routed_cli="claude")
+    import threadkeeper._mcp as registry
+    parent = set(registry.active_tool_names()) - {"sync_now"}
+    monkeypatch.setattr(registry, "active_tool_names", lambda: parent)
+    monkeypatch.setattr(spawn_mod, "_install_gh_safety_wrapper", lambda _: (pkg["tmp"], "gh"))
+    result = spawn_mod._spawn_evolve_reviewer(
+        "audit", cwd=str(pkg["tmp"]), visible=False, capture_output=False,
+        extra_allowed_tools="mcp__thread-keeper__evolve_issue_create,mcp__thread-keeper__evolve_decide",
+    )
+    assert result.startswith("ok task="), result
+    args = launched[0]["args"]
+    assert "--strict-mcp-config" in args
+    config = json.loads(Path(args[args.index("--mcp-config") + 1]).read_text())
+    names = set(config["mcpServers"]["thread-keeper"]["env"]["THREADKEEPER_TOOL_PARENT_ALLOWLIST"].split(","))
+    assert {"evolve_issue_create", "evolve_decide", "broadcast"} <= names
+    assert "sync_now" not in names
+    conn = pkg["db"].get_db()
+    assert conn.execute("SELECT count(*) FROM tasks").fetchone()[0] == 1
+    conn.close()
+
+
+@pytest.mark.parametrize("cli", ["claude", "codex"])
+def test_adapter_grant_must_include_required_tool(mp_with_cid, monkeypatch, cli):
+    pkg, spawn_mod, launched = _setup(mp_with_cid, monkeypatch, routed_cli=cli)
+    result = spawn_mod._spawn_impl(
+        "audit", cwd=str(pkg["tmp"]), visible=False, capture_output=False,
+        role="evolve_applier", allowed_tools_override=("mcp__thread-keeper__broadcast",),
+        _required_tools=("broadcast", "evolve_mark_applied"),
+    )
+    assert result == "ERR required_tools_missing adapter=evolve_mark_applied"
+    assert not launched
+    conn = pkg["db"].get_db()
+    assert conn.execute("SELECT count(*) FROM tasks").fetchone()[0] == 0
+    conn.close()
+
+
+@pytest.mark.parametrize("phase,missing", [("evaluate", "lesson_get"), ("verify", "curator_report_write")])
+def test_curator_phase_refuses_missing_assignment_tool(mp_with_cid, monkeypatch, phase, missing):
+    pkg, spawn_mod, launched = _setup(mp_with_cid, monkeypatch, routed_cli="claude")
+    import threadkeeper._mcp as registry
+    from threadkeeper import curator
+    parent = set(registry.active_tool_names()) - {missing}
+    monkeypatch.setattr(registry, "active_tool_names", lambda: parent)
+    tools = curator._evaluation_contract("advisory", None)[1] if phase == "evaluate" else curator._verify_tools(False)
+    result = curator._spawn_batch_child(
+        "pass-test", curator.CURATOR_REPORTS_DIR / "snapshots" / "pass-test" if phase == "verify" else None,
+        "audit", tools, phase=phase, verify_batch=1 if phase == "verify" else 0,
+    )
+    assert result == f"ERR required_tools_missing catalog={missing}"
+    assert not launched
+    conn = pkg["db"].get_db()
+    assert conn.execute("SELECT count(*) FROM tasks").fetchone()[0] == 0
+    conn.close()
+
+
+@pytest.mark.parametrize("missing", [
+    "evolve_mark_applied", "evolve_mark_roadmap_issue_applied",
+    "evolve_mark_curator_report_applied",
+])
+def test_applier_completion_route_refuses_missing_tool(mp_with_cid, monkeypatch, missing):
+    pkg, spawn_mod, launched = _setup(mp_with_cid, monkeypatch, routed_cli="claude")
+    import threadkeeper._mcp as registry
+    parent = set(registry.active_tool_names()) - {missing}
+    monkeypatch.setattr(registry, "active_tool_names", lambda: parent)
+    monkeypatch.setattr(spawn_mod, "_install_gh_safety_wrapper", lambda _: (pkg["tmp"], "gh"))
+    result = spawn_mod._spawn_evolve_applier(
+        "apply", cwd=str(pkg["tmp"]), visible=False, capture_output=False,
+        required_tools=("broadcast", missing),
+        extra_allowed_tools="mcp__thread-keeper__" + missing,
+    )
+    assert result == f"ERR required_tools_missing catalog={missing}"
+    assert not launched
+    conn = pkg["db"].get_db()
+    assert conn.execute("SELECT count(*) FROM tasks").fetchone()[0] == 0
+    conn.close()
+
+
+def test_child_profile_override_cannot_hide_required_reviewer_tools(mp_with_cid, monkeypatch):
+    pkg, spawn_mod, launched = _setup(mp_with_cid, monkeypatch, routed_cli="claude")
+    monkeypatch.setenv("THREADKEEPER_CHILD_TOOL_PROFILE", "core")
+    monkeypatch.setattr(spawn_mod, "_install_gh_safety_wrapper", lambda _: (pkg["tmp"], "gh"))
+    result = spawn_mod._spawn_evolve_reviewer(
+        "audit", cwd=str(pkg["tmp"]), visible=False, capture_output=False,
+        extra_allowed_tools="mcp__thread-keeper__evolve_issue_create,mcp__thread-keeper__evolve_decide",
+    )
+    assert result == "ERR required_tools_missing catalog=evolve_decide,evolve_issue_create"
+    assert not launched
+
+
+@pytest.mark.parametrize("phase", ["evaluate", "verify"])
+def test_curator_complete_phase_catalog_launches(mp_with_cid, monkeypatch, phase):
+    pkg, spawn_mod, launched = _setup(mp_with_cid, monkeypatch, routed_cli="claude")
+    from threadkeeper import curator
+    tools = curator._evaluation_contract("advisory", None)[1] if phase == "evaluate" else curator._verify_tools(False)
+    result = curator._spawn_batch_child(
+        "pass-test", curator.CURATOR_REPORTS_DIR / "snapshots" / "pass-test" if phase == "verify" else None,
+        "audit", tools, phase=phase, verify_batch=1 if phase == "verify" else 0,
+    )
+    assert result.startswith("ok task="), result
+    assert len(launched) == 1
+    assert launched[0]["env"]["THREADKEEPER_MEMORY_ACCESS"] == "write"
