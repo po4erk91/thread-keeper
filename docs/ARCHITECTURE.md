@@ -1067,6 +1067,12 @@ moving the high-water forward; `force=True` bypasses this due gate.
   `Bash,Edit,Write` but **no** `WebSearch`/`WebFetch`) that audits the repo and
   does the GitHub/ROADMAP writes, consuming the digest inside an explicit
   `<<<EVOLVE_RESEARCH_DATA … EVOLVE_RESEARCH_DATA` fence it must treat as data.
+  GitHub issue creation takes a nonblocking file lock scoped to the local store
+  before checking history and holds it through publication and ledger recording.
+  Overlapping calls return `ERR issue_create_busy retry` and may retry after the
+  owner finishes; unrelated candidates can then proceed. The lock covers all
+  repositories sharing the ledger and does not coordinate independent stores on
+  different machines. Network calls run outside SQLite write transactions.
   GitHub issue creation goes through `evolve_issue_create(...)`: it fetches a
   paginated oldest-first REST issue listing with `state=all`, includes closed
   `not_planned` issues in the duplicate/rejected set, compares candidates

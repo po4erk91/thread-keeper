@@ -878,7 +878,7 @@ def _record_issue_filed(
     _ensure_evolve_issue_ledger(conn)
     now = int(time.time())
     conn.execute(
-        "INSERT OR IGNORE INTO evolve_issues "
+        "INSERT INTO evolve_issues "
         "(issue_number, issue_url, title, fingerprint, content_hash, state, "
         "source, created_at) VALUES (?,?,?,?,?,?,?,?)",
         (
@@ -931,6 +931,25 @@ def create_reviewer_issue(
         return "ERR title_required"
     if not cleaned_body:
         return "ERR body_required"
+    # The ledger is shared by all repositories in this store, so its lock
+    # must cover the whole store as well as every publication destination.
+    store = DB_PATH.resolve()
+    lock_name = "evolve-issue-" + hashlib.sha256(os.fsencode(store)).hexdigest()
+    try:
+        with single_flight_lock(lock_name, lock_dir=store.parent) as locked:
+            if not locked:
+                return "ERR issue_create_busy retry"
+            return _create_reviewer_issue_locked(cleaned_title, cleaned_body, labels, repo_root)
+    except OSError as e:
+        return f"ERR issue_create_lock_error: {e}"
+
+
+def _create_reviewer_issue_locked(
+    cleaned_title: str,
+    cleaned_body: str,
+    labels: str,
+    repo_root: Path | str | None,
+) -> str:
     conn = get_db()
     _ensure_evolve_issue_ledger(conn)
     existing, err = _fetch_github_issues_for_dedup(repo_root)

@@ -141,18 +141,14 @@ fixtures, MCP annotations, and bounded private tracing. No additional
 research-specific issue was warranted. There were no pending legacy
 suggestions.
 
-**Serialize overlapping issue submissions
-([#548](https://github.com/po4erk91/thread-keeper/issues/548)).**
+**Serialize overlapping issue submissions (implemented in v0.31.7,
+[#548](https://github.com/po4erk91/thread-keeper/issues/548)).**
 
-People reviewing the same improvement from two local sessions can still
-create duplicate issues through the required gate. Both calls can finish
-their checks before either records the new issue. The ledger's unique
-fingerprint is written after publication, so it cannot prevent the second
-write. Protect the full check, publication, and recording interval for callers
-sharing a store and repository. Keep competing requests retryable and preserve
-the existing content-safety and GitHub-budget checks without holding a
-database write transaction during network calls. The history, ledger, and
-sequential title checks from #103 and #527 remain implemented.
+The issue gate now serializes the history check, publication, and ledger
+recording for callers sharing a local store. An overlapping call can retry after
+the first finishes. The existing safety and GitHub budget checks remain in
+place, without a database write transaction during network calls. Separate
+stores on different machines are not coordinated.
 
 A controlled local probe captured two overlapping create requests and two
 filed events, while the ledger held one row. A serialized test-bench control
