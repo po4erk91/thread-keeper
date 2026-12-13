@@ -162,6 +162,8 @@ class AgentStatusSnapshot(_Lenient):
     generated_at: int = 0
     rss_freshness: str = "cached"
     running_count: int = 0
+    displayed_agent_count: int = 0
+    omitted_agent_count: int = 0
     total_rss_kb: int = 0
     total_rss_mb: int = 0
     enabled_loop_count: int = 0

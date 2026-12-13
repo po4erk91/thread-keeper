@@ -430,8 +430,8 @@ def _running_agents(conn, now: int, limit: int) -> list[dict[str, Any]]:
         "SELECT id, pid, parent_cid, spawned_cid, cwd, prompt, role, started_at, "
         "ended_at, return_code, rss_kb, rss_updated_at "
         "FROM tasks WHERE ended_at IS NULL "
-        "ORDER BY started_at DESC LIMIT ?",
-        (int(limit),),
+        "ORDER BY started_at DESC, id DESC LIMIT ?",
+        (max(0, int(limit)),),
     ).fetchall()
 
     agents: list[dict[str, Any]] = []
@@ -465,6 +465,30 @@ def _running_agents(conn, now: int, limit: int) -> list[dict[str, Any]]:
         })
 
     return agents
+
+
+def _running_summary(conn) -> dict[str, dict[str, int]]:
+    """Aggregate cached workers, reading prompt prefixes only for legacy roles."""
+    whitespace = (
+        " \t\n\r\v\f\x1c\x1d\x1e\x1f\x85\xa0\u1680"
+        "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007"
+        "\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+    )
+    rows = conn.execute(
+        "SELECT role, CASE WHEN TRIM(COALESCE(role, ''), ?) = '' "
+        "THEN SUBSTR(prompt, 1, 1200) ELSE '' END AS legacy_prompt, "
+        "COUNT(*) AS count, SUM(COALESCE(rss_kb, 0)) AS rss_kb, "
+        "SUM(COALESCE(rss_kb, 0) / 1024) AS rss_mb "
+        "FROM tasks WHERE ended_at IS NULL GROUP BY role, legacy_prompt",
+        (whitespace,),
+    )
+    summary: dict[str, dict[str, int]] = {}
+    for row in rows:
+        role = _task_role(row["role"], row["legacy_prompt"])
+        totals = summary.setdefault(role, {"count": 0, "rss_kb": 0, "rss_mb": 0})
+        for key in totals:
+            totals[key] += row[key]
+    return summary
 
 
 def _scalar(conn, sql: str) -> int:
@@ -790,6 +814,7 @@ def _loop_status(
     conn,
     loop: dict[str, Any],
     agents_by_role: dict[str, list[dict[str, Any]]],
+    summary_by_role: dict[str, dict[str, int]],
     now: int,
     *,
     allow_external: bool = True,
@@ -804,7 +829,9 @@ def _loop_status(
     last = _last_event(conn, loop.get("result_events", loop["event"]), now)
     health = _daemon_health(conn, loop, interval_s, now)
     running = agents_by_role.get(loop.get("role", ""), [])
-    rss_mb = sum(a["rss_mb"] for a in running)
+    totals = summary_by_role.get(loop.get("role", ""), {}) if loop.get("role") else {}
+    running_count = totals.get("count", 0)
+    rss_mb = totals.get("rss_mb", 0)
     due = False
     if enabled and not loop.get("liveness_only"):
         last_at = last["at"]
@@ -813,7 +840,7 @@ def _loop_status(
         else:
             due = now >= int(last_at) + int(interval_s)
 
-    if running:
+    if running_count:
         status = "running"
     elif not enabled:
         status = "off"
@@ -828,8 +855,8 @@ def _loop_status(
 
     work = loop["work"]
     last_summary = last["summary"]
-    if running:
-        work = running[0]["work"]
+    if running_count:
+        work = running[0]["work"] if running else loop["work"]
     elif status == "ready":
         work = loop["work"]
     elif last_summary:
@@ -862,9 +889,9 @@ def _loop_status(
         "backlog_count": backlog,
         "backlog_label": loop.get("backlog_label", ""),
         "running_agents": running,
-        "running_agent_count": len(running),
+        "running_agent_count": running_count,
         "rss_mb": rss_mb,
-        "rss_kb": rss_mb * 1024,
+        "rss_kb": totals.get("rss_kb", 0),
         **({"batches": curator_batches} if curator_batches else {}),
         **health,
     }
@@ -873,6 +900,7 @@ def _loop_status(
 def _loop_statuses(
     conn,
     agents: list[dict[str, Any]],
+    summary_by_role: dict[str, dict[str, int]],
     now: int,
     *,
     allow_external: bool = True,
@@ -888,6 +916,7 @@ def _loop_statuses(
             conn,
             loop,
             agents_by_role,
+            summary_by_role,
             now,
             allow_external=allow_external,
         )
@@ -1317,7 +1346,9 @@ def _agent_status_snapshot(
     allow_external: bool = True,
 ) -> dict[str, Any]:
     agents = _running_agents(conn, now, limit)
-    loops = _loop_statuses(conn, agents, now, allow_external=allow_external)
+    summary = _running_summary(conn)
+    loops = _loop_statuses(conn, agents, summary, now, allow_external=allow_external)
+    running_count = sum(totals["count"] for totals in summary.values())
     github_budget = github_budget_state(
         conn,
         now_t=now,
@@ -1327,9 +1358,11 @@ def _agent_status_snapshot(
     return {
         "generated_at": now,
         "rss_freshness": freshness,
-        "running_count": len(agents),
-        "total_rss_kb": sum(a["rss_kb"] for a in agents),
-        "total_rss_mb": sum(a["rss_mb"] for a in agents),
+        "running_count": running_count,
+        "displayed_agent_count": len(agents),
+        "omitted_agent_count": max(0, running_count - len(agents)),
+        "total_rss_kb": sum(totals["rss_kb"] for totals in summary.values()),
+        "total_rss_mb": sum(totals["rss_mb"] for totals in summary.values()),
         "enabled_loop_count": sum(1 for loop in loops if loop["enabled"]),
         "running_loop_count": sum(1 for loop in loops if loop["status"] == "running"),
         "ready_loop_count": sum(1 for loop in loops if loop["status"] == "ready"),
@@ -1418,9 +1451,12 @@ def format_agent_status(snapshot: dict[str, Any]) -> str:
             f"desc={json.dumps(loop.get('description', ''), ensure_ascii=False)} "
             f"work={json.dumps(loop['work'], ensure_ascii=False)}"
         )
-    if snapshot["agents"]:
+    if snapshot.get("running_count", 0):
         lines.append(
-            f"agents={snapshot['running_count']} rss_total={snapshot['total_rss_mb']}MB"
+            f"agents={snapshot['running_count']} "
+            f"displayed={snapshot.get('displayed_agent_count', len(snapshot['agents']))} "
+            f"omitted={snapshot.get('omitted_agent_count', 0)} "
+            f"rss_total={snapshot['total_rss_mb']}MB"
         )
     for agent in snapshot["agents"]:
         lines.append(
