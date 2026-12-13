@@ -7,6 +7,12 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.31.6 — 2026-12-13
+
+### Fixed
+
+- Keep local files and private memory out of Evolve public research while preserving its checked handoff. Research now requires a Claude API key and a CLI with bare mode.
+
 ## v0.31.5 — 2026-12-13
 
 ### Fixed

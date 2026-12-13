@@ -1059,8 +1059,9 @@ moving the high-water forward; `force=True` bypasses this due gate.
   To avoid completing the lethal trifecta (private data + untrusted web content +
   exfiltration) in one child (#79), the pass is **split across two alternating
   phases**, chosen by the last recorded spawn phase: (1) a **research** child
-  (`permission_mode="dontAsk"`, web and repository read tools, and the
-  checked handoff — no `Bash`, generic `Write`, `bypassPermissions`, or `gh`)
+  (`permission_mode="dontAsk"`, web tools, a fixed bounded public overview,
+  and the checked handoff — no local file or memory readers, `Bash`, generic
+  `Write`, `bypassPermissions`, or `gh`)
   that submits external findings through `evolve_research_handoff`; then (2)
   an **audit** child (`bypassPermissions` +
   `Bash,Edit,Write` but **no** `WebSearch`/`WebFetch`) that audits the repo and
@@ -1601,9 +1602,15 @@ adapter and model resolution, Evolve and Curator research require Claude with
 set, strict MCP configuration, and a parent-limited thread-keeper tool set.
 The research MCP server uses the launcher's current runtime and package so a
 separately configured or older server cannot ignore that tool limit.
-Evolve has web and repository read tools plus its checked handoff and broadcast;
-Curator has web tools and its checked handoff only. The handoff tools must be
-available under both the parent and configured child profiles. Unsupported
+Evolve has web tools plus its checked handoff and broadcast; Curator has web
+tools and its checked handoff only. Neither has general file or memory readers.
+Evolve supplies a fixed public overview, never source excerpts or memory bodies;
+it also requires `--bare` to skip automatic local instruction discovery, an
+explicit system prompt, and `ANTHROPIC_API_KEY` because bare mode does not use
+subscription or keychain authentication. Missing capabilities, credentials, or
+a missing or oversized overview refuse dispatch before reservation. The web-free
+audit reads local source and checks whether research is already tracked. The
+handoff tools must be available under both the parent and configured child profiles. Unsupported
 adapters and older Claude versions are refused before task reservation;
 implementation and audit workers retain their existing policy.
 

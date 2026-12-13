@@ -188,10 +188,22 @@ Mitigations:
 
 Evolve and Curator research dispatch only through a Claude CLI that supports
 `--restricted`. The launcher selects explicit native tools, uses `dontAsk`,
-and isolates MCP configuration to the exact thread-keeper handoff tools.
+and isolates MCP configuration to the approved thread-keeper handoff and
+reporting tools.
 Codex, Copilot, Antigravity, and older Claude builds are refused before task
 reservation because their adapters do not enforce this policy. The existing
-task-bound handoff checks still decide whether a digest can be written.
+task-bound handoff checks still decide whether a digest can be written. Evolve
+receives a fixed, bounded public product overview, not local source or memory
+content; its research worker has no general file readers, shell, or memory
+tools. Missing or oversized overview data refuses dispatch before reservation.
+Evolve also requires Claude `--bare`, an explicit system prompt, and an
+`ANTHROPIC_API_KEY`; bare mode skips local instruction discovery but does not
+use subscription or keychain authentication. Missing support or credentials
+refuse dispatch before reservation. Managed policy and managed plugin hooks
+remain subject to the CLI's own behavior. The web-free audit reads local
+material and checks the untrusted digest. Web search and fetch send requests
+externally; removing shell alone would not stop
+those requests from carrying private text.
 
 ### Curator web research (private library → external web)
 

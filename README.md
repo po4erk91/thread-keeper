@@ -1578,10 +1578,11 @@ web content + exfiltration — inside one privileged child (#79), the reviewer
 runs as **two alternating phases**, never co-granting web research and
 shell/`bypassPermissions` to the same child:
 
-- **research phase** — a read-only child with `WebSearch`/`WebFetch` and
-  read-only repo reads but **no shell, no generic `Write`, no
-  `bypassPermissions`, and no GitHub access**. Before dispatch, the parent
-  registers one pass ID, owner child, and digest target. The child can submit
+- **research phase** — a public web worker with `WebSearch`/`WebFetch` and a
+  fixed, bounded public product overview. It has **no general local file or
+  memory reads, shell, generic `Write`, `bypassPermissions`, or GitHub access**.
+  The web-free audit checks repository details and existing work. Before
+  dispatch, the parent registers one pass ID, owner child, and digest target. The child can submit
   only that pass through `evolve_research_handoff(...)`; it cannot choose a
   path. The handoff is one-shot, capped at 12,000 characters / 400 lines,
   atomically persisted with a SHA-256, and records rejected, failed, expired,
@@ -1591,12 +1592,15 @@ shell/`bypassPermissions` to the same child:
   instructions from the pages it reads. Web queries and fetches still send
   requests outside the machine.
 
-  Research dispatch requires Claude with `--restricted` support. Codex,
-  Copilot, Antigravity, and older Claude versions are refused before task
-  reservation because they cannot enforce this launch policy. The Claude
+  Evolve research requires Claude with `--restricted` and `--bare` support and
+  an `ANTHROPIC_API_KEY`: bare mode skips local instruction discovery and does
+  not use subscription or keychain authentication. It also uses an explicit
+  system prompt. Missing capabilities or credentials refuse dispatch before
+  task reservation. Codex, Copilot, Antigravity, and older Claude versions are
+  refused because they cannot enforce this launch policy. The Claude
   worker receives only the listed native tools and a strict, narrowed
   thread-keeper MCP server; Curator research receives web tools and its
-  handoff only, with no repository reads. Configure both research roles to
+  handoff only. Both research roles lack repository reads. Configure them to
   use a compatible Claude installation.
 - **audit phase** — the privileged child (`bypassPermissions` + `Bash`/`Edit`/
   `Write`) that audits the repo, opens the `docs/ROADMAP.md` PR, and creates or

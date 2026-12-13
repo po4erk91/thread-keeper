@@ -31,6 +31,8 @@ def _configure(monkeypatch, cli):
     monkeypatch.setattr(spawn, "_claude_bin", lambda: "/fake/claude")
     monkeypatch.setattr(identity, "_active_cli", cli)
     monkeypatch.setattr(spawn, "_claude_supports_restricted", lambda _: True)
+    monkeypatch.setattr(spawn, "_claude_supports_bare", lambda _: True)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "synthetic-test-key")
     monkeypatch.setattr(config, "resolve_agent", lambda role, active_cli=None: cli)
     monkeypatch.setattr(config, "resolve_model", lambda cli, role="": "")
     monkeypatch.setattr(config, "resolve_effort", lambda cli, role="": "")
@@ -72,11 +74,20 @@ def test_claude_research_limits_native_and_mcp_tools(mp_with_cid, monkeypatch, k
     assert "ok task=" in out
     argv = captured["args"]
     assert "--restricted" in argv
+    if kind == "evolve":
+        assert "--bare" in argv
+        assert "--system-prompt" in argv
+        assert "--append-system-prompt" not in argv
     assert argv[argv.index("--permission-mode") + 1] == "dontAsk"
     native = set(argv[argv.index("--tools") + 1].split(","))
-    assert native == ({"WebSearch", "WebFetch", "ToolSearch"} | (
-        {"Read", "Glob", "Grep"} if kind == "evolve" else set()
-    ))
+    assert native == {"WebSearch", "WebFetch", "ToolSearch"}
+    allowed_start = argv.index("--allowedTools") + 1
+    allowed_end = next((i for i in range(allowed_start, len(argv))
+                        if argv[i].startswith("--")), len(argv))
+    allowed = set(argv[allowed_start:allowed_end])
+    expected_mcp = ({"evolve_research_handoff", "broadcast"} if kind == "evolve"
+                    else {"curator_research_write"})
+    assert allowed == native | {"mcp__thread-keeper__" + name for name in expected_mcp}
     assert "--strict-mcp-config" in argv
     config = json.loads(spawn.Path(argv[argv.index("--mcp-config") + 1]).read_text())
     assert set(config["mcpServers"]) == {"thread-keeper"}
@@ -186,3 +197,70 @@ def test_watchdog_transfers_pending_research_handoff_and_restrictions(mp_with_ci
     assert evolve.submit_research_handoff(pass_id, 'new').startswith('ok pass_id=')
     assert evolve.submit_research_handoff(pass_id, 'replay') == 'ERR research_handoff_not_pending status=accepted'
     conn.close()
+
+
+def test_evolve_research_excludes_local_input_and_accepts_handoff(mp_with_cid, monkeypatch):
+    pkg = mp_with_cid(CID)
+    import threadkeeper.evolve_daemon as evolve
+    spawn = _configure(monkeypatch, "claude")
+    secret = "SYNTHETIC_PRIVATE_SOURCE_DO_NOT_SEND_123456"
+    (pkg["tmp"] / "README.md").write_text(secret)
+    (pkg["tmp"] / ".env").write_text(secret)
+    captured = {}
+
+    class FakePopen:
+        pid = 12345
+
+        def __init__(self, args, **kwargs):
+            captured["args"] = list(args)
+
+    monkeypatch.setattr(spawn.subprocess, "Popen", FakePopen)
+    out = _launch_research("evolve", pkg)
+    assert out.startswith("spawned research")
+    argv = captured["args"]
+    prompt = argv[argv.index("--bare") + 1]
+    system = argv[argv.index("--system-prompt") + 1]
+    assert evolve.EVOLVE_PUBLIC_RESEARCH_OVERVIEW in prompt
+    assert secret not in prompt + system
+    assert str(pkg["tmp"]) not in prompt + system
+    assert CID not in prompt + system
+    assert len(evolve.EVOLVE_PUBLIC_RESEARCH_OVERVIEW) <= 512
+    handoff = pkg["db"].get_db().execute(
+        "SELECT pass_id, owner_cid FROM evolve_research_handoffs"
+    ).fetchone()
+    monkeypatch.setenv("THREADKEEPER_SPAWNED_CHILD", "1")
+    monkeypatch.setenv("THREADKEEPER_WRITE_ORIGIN", "evolve")
+    monkeypatch.setattr(evolve.identity, "_detect_self_cid", lambda: handoff["owner_cid"])
+    assert evolve.submit_research_handoff(
+        handoff["pass_id"], "- idea: research public standards\n  sources: https://example.com"
+    ).startswith("ok pass_id=")
+
+
+@pytest.mark.parametrize("overview", ["", "x" * 513])
+def test_evolve_refuses_missing_or_oversize_public_overview_before_reservation(
+    mp_with_cid, monkeypatch, overview,
+):
+    pkg = mp_with_cid(CID)
+    import threadkeeper.evolve_daemon as evolve
+    spawn = _configure(monkeypatch, "claude")
+    monkeypatch.setattr(evolve, "EVOLVE_PUBLIC_RESEARCH_OVERVIEW", overview)
+    monkeypatch.setattr(spawn.subprocess, "Popen", lambda *a, **k: pytest.fail("launched"))
+    assert _launch_research("evolve", pkg) == "research_safe_context_unavailable"
+    conn = pkg["db"].get_db()
+    assert conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM evolve_research_handoffs").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("missing", ["bare", "api_key"])
+def test_evolve_refuses_without_isolated_startup_capability(mp_with_cid, monkeypatch, missing):
+    pkg = mp_with_cid(CID)
+    spawn = _configure(monkeypatch, "claude")
+    if missing == "bare":
+        monkeypatch.setattr(spawn, "_claude_supports_bare", lambda _: False)
+        reason = "bare_mode_unavailable"
+    else:
+        monkeypatch.delenv("ANTHROPIC_API_KEY")
+        reason = "bare_mode_requires_api_key"
+    monkeypatch.setattr(spawn.subprocess, "Popen", lambda *a, **k: pytest.fail("launched"))
+    assert reason in _launch_research("evolve", pkg)
+    assert pkg["db"].get_db().execute("SELECT COUNT(*) FROM tasks").fetchone()[0] == 0
