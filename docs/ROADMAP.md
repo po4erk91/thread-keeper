@@ -10,6 +10,31 @@ question. Below is the current work and the history behind it.
 
 ## 2026-12-13 reviewer audit
 
+**Keep repository audits available without public-research credentials
+([#566](https://github.com/po4erk91/thread-keeper/issues/566)).**
+
+People using subscription authentication can lose automatic repository reviews
+because isolated public research now requires an API key. A refused research
+launch preserves its phase, so repeated checks never reach the separate web-free
+audit. Give persistent research-unavailable outcomes a bounded route to an audit
+with no external digest, while preserving transient retries, backlog limits,
+current-base preparation, and the research privacy boundary. Recheck research
+eligibility on a bounded schedule so a compatible setup can restore the cycle.
+
+A disposable probe ran the real reviewer and research preflight three times
+without an API key. It recorded three failed handoffs, no task reservations,
+and no audit dispatch. An empty-digest phase-selection control reached the audit.
+No worker or external request ran; temporary data and disabled background
+daemons kept the check isolated. This is a persistent capability gap after
+completed #545, separate from the transient cursor fix in #356.
+
+Verification for this follow-up: 467 focused Evolve, Curator, status,
+research-launch, authority, annotation, memory-evaluation, and documentation
+checks passed, together with the paired credential/phase probe. One semantic
+smoke check was excluded; these offline checks do not establish hybrid
+retrieval quality or live model behavior. All checkout imports used isolated
+temporary databases with background daemons disabled.
+
 **Sanitize background diagnostics in status feeds
 ([#563](https://github.com/po4erk91/thread-keeper/issues/563)).**
 
@@ -40,7 +65,7 @@ preapproval. Its read-only memory grant permits operational signals. Remove
 general peer reporting from this role and make its instructions request only
 the authenticated digest handoff. Preserve ordinary child coordination,
 handoff ownership, bounded content, and watchdog recovery. The separate
-local-reader restriction remains open in #545.
+local-reader restriction is complete in v0.31.6 (#545).
 
 A disposable paired probe intercepted the real launch path. The current
 read-only research grant allowed the registered broadcast tool to store a
@@ -1055,7 +1080,8 @@ the Evolve web-research data boundary as existing #355 work and the unified
 runtime process inventory as part of #364, so this pass did not file parallel
 issues. The remaining Evolve local-read boundary now has
 [#545](https://github.com/po4erk91/thread-keeper/issues/545); #355's completed
-fix applies to Curator. Legacy Curator report-write suggestions consolidate
+fix applies to Curator; #545's Evolve restriction is complete in v0.31.6.
+Legacy Curator report-write suggestions consolidate
 into #366; Codex child identity forwarding and the Task/Agent/Workflow gate
 are already present.
 
@@ -2455,8 +2481,8 @@ The mechanical dedup gate also linked the Evolve researcher's extra
 `broadcast` capability back to completed confinement issue #263 rather than
 filing a duplicate. That remaining peer-reporting capability now has an open
 implementation issue, [#560](https://github.com/po4erk91/thread-keeper/issues/560).
-The checked digest writer from #263 remains implemented; #545 separately
-covers general local readers in the web-enabled worker.
+The checked digest writer from #263 remains implemented; #545's separate
+restriction on general local readers is complete in v0.31.6.
 
 **2026-10-03 reviewer additions (issue-backed).**
 The current audit added two privacy gaps at the boundary between the shared
