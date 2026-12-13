@@ -8,6 +8,62 @@ question. Below is the current work and the history behind it.
 
 ---
 
+## 2026-12-13 reviewer audit
+
+**Keep public research reporting inside its checked handoff
+([#560](https://github.com/po4erk91/thread-keeper/issues/560)).**
+
+People using automatic roadmap research can receive unreviewed web-derived
+messages in every active conversation before the audit checks the research.
+The Evolve researcher still has `broadcast` in its tool catalog and
+preapproval. Its read-only memory grant permits operational signals. Remove
+general peer reporting from this role and make its instructions request only
+the authenticated digest handoff. Preserve ordinary child coordination,
+handoff ownership, bounded content, and watchdog recovery. The separate
+local-reader restriction remains open in #545.
+
+A disposable paired probe intercepted the real launch path. The current
+read-only research grant allowed the registered broadcast tool to store a
+synthetic all-session signal. A handoff-only policy control launched with no
+broadcast capability and still submitted its digest; both digest controls
+were accepted. No worker, live peer message, or web request ran. Existing
+inbox fencing remains in place; this check does not show message-driven
+action execution. The October 1 entry below now links the remaining work
+instead of leaving it only against closed #263.
+
+**Existing follow-ups now visible here**
+
+- **Release polling connections between background checks
+  ([#556](https://github.com/po4erk91/thread-keeper/issues/556)).** Evolve and
+  Curator still open connections without guaranteed cleanup on return or
+  exception. Give each polling and dispatch path explicit connection ownership,
+  release owned connections before sleeping, and preserve caller-owned ones.
+  The lesson-read cleanup in #533 is complete in v0.31.1. This is delayed
+  cleanup until garbage collection, not evidence of a permanent leak.
+- **Deliver memory updates to modern listeners
+  ([#557](https://github.com/po4erk91/thread-keeper/issues/557)).** Modern
+  `subscriptions/listen` streams depend on an event producer that currently
+  starts and publishes only through legacy subscriptions. Connect committed
+  memory changes to modern demand independently, keeping updates content-free,
+  coalesced, and filtered. Preserve legacy subscriptions, disconnect cleanup,
+  and pull-only clients. The completed legacy work in #345 and #486 remains.
+
+The full paginated issue history, including rejected work, was checked before
+filing. The research leads map to existing evidence/answer scoring, temporal
+and operational fixtures, authority/forgetting checks, annotations, and
+protocol coverage. The modern subscription gap already has #557. No extra
+research-specific issue was warranted, and there were no pending legacy
+suggestions. Curator batch audit slices (#413) and protected-lesson freshness
+flags (#372) are delivered; the older entries below now say so.
+
+Verification: all 519 focused Evolve, Curator, status, research-launch,
+memory-authority, annotation, resource, evaluation, SDK, and documentation
+regressions passed, along with both disposable reporting probes. The semantic
+smoke case was excluded. These checks cover offline behavior, not hybrid
+retrieval quality or live model actions. All checkout imports used temporary
+databases with background daemons disabled. This change updates only roadmap
+documentation; the linked implementation work remains open.
+
 ## 2026-12-12 reviewer audit
 
 **Keep status summaries accurate when worker details are limited
@@ -149,11 +205,11 @@ Three older roadmap items gained implementation issues:
   eligible skill batch now shares one verified public digest and one bounded
   retry budget. Each evaluator keeps its own authorization, and unavailable
   research keeps the review advisory.
-- **Release lesson-read connections promptly
+- **Completed in v0.31.1: release lesson-read connections promptly
   ([#533](https://github.com/po4erk91/thread-keeper/issues/533)).** Repeated
-  lesson lookups retain database connections until garbage collection. Close
-  owned connections on success, early returns, and errors while preserving
-  consultation counts and authorized maintenance-read neutrality.
+  lesson lookups now release owned connections on success, early returns,
+  and errors while preserving consultation counts and authorized
+  maintenance-read neutrality.
 - **Completed in v0.31.2: protect shared memory during branch development
   ([#534](https://github.com/po4erk91/thread-keeper/issues/534)).** Unmerged and
   modified checkouts must use explicitly isolated development data.
@@ -883,20 +939,19 @@ failures must remain visible when optional roots are classified separately.
 ## 2026-10-24 reviewer audit
 
 This pass reconciled current `main`, the full issue history, and the five
-pending legacy Evolve suggestions. Two distinct gaps remain:
+pending legacy Evolve suggestions. Both recorded gaps are now delivered:
 
-- **Batch-scoped Curator skill manifests (#413).** Keep the canonical
-  pass-wide audit manifest for coordination and provenance, but give each
-  evaluator a deterministic slice for only its assigned skills. Lesson-only
-  batches should receive an explicit no-skills document instead of repeatedly
-  parsing unrelated consumer, mirror, link, and duplicate findings.
-- **Verified guard records for memory-insufficient lessons (#414).** The
-  violation tracker delivered by #228 identifies passive-memory failures, but
-  it does not bind a lesson to an exact host trigger or persist installation
-  and allow/deny/escape verification. Add that registry while reusing #390 for
-  consent and rollback of host-wide changes.
+- **Done in v0.23.0: batch-scoped Curator skill manifests (#413).** Workers
+  receive verified slices for their assigned evidence. Lesson-only batches
+  have an explicit no-skills marker, and retries reject changed slices. The
+  full manifest remains with the parent. The GitHub issue is still open.
+- **Done in v0.29.0: verified guard records for memory-insufficient lessons
+  ([PR #472](https://github.com/po4erk91/thread-keeper/pull/472)).** Owners can
+  review an exact rule, verify allow/deny/exception cases, and enable the guard
+  for MCP operations with versioned rollback. Native CLI hooks remain
+  unsupported; a registry entry alone does not install a host hook.
 
-The task-selection hook suggestion maps to open contract-test issue #399.
+The task-selection hook suggestion is delivered in contract-test issue #399.
 Curator-neutral lesson reads (#402) are implemented in v0.20.0. Durable
 multi-batch state and task-bound report authority are already covered by completed issues #290
 and #366, so those legacy suggestions were not re-filed. No external research
@@ -999,16 +1054,17 @@ are already present.
 ## 2026-10-10 reviewer audit
 
 The resource-subscription (#345), privacy-safe tracing (#346), and
-outcome-evaluation (#347) items are complete. The remaining audit gaps are
-issue-backed and deliberately narrower:
+outcome-evaluation (#347) items are complete. The narrower audit follow-ups
+are also delivered:
 
 - ✅ DONE (#371). **Forgetting-aware store mutation evaluation.** The frozen
   replay exercises real correction, supersession, consolidation, source erasure,
   and restart paths, and penalizes obsolete evidence returned beside current
   evidence.
-- **Protected-lesson freshness flags (#372).** Preserve protected lesson text
-  while attaching source-linked verified, contradicted, or unsubstantiated
-  states that are visible when the lesson is retrieved for a task.
+- **Done in v0.23.0: protected-lesson freshness flags (#372).** Source-linked
+  verified, contradicted, or unsubstantiated states warn at retrieval without
+  changing protected lesson text. Changed lesson or source revisions require
+  another check.
 
 The legacy task-gate suggestion was not re-filed because the setup matcher
 already recognizes `Task`, `Agent`, and `Workflow`. The two source-missing
@@ -2389,9 +2445,10 @@ guidance, Curator research privacy, and Evolve review cadence:
 
 The mechanical dedup gate also linked the Evolve researcher's extra
 `broadcast` capability back to completed confinement issue #263 rather than
-filing a duplicate. The implementation still needs to make the documented
-single-handoff write boundary literal; this is a regression signal for #263,
-not a second roadmap item.
+filing a duplicate. That remaining peer-reporting capability now has an open
+implementation issue, [#560](https://github.com/po4erk91/thread-keeper/issues/560).
+The checked digest writer from #263 remains implemented; #545 separately
+covers general local readers in the web-enabled worker.
 
 **2026-10-03 reviewer additions (issue-backed).**
 The current audit added two privacy gaps at the boundary between the shared
