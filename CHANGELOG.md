@@ -7,6 +7,13 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.31.9 — 2026-12-13
+
+### Fixed
+
+- Release Evolve and Curator polling connections promptly, including on early
+  exits and errors, so repeated background checks do not retain them.
+
 ## v0.31.8 — 2026-12-13
 
 ### Fixed

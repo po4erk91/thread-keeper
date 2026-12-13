@@ -78,13 +78,12 @@ instead of leaving it only against closed #263.
 
 **Existing follow-ups now visible here**
 
-- **Release polling connections between background checks
+- **Completed in v0.31.9: release polling connections between background checks
   ([#556](https://github.com/po4erk91/thread-keeper/issues/556)).** Evolve and
-  Curator still open connections without guaranteed cleanup on return or
-  exception. Give each polling and dispatch path explicit connection ownership,
-  release owned connections before sleeping, and preserve caller-owned ones.
-  The lesson-read cleanup in #533 is complete in v0.31.1. This is delayed
-  cleanup until garbage collection, not evidence of a permanent leak.
+  Curator release their owned polling and dispatch connections on return and
+  error, including before daemon sleep. Caller-owned connections remain open.
+  This separately completes the background polling cleanup after the lesson-read
+  fix in #533, released in v0.31.1.
 - **Deliver memory updates to modern listeners
   ([#557](https://github.com/po4erk91/thread-keeper/issues/557)).** Modern
   `subscriptions/listen` streams depend on an event producer that currently

@@ -838,6 +838,9 @@ shows agents focused on their primary task rarely do).
 | 9 | dialectic_validator daemon | configurable (env knob; 0=off) | buffered `dialectic_observations` | dialectic claims + evidence (support / contradict / supersede) via spawned opus child |
 | 10 | skill_updater daemon | every 302400 s / twice weekly (env knob) | configured skill roots + tracked GitHub skill sources | mirrored SKILL.md directories + `skill_update_pass` telemetry |
 
+Curator and Evolve release the database connections they open for each
+background check, including checks that find no work or encounter an error.
+
 Learning loops write into the universal Skill format (`SKILL.md` under each
 known/configured skills root — `~/.claude/skills/`, `~/.codex/skills/`,
 `~/.gemini/config/skills/` for Antigravity, existing `~/.agents/skills/`,

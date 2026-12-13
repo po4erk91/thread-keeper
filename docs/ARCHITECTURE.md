@@ -1081,6 +1081,8 @@ moving the high-water forward; `force=True` bypasses this due gate.
   owner finishes; unrelated candidates can then proceed. The lock covers all
   repositories sharing the ledger and does not coordinate independent stores on
   different machines. Network calls run outside SQLite write transactions.
+  Evolve and Curator polling and dispatch release owned database connections
+  on return or error, and eligibility checks close before daemon sleep.
   GitHub issue creation goes through `evolve_issue_create(...)`: it fetches a
   paginated oldest-first REST issue listing with `state=all`, includes closed
   `not_planned` issues in the duplicate/rejected set, compares candidates
