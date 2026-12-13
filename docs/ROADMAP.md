@@ -10,6 +10,27 @@ question. Below is the current work and the history behind it.
 
 ## 2026-12-13 reviewer audit
 
+**Keep newer issues visible to duplicate checking
+([#570](https://github.com/po4erk91/thread-keeper/issues/570)).**
+
+Maintainers can receive repeated requests once the history grows past 1,000
+issues. The reviewer fetches all pages, then keeps only the oldest 1,000
+non-PR issues and reports a successful check. Newer issues outside the local
+ledger can therefore be filed again, including work already rejected. Keep
+the complete history for matching, or refuse publication when a retained
+processing limit prevents a complete check. Preserve the existing gate,
+locking, redaction, and request-budget controls. The applier's separate
+candidate-selection window remains outside this follow-up to completed
+#103, #527, and #548.
+
+A disposable probe supplied 1,001 issues through the real history parser and
+publication gate. The final issue produced an intercepted create request for
+open, completed, and `not_planned` states. Retaining all records blocked each
+duplicate and still allowed unrelated work. The live repository is below the
+threshold; this is a reproduced scale boundary, not an observed public
+duplicate. The probe verified checkout-source identity, used temporary data
+with background daemons disabled, and launched no worker or external request.
+
 **Keep repository audits available without public-research credentials
 ([#566](https://github.com/po4erk91/thread-keeper/issues/566)).**
 
