@@ -1566,6 +1566,10 @@ duplicate/rejected work, and records reviewer-filed issue fingerprints in the
 local `evolve_issues` ledger. Matching nonempty titles after case, punctuation,
 and whitespace normalization are skipped even when their evidence changes;
 this also applies to the ledger and candidates accepted in the same pass.
+Calls sharing a local store are serialized through the history check, publication,
+and ledger recording. An overlapping call returns `ERR issue_create_busy retry`;
+retry it after the first call finishes. This lock does not coordinate separate
+stores on different machines.
 Duplicate candidates are skipped with telemetry,
 so deduplication is not limited to the newest 50 open issues or to the current
 reviewer pass. A ledger row keeps only its title, so it is compared with the

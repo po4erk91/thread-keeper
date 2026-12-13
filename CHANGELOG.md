@@ -7,6 +7,12 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.31.7 — 2026-12-13
+
+### Fixed
+
+- Prevent overlapping local reviewer calls from publishing duplicate roadmap issues. Competing calls can retry after the first finishes.
+
 ## v0.31.6 — 2026-12-13
 
 ### Fixed

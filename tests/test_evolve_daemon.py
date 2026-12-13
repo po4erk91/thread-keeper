@@ -9,6 +9,9 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import multiprocessing
+import queue
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -1529,3 +1532,86 @@ def test_title_normalization_preserves_words_and_ignores_empty_titles(tmp_path, 
         existing_issues=[{"title": "!!!", "body": "delta epsilon zeta"}],
     )
     assert len(records[0]) == 1 and records[1] == []
+
+
+@pytest.mark.parametrize(('second_title', 'second_body', 'reason'), [
+    ('fix cache', 'Different evidence', 'title'),
+    ('cache fix', 'First evidence', 'fingerprint'),
+])
+def test_issue_create_defers_overlapping_call_and_skips_retry(
+    tmp_path, monkeypatch, second_title, second_body, reason,
+):
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    conn = pkg['db'].get_db()
+    monkeypatch.setattr(pkg['ed'], '_fetch_github_issues_for_dedup', lambda repo_root=None: ([], ''))
+    context = multiprocessing.get_context('fork')
+    entered = context.Event()
+    release = context.Event()
+    calls = context.Queue()
+    results = context.Queue()
+
+    def create(cmd, *, cwd, timeout=30):
+        calls.put(cmd)
+        with sqlite3.connect(tmp_path / 'db.sqlite', timeout=1) as independent:
+            independent.execute('BEGIN IMMEDIATE')
+            independent.rollback()
+        entered.set()
+        assert release.wait(10)
+        return subprocess.CompletedProcess(cmd, 0, 'https://github.com/o/r/issues/123\n', '')
+
+    monkeypatch.setattr(pkg['ed'], '_run_gh', create)
+    worker = context.Process(target=lambda: results.put(pkg['ed'].create_reviewer_issue(
+        title='Fix: Cache!', body='First evidence', repo_root=tmp_path)))
+    worker.start()
+    try:
+        assert entered.wait(10)
+        deferred = pkg['ed'].create_reviewer_issue(
+            title=second_title, body=second_body, repo_root=tmp_path)
+        assert deferred == 'ERR issue_create_busy retry'
+        assert calls.get(timeout=5)
+        with pytest.raises(queue.Empty):
+            calls.get(timeout=0.1)
+    finally:
+        release.set()
+        worker.join(timeout=10)
+    assert not worker.is_alive()
+    assert worker.exitcode == 0
+    assert results.get(timeout=5).startswith('created #123')
+    retry = pkg['ed'].create_reviewer_issue(
+        title=second_title, body=second_body, repo_root=tmp_path)
+    assert f'skipped duplicate reason={reason} match=#123' in retry
+    unrelated = pkg['ed'].create_reviewer_issue(
+        title='Fix API', body='Other evidence', repo_root=tmp_path)
+    assert unrelated.startswith('created #123')
+    assert calls.get(timeout=5)
+    with pytest.raises(queue.Empty):
+        calls.get(timeout=0.1)
+    assert conn.execute('SELECT COUNT(*) FROM evolve_issues').fetchone()[0] == 2
+    assert conn.execute('SELECT COUNT(*) FROM events WHERE kind=?',
+                        (pkg['ed'].EVOLVE_ISSUE_FILED_KIND,)).fetchone()[0] == 2
+    skip = conn.execute('SELECT summary FROM events WHERE kind=?',
+                        (pkg['ed'].EVOLVE_ISSUE_SKIPPED_KIND,)).fetchone()[0]
+    assert 'match=#123' in skip and 'Different evidence' not in skip
+
+
+@pytest.mark.parametrize('failure', ['history', 'refused', 'timeout'])
+def test_issue_create_releases_lock_after_failure(tmp_path, monkeypatch, failure):
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    history = [([], 'offline')] if failure == 'history' else []
+    monkeypatch.setattr(pkg['ed'], '_fetch_github_issues_for_dedup',
+                        lambda repo_root=None: history.pop() if history else ([], ''))
+    calls = []
+
+    def create(cmd, *, cwd, timeout=30):
+        calls.append(cmd)
+        if len(calls) == 1 and failure == 'timeout':
+            raise subprocess.TimeoutExpired(cmd, timeout)
+        if len(calls) == 1 and failure == 'refused':
+            return subprocess.CompletedProcess(cmd, 1, '', 'refused')
+        return subprocess.CompletedProcess(cmd, 0, 'https://github.com/o/r/issues/123\n', '')
+
+    monkeypatch.setattr(pkg['ed'], '_run_gh', create)
+    kwargs = dict(title='Fix cache', body='Evidence', repo_root=tmp_path)
+    assert pkg['ed'].create_reviewer_issue(**kwargs).startswith('ERR ')
+    assert pkg['ed'].create_reviewer_issue(**kwargs).startswith('created #123')
+    assert len(calls) == (1 if failure == 'history' else 2)
