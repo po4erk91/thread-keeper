@@ -32,6 +32,7 @@ import os
 import re
 import shutil
 import sqlite3
+import stat
 import tempfile
 import threading
 import time
@@ -359,26 +360,56 @@ def _managed_skill_lock(name: str) -> Iterator[bool]:
         lock.release()
 
 
+class _UnsupportedSkillEntry(Exception):
+    pass
+
+
+def _skill_manifest_snapshot(root: Path) -> tuple[dict[Path, tuple[int, ...]], dict[Path, tuple[int, ...]]]:
+    from ..skill_audit import _raise_walk_error, _stat_signature
+
+    files: dict[Path, tuple[int, ...]] = {}
+    directories: dict[Path, tuple[int, ...]] = {}
+    for directory, subdirs, names in os.walk(root, onerror=_raise_walk_error):
+        parent = Path(directory)
+        info = parent.lstat()
+        if not stat.S_ISDIR(info.st_mode):
+            raise _UnsupportedSkillEntry
+        directories[parent] = _stat_signature(info)
+        for name in subdirs + names:
+            path = parent / name
+            info = path.lstat()
+            if stat.S_ISREG(info.st_mode):
+                files[path] = _stat_signature(info)
+            elif not stat.S_ISDIR(info.st_mode):
+                raise _UnsupportedSkillEntry
+    if root not in directories:
+        raise OSError("incomplete skill tree")
+    return files, directories
+
+
 def _skill_tree_manifest(root: Path) -> tuple[dict[str, str] | None, str | None]:
-    """Return a deterministic relative-path/hash manifest without path leaks."""
+    """Hash regular files with bounded memory and reject incomplete snapshots."""
+    from .. import skill_audit
+
     if not root.is_dir() or root.is_symlink():
         return None, "missing"
-    manifest: dict[str, str] = {}
     try:
-        paths = sorted(root.rglob("*"))
+        snapshot = _skill_manifest_snapshot(root)
+        files, _directories = snapshot
+        buffer = memoryview(bytearray(skill_audit._TREE_HASH_BUFFER_BYTES))
+        manifest: dict[str, str] = {}
+        for path in sorted(files):
+            digest = hashlib.sha256()
+            if not skill_audit._hash_tree_file(digest, path, files[path], buffer, include_size=False):
+                return None, "read_failed"
+            manifest[path.relative_to(root).as_posix()] = digest.hexdigest()
+        if _skill_manifest_snapshot(root) != snapshot:
+            return None, "read_failed"
+        return manifest, None
+    except _UnsupportedSkillEntry:
+        return None, "unsupported_entry"
     except OSError:
         return None, "read_failed"
-    for path in paths:
-        if path.is_dir():
-            continue
-        if path.is_symlink() or not path.is_file():
-            return None, "unsupported_entry"
-        try:
-            content = path.read_bytes()
-        except OSError:
-            return None, "read_failed"
-        manifest[path.relative_to(root).as_posix()] = hashlib.sha256(content).hexdigest()
-    return manifest, None
 
 
 def _tree_difference(
