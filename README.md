@@ -2532,7 +2532,11 @@ or blocking the workflow.
 - **`agent_status(json_output=False, refresh=True)`** — autonomous learning
   loop status, shaped for UI clients. Shows every loop's enabled/running/ready
   state, last pass, backlog, and active spawned-child RSS; running child agents
-  are included as detail rows in the JSON. The JSON also includes
+  are included as detail rows in the JSON. Worker totals and loop activity cover
+  all cached running tasks, even when the default 50-row detail list is shorter.
+  `displayed_agent_count` and `omitted_agent_count` show how many rows are
+  visible or left out; each loop's `running_agents` contains only displayed rows.
+  The JSON also includes
   `github_budget` (GitHub remaining/reset or active cooldown for roadmap
   automation) and `recent_results` for useful completed loop tasks, which the
   macOS menu-bar app uses for notifications. The `tk-agent-status` console

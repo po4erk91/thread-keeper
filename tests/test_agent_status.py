@@ -956,3 +956,78 @@ def test_completed_custom_role_is_visible_without_a_useful_log(mp_with_cid):
     assert result["loop_id"] == ""
     assert result["summary"] == "Task completed."
     assert result["notify"] is False
+
+
+def test_status_totals_do_not_depend_on_detail_limit(mp_with_cid, monkeypatch):
+    pkg = mp_with_cid(_FAKE_CID)
+    _insert_task(pkg, "old_curator", "Legacy CURATOR task", rss_mb=100, role="\t\u2003")
+    _insert_task(pkg, "new_extract", "CURATOR misleading", rss_mb=200, role="extract")
+    _insert_completed_task(pkg, "ended", "CURATOR", "", role="curator")
+    conn = pkg["db"].get_db()
+    conn.execute("UPDATE tasks SET started_at=1 WHERE id='old_curator'")
+    conn.execute("UPDATE tasks SET started_at=2 WHERE id='new_extract'")
+    conn.execute("UPDATE tasks SET rss_kb=999999 WHERE id='ended'")
+    conn.execute("UPDATE tasks SET rss_kb=rss_kb+512 WHERE id='old_curator'")
+    conn.commit()
+    before = tuple(conn.iterdump())
+
+    from threadkeeper import agent_status
+
+    def no_log(*args, **kwargs):
+        pytest.fail("Summary aggregation must not read worker logs")
+
+    monkeypatch.setattr(agent_status, "open_spool_binary_read", no_log)
+    monkeypatch.setattr(agent_status, "_refresh_rss", no_log)
+    small = agent_status.agent_status_snapshot(limit=1, include_recent=False, allow_external=False)
+    large = agent_status.agent_status_snapshot(limit=50, include_recent=False, allow_external=False)
+    empty = agent_status.agent_status_snapshot(limit=0, include_recent=False, allow_external=False)
+    for key in ("running_count", "total_rss_kb", "total_rss_mb", "running_loop_count"):
+        assert small[key] == large[key]
+    assert (small["running_count"], small["total_rss_mb"]) == (2, 300)
+    assert small["total_rss_kb"] == 300 * 1024 + 512
+    assert (empty["running_count"], empty["displayed_agent_count"], empty["omitted_agent_count"]) == (2, 0, 2)
+    assert [a["task_id"] for a in small["agents"]] == ["new_extract"]
+    assert [a["task_id"] for a in large["agents"]] == ["new_extract", "old_curator"]
+    assert (small["displayed_agent_count"], small["omitted_agent_count"]) == (1, 1)
+    assert (large["displayed_agent_count"], large["omitted_agent_count"]) == (2, 0)
+    for loop_id, memory in (("curator", 100), ("extract", 200)):
+        a = next(loop for loop in small["loops"] if loop["id"] == loop_id)
+        b = next(loop for loop in large["loops"] if loop["id"] == loop_id)
+        assert (a["status"], a["running_agent_count"], a["rss_mb"]) == ("running", 1, memory)
+        assert (a["status"], a["running_agent_count"], a["rss_kb"], a["rss_mb"]) == (
+            b["status"], b["running_agent_count"], b["rss_kb"], b["rss_mb"]
+        )
+    assert next(loop for loop in small["loops"] if loop["id"] == "curator")["rss_kb"] == 100 * 1024 + 512
+    assert tuple(conn.iterdump()) == before
+
+
+def test_default_status_consumers_count_omitted_loop(mp_with_cid, monkeypatch):
+    import asyncio
+
+    pkg = mp_with_cid(_FAKE_CID)
+    _insert_task(pkg, "old_curator", "CURATOR", rss_mb=100, role="curator")
+    for i in range(50):
+        _insert_task(pkg, f"new_{i:02}", "ordinary", rss_mb=1)
+    conn = pkg["db"].get_db()
+    conn.execute("UPDATE tasks SET started_at=1 WHERE id='old_curator'")
+    conn.execute("UPDATE tasks SET started_at=2 WHERE id LIKE 'new_%'")
+    conn.commit()
+    before = tuple(conn.iterdump())
+    from threadkeeper import agent_status
+
+    monkeypatch.setattr(agent_status, "_refresh_rss", lambda *a: pytest.fail("unexpected refresh"))
+    result = _tool(pkg, "agent_status")(json_output=True)
+    data = json.loads(_txt(result))
+    structured = result.structured_content
+    for snapshot in (data, structured):
+        assert (snapshot["running_count"], snapshot["total_rss_mb"]) == (51, 150)
+        assert (snapshot["displayed_agent_count"], snapshot["omitted_agent_count"]) == (50, 1)
+        assert len(snapshot["agents"]) == 50
+        curator = next(loop for loop in snapshot["loops"] if loop["id"] == "curator")
+        assert (curator["status"], curator["running_agent_count"], curator["rss_mb"]) == ("running", 1, 100)
+        assert curator["running_agents"] == []
+    resource = asyncio.run(pkg["mcp"].read_resource("memory://agent-status"))
+    text = "".join(item.content for item in resource)
+    assert "Curator status=running" in text
+    assert "agents=51" in text and "displayed=50" in text and "omitted=1" in text
+    assert tuple(conn.iterdump()) == before

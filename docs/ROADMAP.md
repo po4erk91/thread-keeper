@@ -111,16 +111,15 @@ documentation; the linked implementation work remains open.
 
 ## 2026-12-12 reviewer audit
 
-**Keep status summaries accurate when worker details are limited
+**Completed in v0.31.8: keep status summaries accurate when worker details are limited
 ([#552](https://github.com/po4erk91/thread-keeper/issues/552)).**
 
-People monitoring background work can see lower memory totals and an idle
-review loop just because its worker is outside the displayed rows. The status
-summary is calculated from the same limited list as the details. Count workers,
-sum cached memory, and determine each loop's activity independently of that
-display limit. Keep details bounded, show when some are omitted, and preserve
-the existing access limits and read-only behavior. Project access remains
-separate work in #513; the budget measurement fixes in #93 remain complete.
+People monitoring background work could see lower memory totals and an idle
+review loop when a worker was outside the displayed rows. Status now counts
+workers, sums cached memory, and determines each loop's activity independently
+of the detail limit. It reports omitted rows and keeps the existing access
+limits and read-only behavior. Project access remains separate work in #513;
+the budget measurement fixes in #93 remain complete.
 
 A disposable probe with two running workers reported one worker and 200 MiB
 at a one-row limit, but two workers and 300 MiB with a larger limit. Curator

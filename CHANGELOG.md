@@ -7,6 +7,13 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.31.8 — 2026-12-13
+
+### Fixed
+
+- Keep worker counts, memory totals, and loop activity accurate when the status
+  view omits older worker details. The view shows how many rows are omitted.
+
 ## v0.31.7 — 2026-12-13
 
 ### Fixed

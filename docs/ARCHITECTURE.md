@@ -651,6 +651,14 @@ as pass success, so an alive loop that never completes a pass becomes `stale`
 after `THREADKEEPER_DAEMON_STALE_INTERVALS` (default 3) intervals. Stale is
 observability only: the supervisor restarts dead threads, never a live child.
 
+Agent status aggregates cached running-task counts and RSS by role separately
+from its bounded detail query. Legacy rows without a saved role use only the
+first 1,200 prompt characters for role detection. Loop activity and totals
+cover all running tasks, while `agents` and each loop's `running_agents` contain
+at most the selected detail rows. The snapshot reports displayed and omitted
+row counts. This preserves existing status access boundaries; project-specific
+task-content scope remains tracked in #513.
+
 - **background_ingester** (`ingest._start_background_ingester`) — ticks every
   `INGEST_INTERVAL_S` (default 3 s), reads fresh jsonl chunks, tops up
   dialog_messages/_fts and backfills NULL-embeddings on notes.
