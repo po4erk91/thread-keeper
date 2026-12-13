@@ -185,11 +185,11 @@ was verified:
   Use the same policy for writes and audits; empty or failing required roots
   must retain their per-skill failures. Verified writes from #388 remain in
   place until a deliberate policy changes the root requirements.
-- **Bound memory while verifying skill copies
+- **Completed in v0.31.4: bound memory while verifying skill copies
   ([#540](https://github.com/po4erk91/thread-keeper/issues/540)).** Managed
-  write verification still reads each whole asset before hashing it. Stream
-  those reads while preserving the per-file hashes, copy checks, and failure
-  results. Curator's separate streamed audit hashing from #437 is complete.
+  write verification streams assets while preserving per-file hashes, copy
+  checks, and failure results. Metadata still grows with entry count. Curator's
+  separate streamed audit hashing from #437 is complete.
 
 All 47 focused regressions and three disposable probes passed. The routing
 probe covered missing sources, real review fallback, and restoration before

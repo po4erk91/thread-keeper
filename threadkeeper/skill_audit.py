@@ -118,12 +118,14 @@ def _tree_snapshot(
 
 def _hash_tree_file(
     digest, path: Path, expected: tuple[int, ...], buffer: memoryview,
+    *, include_size: bool = True,
 ) -> bool:
     with path.open("rb", buffering=0) as stream:
         before = os.fstat(stream.fileno())
         if not stat.S_ISREG(before.st_mode) or _stat_signature(before) != expected:
             return False
-        digest.update(before.st_size.to_bytes(8, "big"))
+        if include_size:
+            digest.update(before.st_size.to_bytes(8, "big"))
         remaining = before.st_size
         while remaining:
             count = stream.readinto(buffer[:min(remaining, len(buffer))])

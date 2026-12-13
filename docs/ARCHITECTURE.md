@@ -2042,7 +2042,11 @@ belongs to the `memory-admin` profile; autonomous aging never touches fixtures.
   `write_file`, while shrinking or same-size rewrites stay allowed. Every
   managed write holds a per-skill lock, swaps each mirror tree from a staging
   directory, then compares the complete relative file set and SHA-256 hashes
-  before reporting success. Copy and verification failures retry three times;
+  before reporting success. Write verification streams file contents through a
+  reusable 64 KiB buffer, while path and metadata storage grows with entry
+  count. It rejects unreadable, unsupported, or observed changing trees; as
+  with audit hashing, changes after the final check cannot be detected. Copy
+  and verification failures retry three times;
   an unresolved target returns `ERR mirror_partial_failure` with a stable
   consumer label and relative file diagnostics, never an absolute path. The
   canonical write or trash artifact remains recoverable, and

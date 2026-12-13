@@ -1487,3 +1487,149 @@ def test_curator_cannot_retire_a_rule_without_a_matching_lesson(tmp_path, monkey
     assert result.startswith("ERR rule_retirement_lesson_missing")
     assert source.is_file()
     assert json.loads(_tool(pkg, "skill_deletion_log")()) == []
+
+
+def test_manifest_streams_compatible_hashes_with_bounded_allocation(tmp_path, monkeypatch):
+    import hashlib
+    import tracemalloc
+    from threadkeeper.tools import skills as st
+
+    nested = tmp_path / "nested"
+    nested.mkdir()
+    (tmp_path / "empty").touch()
+    (nested / "résumé.bin").write_bytes(bytes(range(256)) * 3)
+    asset = tmp_path / "large.bin"
+    original_open = Path.open
+    reads = []
+
+    class BoundedReader:
+        def __init__(self, stream):
+            self.stream = stream
+
+        def __enter__(self):
+            self.stream.__enter__()
+            return self
+
+        def __exit__(self, *args):
+            return self.stream.__exit__(*args)
+
+        def fileno(self):
+            return self.stream.fileno()
+
+        def read(self, *args):
+            pytest.fail("manifest must not use unbounded reads")
+
+        def readinto(self, buffer):
+            assert 0 < len(buffer) <= 64 * 1024
+            reads.append(len(buffer))
+            return self.stream.readinto(buffer)
+
+    def bounded_open(path, mode="r", *args, **kwargs):
+        stream = original_open(path, mode, *args, **kwargs)
+        return BoundedReader(stream) if mode == "rb" else stream
+
+    monkeypatch.setattr(Path, "open", bounded_open)
+    monkeypatch.setattr(Path, "read_bytes", lambda self: pytest.fail("whole file read"))
+    peaks = []
+    for size in (1024 * 1024, 16 * 1024 * 1024):
+        with original_open(asset, "wb") as stream:
+            stream.truncate(size)
+        expected = {
+            "empty": hashlib.sha256(b"").hexdigest(),
+            "nested/résumé.bin": hashlib.sha256(bytes(range(256)) * 3).hexdigest(),
+            "large.bin": hashlib.sha256(b"\0" * size).hexdigest(),
+        }
+        reads.clear()
+        tracemalloc.start()
+        try:
+            manifest, error = st._skill_tree_manifest(tmp_path)
+            peaks.append(tracemalloc.get_traced_memory()[1])
+        finally:
+            tracemalloc.stop()
+        assert (manifest, error) == (expected, None)
+        assert reads and max(reads) <= 64 * 1024
+    assert max(peaks) < 512 * 1024
+    assert peaks[1] < peaks[0] + 128 * 1024
+
+
+@pytest.mark.parametrize("failure", ["missing", "unreadable", "unsupported", "changed", "tree_changed"])
+def test_manifest_rejects_incomplete_or_changing_trees(tmp_path, monkeypatch, failure):
+    from threadkeeper.tools import skills as st
+
+    root = tmp_path / "skill"
+    root.mkdir()
+    asset = root / "asset.bin"
+    asset.write_bytes(b"abc")
+    if failure == "missing":
+        root = tmp_path / "absent"
+    elif failure == "unsupported":
+        (root / "link").symlink_to(asset)
+    elif failure == "unreadable":
+        original_open = Path.open
+
+        def fail_open(path, mode="r", *args, **kwargs):
+            if path == asset and mode == "rb":
+                raise PermissionError("private path")
+            return original_open(path, mode, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "open", fail_open)
+    else:
+        from threadkeeper import skill_audit as audit
+        original_hash = audit._hash_tree_file
+
+        def mutate(*args, **kwargs):
+            result = original_hash(*args, **kwargs)
+            if failure == "changed":
+                asset.write_bytes(b"changed")
+            else:
+                (root / "new").touch()
+            return result
+
+        monkeypatch.setattr(audit, "_hash_tree_file", mutate)
+    manifest, error = st._skill_tree_manifest(root)
+    assert manifest is None
+    assert error in {"missing", "read_failed", "unsupported_entry"}
+
+
+def test_large_asset_mirror_reconciliation_remains_idempotent(skills_pkg, monkeypatch):
+    from threadkeeper.tools import skills as st
+
+    mirror_root = skills_pkg["tmp"] / "large-mirror"
+    monkeypatch.setattr(st, "_mirror_targets", lambda name: [mirror_root / name])
+    sm = _tool(skills_pkg, "skill_manage")
+    name = "large-resource"
+    assert sm(action="create", name=name, description="Check large resources.", content="# Body").startswith("ok")
+    asset = skills_pkg["skills_root"] / name / "asset.bin"
+    with asset.open("wb") as stream:
+        stream.truncate(4 * 1024 * 1024)
+    assert sm(action="reconcile", name=name) == "ok mirror_reconciled=copy"
+    assert sm(action="reconcile", name=name) == "ok mirror_reconciled=copy"
+    assert st._skill_tree_manifest(asset.parent) == st._skill_tree_manifest(mirror_root / name)
+
+
+def test_mirror_read_failure_retries_then_reconciles(skills_pkg, monkeypatch):
+    from threadkeeper.tools import skills as st
+
+    mirror_root = skills_pkg["tmp"] / "unreadable-mirror"
+    monkeypatch.setattr(st, "_mirror_targets", lambda name: [mirror_root / name])
+    sm = _tool(skills_pkg, "skill_manage")
+    name = "unreadable-resource"
+    assert sm(action="create", name=name, description="Check read failures.", content="# Body").startswith("ok")
+    canonical = skills_pkg["skills_root"] / name
+    (canonical / "asset.bin").write_bytes(b"asset")
+    original_open = Path.open
+
+    def fail_mirror_read(path, mode="r", *args, **kwargs):
+        if mode == "rb" and path == mirror_root / name / "asset.bin":
+            raise PermissionError("private path")
+        return original_open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", fail_mirror_read)
+    result = sm(action="reconcile", name=name)
+    failure = _mirror_failure_diagnostics(result)[0]
+    assert failure["attempts"] == 3
+    assert failure["status"] == "verification_failed"
+    assert failure["files"] == [{"path": "SKILL.md", "status": "read_failed"}]
+    assert (canonical / "asset.bin").read_bytes() == b"asset"
+    monkeypatch.setattr(Path, "open", original_open)
+    assert sm(action="reconcile", name=name) == "ok mirror_reconciled=copy"

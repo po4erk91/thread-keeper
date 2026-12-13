@@ -7,6 +7,12 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.31.4 — 2026-12-13
+
+### Fixed
+
+- Verify managed skill copies with bounded content memory, including large assets, while reporting incomplete or changing files as failures.
+
 ## v0.31.3 — 2026-12-12
 
 ### Fixed
