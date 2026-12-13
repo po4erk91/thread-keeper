@@ -299,9 +299,9 @@ def github_budget_state(
 ) -> dict[str, Any]:
     """Return the shared GitHub budget state.
 
-    ``ensure_schema=False`` is for an already-open query-only connection, such
-    as a display-only MCP App refresh. The normal status paths retain the
-    schema guard for backwards compatibility.
+    ``ensure_schema=False`` reads an existing cache without schema setup, for
+    observational status paths and query-only connections. Missing or older
+    schemas return an unavailable state.
     """
     own_conn = conn is None
     db = conn or get_db()

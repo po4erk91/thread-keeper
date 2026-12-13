@@ -10,6 +10,26 @@ question. Below is the current work and the history behind it.
 
 ## 2026-12-13 reviewer audit
 
+**Sanitize background diagnostics in status feeds
+([#563](https://github.com/po4erk91/thread-keeper/issues/563)).**
+
+People checking background work can receive a credential value or private home
+path from an error in the normal status feed, even though its failure
+notification is scrubbed. The completed child-log protection in #299 remains
+in place. Loop-event diagnostics take a separate route: status returns the raw
+`last_summary` and can copy it into the displayed `work` fallback. Apply the
+existing presentation sanitizer before either structured or formatted output.
+Preserve useful error codes, stored diagnostics, classification, timestamps,
+and read-only behavior. Project visibility remains separate work in #513.
+
+A disposable paired probe injected a synthetic dependency error through the
+real reviewer pass. Status JSON and formatted text retained its fake credential
+and home path; the existing notification control removed both. A test-bench
+sanitizer control made both status formats clean while preserving behavior and
+stored data. No model worker, notification, or external request ran. The probe
+used temporary data with background daemons disabled and does not establish a
+production disclosure.
+
 **Keep public research reporting inside its checked handoff
 ([#560](https://github.com/po4erk91/thread-keeper/issues/560)).**
 
@@ -297,11 +317,10 @@ implementer does not pick up:
   and logs can cross the existing project boundary, including under a saved
   read-only child grant. Apply the current scope limits before returning
   content or opening logs; keep whole-system capacity counts content-free.
-- **Let read-only workers read cached status
+- **Completed in v0.31.5: let read-only workers read cached status
   ([#517](https://github.com/po4erk91/thread-keeper/issues/517)).** The status
-  tool and resource try to set up a database table during a read. A valid
-  read-only child grant refuses that operation. Read the existing budget
-  state without schema setup and keep the same access limits.
+  tool and resource read the existing budget cache without schema setup and
+  retain the same access limits.
 - **Keep unapproved work on the normal schedule (completed in v0.30.12,
   [#519](https://github.com/po4erk91/thread-keeper/issues/519)).** A successful
   check with only unapproved or untrusted work consumes the configured
@@ -567,14 +586,12 @@ remain in place.
   returned only the allowed task. Apply the existing restrictions before
   returning task content or opening logs, including completion and failure
   details. Keep whole-system capacity counts free of private content.
-- **Let read-only workers read cached status
-  ([#517](https://github.com/po4erk91/thread-keeper/issues/517), remaining work
+- **Let read-only workers read cached status (done, v0.31.5,
+  [#517](https://github.com/po4erk91/thread-keeper/issues/517), follow-up
   after [#348](https://github.com/po4erk91/thread-keeper/issues/348#issuecomment-6974248923)).**
-  The real status tool and resource fail under a valid read-only child grant
-  because their GitHub budget view attempts schema setup. A paired disposable
-  probe succeeded after changing only that view to read the existing schema
-  in a test bench. Keep setup with bootstrap or explicit writers, preserve the
-  child authorizer, and cover both successful reads and unavailable schemas.
+  The status tool and resource read the existing GitHub budget cache without
+  schema setup under read-only and proposal grants. Missing or older schemas
+  report an unknown budget while preserving the child authorizer.
 
 **Completed:** [#466](https://github.com/po4erk91/thread-keeper/issues/466)
 recognizes explicit instructions to create a file in the target skill as

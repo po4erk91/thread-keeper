@@ -458,6 +458,11 @@ Only private Curator and Evolve launchers can grant direct `write` access.
 Curator researchers, probe runners, model routers, and general helpers remain
 read-only; learning reviewers submit proposals. Coordination and authorized
 research/report handoffs remain available.
+Read-only and proposal workers can read cached operational status through
+`agent_status()` and `memory://agent-status`. If the GitHub budget cache is
+unavailable, status reports it as unknown without creating or changing tables.
+Read-only status calls use cached GitHub backlog counts; explicit refreshes can
+update those counts.
 
 These are three separate controls: tool profiles decide which tools a child
 can discover; provenance labels describe where content came from; a persisted,

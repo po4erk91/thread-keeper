@@ -252,6 +252,11 @@ supported requests into the review queue instead. SQLite authorizers also
 reject accepted-memory writes from read/propose connections, and lesson/skill
 filesystem writers check the same capability. Operational signals and bounded,
 parent-authorized report handoffs use their existing ownership checks.
+The status tool and resource read the cached GitHub budget without schema
+setup, including under read-only and proposal grants. A missing or older budget
+schema yields an unknown budget; bootstrap and explicit writers own setup.
+Registered read-only status surfaces use cached GitHub backlog counts rather
+than refreshing them during a read.
 
 Before reservation, Evolve assignments and Curator evaluation and verification
 check their required tools against the child profile after parent intersection
