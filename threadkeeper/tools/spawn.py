@@ -89,7 +89,7 @@ _READ_ONLY_NATIVE_TOOLS = frozenset({"Read", "Glob", "Grep"})
 
 _RESEARCH_POLICIES = {
     "evolve_researcher": (
-        ("WebSearch", "WebFetch", "Read", "Glob", "Grep", "ToolSearch"),
+        ("WebSearch", "WebFetch", "ToolSearch"),
         frozenset({"evolve_research_handoff", "broadcast"}),
     ),
     "curator_researcher": (
@@ -142,6 +142,18 @@ def _claude_supports_restricted(bin_path: str) -> bool:
     except (OSError, subprocess.SubprocessError):
         return False
     return result.returncode == 0 and "--restricted" in result.stdout
+
+
+def _claude_supports_bare(bin_path: str) -> bool:
+    """Require startup isolation before sending a public research prompt."""
+    try:
+        result = subprocess.run(
+            [bin_path, "--help"], capture_output=True, text=True,
+            timeout=10, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0 and "--bare" in result.stdout and "--system-prompt" in result.stdout
 
 # Default allowlist for every spawned child: thread-keeper tools so the child
 # can actually report back via broadcast/whisper without the auto-mode
@@ -1096,6 +1108,10 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
         )
     elif memory_access == "read_only":
         sys_extra += "Report findings through the coordination channels."
+    if role_clean == "evolve_researcher":
+        # Do not expose parent/session identifiers or caller-supplied context
+        # to a worker that can send arbitrary web requests.
+        sys_extra = "You are a public research worker. Follow the supplied task."
     memory_token = secrets.token_urlsafe(32)
     memory_namespace = (
         parent_memory.namespace if parent_memory.child
@@ -1247,6 +1263,13 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
         if not bin_ or not _claude_supports_restricted(bin_):
             return ("ERR research_restriction_unsupported cli=claude "
                     "reason=restricted_mode_unavailable")
+        if role_clean == "evolve_researcher":
+            if not _claude_supports_bare(bin_):
+                return ("ERR research_restriction_unsupported cli=claude "
+                        "reason=bare_mode_unavailable")
+            if not child_env.get("ANTHROPIC_API_KEY", "").strip():
+                return ("ERR research_restriction_unsupported cli=claude "
+                        "reason=bare_mode_requires_api_key")
         permission_mode = "dontAsk"
         native_tools_override = research_policy[0]
     if _retry_policy is not None:
@@ -1324,13 +1347,16 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
         cmd = [bin_, "-p"]
         if research_policy:
             cmd.append("--restricted")
+        if role_clean == "evolve_researcher":
+            cmd.append("--bare")
         if _utf8_len(prompt) > CLAUDE_PROMPT_ARGV_MAX_BYTES:
             stdin_text = prompt
         else:
             cmd.append(prompt)
         cmd += [
             "--session-id", child_cid,
-            "--append-system-prompt", sys_extra,
+            ("--system-prompt" if role_clean == "evolve_researcher"
+             else "--append-system-prompt"), sys_extra,
         ]
         if capture_output and not visible:
             from ..adapters.claude_code import STREAM_OUTPUT_ARGS

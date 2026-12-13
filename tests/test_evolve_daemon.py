@@ -517,6 +517,7 @@ def test_run_evolve_pass_force_spawns_research_first(
     assert "WebFetch" in calls["extra_allowed_tools"]
     assert calls["permission_mode"] != "bypassPermissions"
     assert "Bash" not in calls["extra_allowed_tools"]
+    assert not {"Read", "Glob", "Grep"} & set(calls["extra_allowed_tools"].split(","))
 
 
 def test_returned_spawn_error_preserves_evolve_audit_cursor_and_phase(
@@ -765,9 +766,7 @@ def test_run_evolve_pass_skips_legacy_backlog_until_interval(
 
 
 def test_run_evolve_pass_research_phase_is_read_only(tmp_path, monkeypatch):
-    """Phase 1 (research): web access but no privilege/shell — it cannot
-    exfiltrate, so the untrusted web content it reads can't complete the
-    trifecta (#79)."""
+    """Phase 1 has public web access and no local readers or privilege."""
     pkg = _bootstrap(tmp_path, monkeypatch, review_min="2")
     conn = pkg["db"].get_db()
     _add_evolve(conn, "suggestion alpha")

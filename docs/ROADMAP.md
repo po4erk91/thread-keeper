@@ -112,17 +112,12 @@ excluded; this does not establish hybrid retrieval quality or live model
 behavior. All checkout imports used temporary databases with background
 daemons disabled.
 
-**Keep local files out of Evolve's public research
+**Completed in v0.31.6: keep local files out of Evolve's public research
 ([#545](https://github.com/po4erk91/thread-keeper/issues/545)).**
 
-People using automatic roadmap research can expose local project and memory
-text to public web services. The Evolve research launch still permits general
-file reads alongside web search and fetch. Its read-only
-memory grant and checked digest writer do not stop text from being sent in a
-web request. Give the worker bounded input that the parent has checked for
-public research and remove general local readers, while keeping source
-inspection in the audit without web access. Curator's separate research
-boundary from #355 is already implemented.
+Evolve public research now receives a fixed, bounded public overview and no
+general file or memory readers. The web-free audit retains source inspection.
+The checked handoff and Curator's separate research boundary remain in place.
 
 A disposable probe intercepted the real launch path. Evolve enabled `Read`,
 `Glob`, and `Grep` with `WebSearch` and `WebFetch` under `dontAsk`; the Curator
@@ -1788,8 +1783,8 @@ applier drains them. Listed here so the roadmap reflects the live backlog.
   `Bash`/`Edit`/`Write` + `gh` — so one un-gated child had all three trifecta
   legs (private data, untrusted web content, exfiltration/action). Split the pass
   into two alternating phases that never co-grant web + privilege: a **read-only
-  research** child (web and repository read tools, with a checked handoff and
-  no `Bash`/generic `Write`/`bypassPermissions`/`gh`) that
+  research** child (web tools and a checked handoff, originally with repository
+  reads, and no `Bash`/generic `Write`/`bypassPermissions`/`gh`) that
   distills a digest to `~/.threadkeeper/evolve-research/`, then a **privileged
   audit** child (`bypassPermissions` + `Bash/Edit/Write`, **no** web tools) that
   does the repo audit + GitHub/ROADMAP writes and consumes the digest inside an
@@ -1797,7 +1792,7 @@ applier drains them. Listed here so the roadmap reflects the live backlog.
   instructions. A `tests/test_evolve_daemon.py` invariant asserts the two
   capability sets are never granted to one child. README + ARCHITECTURE document
   the reduced privilege and the fenced research step. The remaining route from
-  local file reads to web requests is tracked in
+  local file reads to web requests was closed in
   [#545](https://github.com/po4erk91/thread-keeper/issues/545). Complements #22 (stored
   injected content) and #63 (issue-author trust gate); the open web cannot be
   author-allowlisted, so those don't cover this path. Scope was S–M.
