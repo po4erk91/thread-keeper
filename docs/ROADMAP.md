@@ -10,6 +10,26 @@ question. Below is the current work and the history behind it.
 
 ## 2026-12-13 reviewer audit
 
+**Sanitize background diagnostics in status feeds
+([#563](https://github.com/po4erk91/thread-keeper/issues/563)).**
+
+People checking background work can receive a credential value or private home
+path from an error in the normal status feed, even though its failure
+notification is scrubbed. The completed child-log protection in #299 remains
+in place. Loop-event diagnostics take a separate route: status returns the raw
+`last_summary` and can copy it into the displayed `work` fallback. Apply the
+existing presentation sanitizer before either structured or formatted output.
+Preserve useful error codes, stored diagnostics, classification, timestamps,
+and read-only behavior. Project visibility remains separate work in #513.
+
+A disposable paired probe injected a synthetic dependency error through the
+real reviewer pass. Status JSON and formatted text retained its fake credential
+and home path; the existing notification control removed both. A test-bench
+sanitizer control made both status formats clean while preserving behavior and
+stored data. No model worker, notification, or external request ran. The probe
+used temporary data with background daemons disabled and does not establish a
+production disclosure.
+
 **Keep public research reporting inside its checked handoff
 ([#560](https://github.com/po4erk91/thread-keeper/issues/560)).**
 
