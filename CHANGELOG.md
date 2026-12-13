@@ -7,6 +7,12 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.31.5 — 2026-12-13
+
+### Fixed
+
+- Let read-only and proposal workers read cached agent status without changing database tables. An unavailable GitHub budget cache is shown as unknown.
+
 ## v0.31.4 — 2026-12-13
 
 ### Fixed

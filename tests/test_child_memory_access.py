@@ -261,3 +261,62 @@ def test_read_only_child_cannot_patch_a_lesson_summary(fresh_mp, monkeypatch):
     _grant(fresh_mp, monkeypatch)
     assert _call(_tool(fresh_mp, "lesson_patch"), "rule", "old", "new", target="summary") == "ERR memory_access_denied"
     assert get_path().read_bytes() == before
+
+
+@pytest.mark.parametrize('access', ['read_only', 'propose'])
+@pytest.mark.parametrize('budget_schema', ['current', 'missing', 'older'])
+def test_restricted_child_reads_cached_agent_status_without_writes(
+    fresh_mp, monkeypatch, access, budget_schema,
+):
+    from threadkeeper import agent_status, github_budget
+
+    conn = fresh_mp['db'].get_db()
+    if budget_schema != 'current':
+        conn.execute('DROP TABLE github_rate_budget')
+        if budget_schema == 'older':
+            conn.execute('CREATE TABLE github_rate_budget (account TEXT PRIMARY KEY)')
+    else:
+        conn.execute(
+            'INSERT INTO github_rate_budget (account, remaining, updated_at) VALUES (?, ?, ?)',
+            (github_budget.github_account_key(), 37, 1),
+        )
+    conn.commit()
+    observer = _grant(fresh_mp, monkeypatch, access)
+    before = tuple(conn.iterdump())
+    schema_calls = []
+    ensure_schema = github_budget._ensure_schema
+
+    def track_schema_setup(db):
+        schema_calls.append(True)
+        return ensure_schema(db)
+
+    monkeypatch.setattr(github_budget, '_ensure_schema', track_schema_setup)
+    monkeypatch.setitem(agent_status._APPLIER_PR_CACHE, 'count', 2)
+    monkeypatch.setitem(agent_status._ISSUE_BACKLOG_CACHE, 'count', 3)
+
+    def reject_external(*args):
+        pytest.fail('A status read attempted an external backlog refresh')
+
+    monkeypatch.setattr(agent_status, '_applier_pr_apply_count', reject_external)
+    monkeypatch.setattr(agent_status, '_roadmap_issue_apply_count', reject_external)
+
+    result = _call(_tool(fresh_mp, 'agent_status'), json_output=True)
+    budget = result.structured_content['github_budget']
+    loops = {loop['id']: loop for loop in result.structured_content['loops']}
+    resource = asyncio.run(fresh_mp['mcp'].read_resource('memory://agent-status'))
+    text = ''.join(item.content for item in resource)
+
+    assert budget['remaining'] == (37 if budget_schema == 'current' else None)
+    assert loops['evolve_apply']['backlog_count'] == 5
+    assert ('github_budget=ok remaining=37' if budget_schema == 'current'
+            else 'github_budget=unknown') in text
+    assert schema_calls == []
+    assert tuple(conn.iterdump()) == before
+    protected = fresh_mp['db'].get_db()
+    with pytest.raises(sqlite3.DatabaseError):
+        protected.execute("UPDATE child_memory_grants SET access='write'")
+    with pytest.raises(sqlite3.DatabaseError):
+        protected.execute('SELECT * FROM main.notes').fetchall()
+    protected.close()
+    observer.close()
+    conn.close()

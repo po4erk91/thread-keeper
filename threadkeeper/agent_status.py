@@ -19,6 +19,7 @@ from .db import get_db, read_db
 from .github_budget import format_github_budget, github_budget_state
 from .github_safety import sanitize_presentation_text
 from .helpers import alive, fmt_age
+from .read_context import is_read_only_call
 from .agent_metadata import role_metadata
 from .daemon_liveness import daemon_thread_status
 
@@ -561,6 +562,13 @@ def _backlog_count(
         )
         if not allow_external:
             return local_backlog
+        if is_read_only_call():
+            return (
+                local_backlog
+                + _APPLIER_PR_CACHE["count"]
+                + _curator_report_apply_count(conn)
+                + _ISSUE_BACKLOG_CACHE["count"]
+            )
         return (
             _applier_pr_apply_count(now)
             + local_backlog
@@ -1313,7 +1321,7 @@ def _agent_status_snapshot(
     github_budget = github_budget_state(
         conn,
         now_t=now,
-        ensure_schema=allow_external,
+        ensure_schema=False,
     )
 
     return {

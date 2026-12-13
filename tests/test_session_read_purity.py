@@ -36,6 +36,8 @@ def test_repeated_read_tools_do_not_touch_presence(fresh_mp, monkeypatch):
         query="definitely absent token", k=3, mode="fts"
     )
     _tool(fresh_mp, "brief")(query="", scope="query")
+    _tool(fresh_mp, "agent_status")()
+    asyncio.run(fresh_mp["mcp"].read_resource("memory://agent-status"))
 
     check = db.get_db()
     try:
@@ -50,7 +52,7 @@ def test_repeated_read_tools_do_not_touch_presence(fresh_mp, monkeypatch):
         sql for sql in statements
         if sql.lstrip().upper().startswith(forbidden)
     ]
-    assert sum("PRAGMA query_only=ON" in sql for sql in statements) >= 4
+    assert sum("PRAGMA query_only=ON" in sql for sql in statements) >= 6
 
 
 def test_read_surfaces_do_not_reap_or_link_cached_tasks(mp_with_cid, monkeypatch):

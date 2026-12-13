@@ -297,11 +297,10 @@ implementer does not pick up:
   and logs can cross the existing project boundary, including under a saved
   read-only child grant. Apply the current scope limits before returning
   content or opening logs; keep whole-system capacity counts content-free.
-- **Let read-only workers read cached status
+- **Completed in v0.31.5: let read-only workers read cached status
   ([#517](https://github.com/po4erk91/thread-keeper/issues/517)).** The status
-  tool and resource try to set up a database table during a read. A valid
-  read-only child grant refuses that operation. Read the existing budget
-  state without schema setup and keep the same access limits.
+  tool and resource read the existing budget cache without schema setup and
+  retain the same access limits.
 - **Keep unapproved work on the normal schedule (completed in v0.30.12,
   [#519](https://github.com/po4erk91/thread-keeper/issues/519)).** A successful
   check with only unapproved or untrusted work consumes the configured
@@ -567,14 +566,12 @@ remain in place.
   returned only the allowed task. Apply the existing restrictions before
   returning task content or opening logs, including completion and failure
   details. Keep whole-system capacity counts free of private content.
-- **Let read-only workers read cached status
-  ([#517](https://github.com/po4erk91/thread-keeper/issues/517), remaining work
+- **Let read-only workers read cached status (done, v0.31.5,
+  [#517](https://github.com/po4erk91/thread-keeper/issues/517), follow-up
   after [#348](https://github.com/po4erk91/thread-keeper/issues/348#issuecomment-6974248923)).**
-  The real status tool and resource fail under a valid read-only child grant
-  because their GitHub budget view attempts schema setup. A paired disposable
-  probe succeeded after changing only that view to read the existing schema
-  in a test bench. Keep setup with bootstrap or explicit writers, preserve the
-  child authorizer, and cover both successful reads and unavailable schemas.
+  The status tool and resource read the existing GitHub budget cache without
+  schema setup under read-only and proposal grants. Missing or older schemas
+  report an unknown budget while preserving the child authorizer.
 
 **Completed:** [#466](https://github.com/po4erk91/thread-keeper/issues/466)
 recognizes explicit instructions to create a file in the target skill as

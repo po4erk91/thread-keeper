@@ -389,7 +389,10 @@ def dashboard_resource() -> str:
     meta={"cacheScope": RESOURCE_CACHE_SCOPE, "ttl": RESOURCE_TTL_SECONDS},
 )
 def agent_status_resource() -> str:
-    return format_agent_status(agent_status_snapshot(refresh=False))
+    from ..read_context import read_only_call
+
+    with read_only_call():
+        return format_agent_status(agent_status_snapshot(refresh=False))
 
 
 # The high-level MCP server owns resource decorators, while the legacy
