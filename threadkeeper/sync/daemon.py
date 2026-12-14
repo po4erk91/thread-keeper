@@ -13,6 +13,7 @@ is configured. Follows the same threading-daemon shape as skill_watcher.py.
 """
 from __future__ import annotations
 
+import io
 import json
 import logging
 import threading
@@ -37,8 +38,14 @@ def _post(url: str, obj: dict, timeout: float | None = None) -> dict:
     headers = {"Content-Type": "application/json"}
     if SYNC_TOKEN:
         headers["Authorization"] = f"Bearer {SYNC_TOKEN}"
+    body = protocol.dumps(obj).encode()
+    # A first reconcile can carry hundreds of megabytes. Handed over as one
+    # buffer it goes to the socket in a single send, which was seen to fail
+    # with ENOBUFS on macOS under memory pressure; a file-like body is sent
+    # in small blocks.
+    headers["Content-Length"] = str(len(body))
     req = urllib.request.Request(
-        url, data=protocol.dumps(obj).encode(), headers=headers, method="POST")
+        url, data=io.BytesIO(body), headers=headers, method="POST")
     with urllib.request.urlopen(  # noqa: S310 (trusted peer)
         req, timeout=SYNC_TIMEOUT_S if timeout is None else timeout
     ) as r:

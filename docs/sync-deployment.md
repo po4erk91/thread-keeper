@@ -202,6 +202,12 @@ for peer in [p.strip() for p in c.SYNC_PEERS.split(',') if p.strip()]:
 ```
 
 The first run reports a large `pulled=/pushed=` (the full initial merge).
+Everything travels in one request and is merged in one transaction, so keep
+thread-keeper stopped on both machines until it has finished, and give the
+client more than the default 30 seconds for it
+(`THREADKEEPER_SYNC_TIMEOUT_S=1800` in its environment for this run). On a
+pair of stores with 231k messages the first reconcile took about three minutes
+and 1.8 GB of memory per process.
 
 Rows received from a peer arrive without vectors and are embedded locally. A
 running thread-keeper process finishes that in the background. On a node where
@@ -232,7 +238,7 @@ Things that actually went wrong during a first rollout, and how to handle them.
 
 ### 1. Schema drift between peers → `no column named X`
 
-Sync applies a peer's rows with `INSERT OR REPLACE`, so **both DBs must have the
+Sync writes every column a peer sends, so **both DBs must have the
 same columns** on every replicated table. A one-off reconcile fails with e.g.:
 
 ```

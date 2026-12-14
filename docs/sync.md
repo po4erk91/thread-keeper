@@ -108,6 +108,33 @@ changeset is merged — rows, tombstones and the absorbed HLC — or none of it.
   nothing is applied. `/sync/push` answers `503` with `Retry-After`; the client
   treats it like an unreachable peer and tries again on its next tick.
 
+### Cost of a reconcile
+
+Each side reads what the other lacks through an index on
+`(origin_node, hlc)`: per origin, the rows newer than the peer's version-vector
+entry. The cost follows what has to be sent, not the size of the store. The
+changes and the version vector sent with them are read in **one snapshot**, so
+the vector never claims an HLC whose earlier rows are missing from the changes;
+the read transaction ends before any network I/O.
+
+When the peer already has everything, a reconcile is one `/sync/pull` request,
+no push, and no write on either side. Measured on a pair of stores with 231k
+messages: 0.34 s, 5 MB of extra memory.
+
+A **first** reconcile of a large store is a different matter. Everything the
+peer lacks travels in one request and is merged in one transaction. Measured
+on the same pair (226k rows in one direction): 165 s, about 1.8 GB of memory
+in each process, and the receiving database write-locked for the length of the
+merge — a host running against it missed its 2-second heartbeat deadline
+throughout. Do the first reconcile with thread-keeper stopped on both
+machines, as the [deployment runbook](sync-deployment.md) describes, and raise
+`THREADKEEPER_SYNC_TIMEOUT_S` for that run. Transfer in bounded batches is not
+implemented.
+
+A reconcile that fails is logged as a warning the first time it fails in a
+given way, at most every 15 minutes while it keeps failing, and once more when
+it works again.
+
 ### One-off search index check
 
 Stores written by releases before this merge path may hold full-text indexes
@@ -178,6 +205,7 @@ network controls.
 | env | meaning |
 |---|---|
 | `THREADKEEPER_SYNC_INTERVAL_S` | client reconcile tick; 0 = daemon off |
+| `THREADKEEPER_SYNC_TIMEOUT_S` | seconds the client waits for one peer request (default 30) |
 | `THREADKEEPER_SYNC_PEERS` | CSV of peer base URLs (`http://host:port`) |
 | `THREADKEEPER_SYNC_LISTEN` | local `host:port` to serve; empty = no server |
 | `THREADKEEPER_SYNC_TOKEN` | shared bearer token for peer auth |
@@ -264,6 +292,7 @@ reset is the required path.
   | Node | Owner |
   |---|---|
   | ingester running | the ingest tick (`vector_maintenance.run_tick`): a bounded queue slice, a bounded step of the recovery scan for tagged rows whose vector is gone, and a bounded slice of BLOB→vec0 mirroring. Under a contextual generation note/dialog vectors come from dirty retrieval documents and concepts from the queue. |
+  | ingester off, periodic reconcile on | the reconcile tick runs the same bounded step after every exchange, whatever its outcome — peer unreachable, push refused, nothing to merge. A node that only listens has no such tick: its queue is worked down by a slice per received push, or by `tk-vector-maintain` |
   | background daemons off, or a one-off manual reconcile | `tk-vector-maintain --db PATH`: offline, runs to the end, exits `0` when nothing is left queued, `1` when rows remain, `3` when the embedding model is not in the local cache. It opens only the named file, never uses the network, and changes no ids or HLCs. |
 
   A vector is stored only while the row still holds the text it was computed

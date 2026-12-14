@@ -7,6 +7,28 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.31.11 — 2026-12-14
+
+### Fixed
+
+- Make an idle sync cheap. Each reconcile read every replicated row and
+  rebuilt a full-text index on both machines even when there was nothing to
+  exchange. Changes are now read through an index on origin and timestamp, so
+  the cost follows what has to be sent; an idle reconcile is one request and
+  writes nothing.
+- Do not lose a row written while a changeset is being read: the changes and
+  the version vector sent with them now come from one snapshot.
+- Report a sync that keeps failing. Failures were logged at debug level only;
+  the first failure of a kind is now a warning, repeated at most every 15
+  minutes, and recovery is logged once.
+- Keep working down the local vector queue from the reconcile tick when the
+  peer is unreachable or refuses a push.
+
+### Added
+
+- `THREADKEEPER_SYNC_TIMEOUT_S` (default 30) sets how long the client waits
+  for one peer request.
+
 ## v0.31.10 — 2026-12-14
 
 ### Fixed
