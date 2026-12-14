@@ -1814,6 +1814,25 @@ def _run_schema_migrations(conn: sqlite3.Connection, from_version: int) -> None:
     _set_user_version(conn, CURRENT_SCHEMA_VERSION)
 
 
+def _ensure_sync_exchange_indexes(conn: sqlite3.Connection) -> None:
+    """Indexes that let a reconcile read only what the peer lacks.
+
+    "Rows of origin O newer than HLC h" is a range on (origin_node, hlc). The
+    indexes are partial, so a store that does not replicate — every
+    origin_node is NULL — carries empty indexes. Created here rather than in
+    SCHEMA because the columns are added by a column migration.
+    """
+    for table in _SYNC_REPLICATED_TABLES:
+        conn.execute(
+            f"CREATE INDEX IF NOT EXISTS idx_{table}_origin_hlc "
+            f"ON {table}(origin_node, hlc) WHERE origin_node IS NOT NULL"
+        )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_sync_oplog_origin "
+        "ON sync_oplog(op, origin_node, hlc)"
+    )
+
+
 def _ensure_additive_runtime_schema(conn: sqlite3.Connection) -> None:
     """Materialize backward-compatible tables without a version migration.
 
@@ -1828,6 +1847,7 @@ def _ensure_additive_runtime_schema(conn: sqlite3.Connection) -> None:
     _ensure_project_namespaces(conn)
     for idx in VECTOR_MAINTENANCE_INDEXES:
         conn.execute(idx)
+    _ensure_sync_exchange_indexes(conn)
     from .retrieval_text import schema as retrieval_schema
     for statement in _iter_sql_statements(retrieval_schema()):
         conn.execute(statement)

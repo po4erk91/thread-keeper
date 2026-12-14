@@ -665,6 +665,9 @@ class Settings(BaseSettings):
     # runs `tk-sync-migrate` (which sets sync_state.sync_schema_version) AND
     # configures peers + a listen address. See docs/sync.md.
     sync_interval_s: float = 0.0          # daemon tick; 0 = sync daemon off
+    # Seconds the client waits for one peer request. A first reconcile ships
+    # the whole store in one request, so raise it for that run on a large one.
+    sync_timeout_s: float = 30.0
     sync_peers: str = ""                  # CSV of peer base URLs (host:port)
     sync_listen: str = ""                 # local listen "host:port"; "" = no server
     sync_token: str = ""                  # shared bearer token for peer auth
@@ -1126,6 +1129,7 @@ def _derive_constants(s: "Settings") -> dict:
             s.model_router_fallback_effort.strip().lower()
         ),
         "SYNC_INTERVAL_S": s.sync_interval_s,
+        "SYNC_TIMEOUT_S": max(1.0, float(s.sync_timeout_s)),
         "SYNC_PEERS": s.sync_peers,
         "SYNC_LISTEN": s.sync_listen,
         "SYNC_TOKEN": s.sync_token,

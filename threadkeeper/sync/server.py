@@ -87,11 +87,9 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send_json(409, {"error": "not_migrated"})
                 return
             if self.path.rstrip("/") == "/sync/pull":
-                vv = body.get("vv", {})
-                self._send_json(200, {
-                    "vv": protocol.version_vector(conn),
-                    "changes": protocol.collect_changes(conn, vv),
-                })
+                # One snapshot for both, ended before the reply is written.
+                vv, changes = protocol.exchange_snapshot(conn, body.get("vv", {}))
+                self._send_json(200, {"vv": vv, "changes": changes})
             elif self.path.rstrip("/") == "/sync/push":
                 self._push(conn, body)
             else:

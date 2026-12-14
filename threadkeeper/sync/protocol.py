@@ -20,13 +20,17 @@ loopback path).
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
+from contextlib import contextmanager
 
 from .capture import _PK, _COMPOSITE, applying_guard
 from ..config import STORAGE_PROFILE
 from ..storage import row_factory as storage_row_factory
 
 # Columns never shipped: recomputed locally from content on each node.
+logger = logging.getLogger(__name__)
+
 _PAYLOAD_EXCLUDE = {"embedding", "embed_backend"}
 # Cap on rows re-embedded synchronously in rebuild_derived (the /sync/push
 # request path). A large initial corpus would otherwise blow the client's ~30s
@@ -69,60 +73,127 @@ def _pk_where(table: str):
     return f"{col}=?", (lambda r: (r[col],))
 
 
+@contextmanager
+def _read_snapshot(conn: sqlite3.Connection):
+    """Make every read inside see one committed state of the database.
+
+    A reconcile reads many tables. Without a shared snapshot a peer could be
+    told "origin O is known up to h2" (read from a table visited late) while a
+    row of O stamped h1 < h2 landed in a table visited early, after its read.
+    The peer would then hold h2 for O and never ask for h1 again.
+
+    The transaction is read-only and ends before the caller does any network
+    I/O, so it never holds back a checkpoint for the length of a request.
+    """
+    if conn.in_transaction:
+        yield  # the caller's transaction already is the snapshot
+        return
+    conn.execute("BEGIN")
+    try:
+        yield
+    finally:
+        conn.rollback()
+
+
+def _origins(conn: sqlite3.Connection, table: str, where: str = "") -> list[str]:
+    """Distinct origin nodes of ``table``, one index seek per origin."""
+    extra = f"{where} AND " if where else ""
+    out: list[str] = []
+    row = conn.execute(
+        f"SELECT MIN(origin_node) FROM {table} "
+        f"WHERE {extra}origin_node IS NOT NULL"
+    ).fetchone()
+    while row is not None and row[0] is not None:
+        out.append(row[0])
+        row = conn.execute(
+            f"SELECT MIN(origin_node) FROM {table} WHERE {extra}origin_node > ?",
+            (row[0],),
+        ).fetchone()
+    return out
+
+
+def _version_vector(conn: sqlite3.Connection) -> dict:
+    vv: dict[str, str] = {}
+
+    def _see(origin, hlc) -> None:
+        if hlc and (origin not in vv or hlc > vv[origin]):
+            vv[origin] = hlc
+
+    for t in _ALL_TABLES:
+        try:
+            for origin in _origins(conn, t):
+                _see(origin, conn.execute(
+                    f"SELECT MAX(hlc) FROM {t} WHERE origin_node=?", (origin,)
+                ).fetchone()[0])
+        except sqlite3.OperationalError:
+            continue
+    for origin in _origins(conn, "sync_oplog", "op='del'"):
+        _see(origin, conn.execute(
+            "SELECT MAX(hlc) FROM sync_oplog WHERE op='del' AND origin_node=?",
+            (origin,),
+        ).fetchone()[0])
+    return vv
+
+
 def version_vector(conn: sqlite3.Connection) -> dict:
     """Highest hlc seen per origin node, across all replicated rows + delete
     tombstones. Missing origin => '' (peer sends everything for it)."""
-    vv: dict[str, str] = {}
-    for t in _ALL_TABLES:
-        try:
-            rows = conn.execute(
-                f"SELECT origin_node AS o, MAX(hlc) AS m FROM {t} "
-                f"WHERE origin_node IS NOT NULL GROUP BY origin_node"
-            ).fetchall()
-        except sqlite3.OperationalError:
-            continue
-        for r in rows:
-            o, m = r[0], r[1]
-            if m and (o not in vv or m > vv[o]):
-                vv[o] = m
-    for r in conn.execute(
-        "SELECT origin_node AS o, MAX(hlc) AS m FROM sync_oplog "
-        "WHERE op='del' GROUP BY origin_node"
-    ).fetchall():
-        o, m = r[0], r[1]
-        if m and (o not in vv or m > vv[o]):
-            vv[o] = m
-    return vv
+    with _read_snapshot(conn):
+        return _version_vector(conn)
 
 
 def _row_payload(table: str, row: sqlite3.Row) -> dict:
     return {k: row[k] for k in row.keys() if k not in _PAYLOAD_EXCLUDE}
 
 
-def collect_changes(conn: sqlite3.Connection, peer_vv: dict) -> list[dict]:
-    """Every row/tombstone whose hlc exceeds what the peer knows for its origin."""
+def _known(peer_vv, origin) -> str:
+    """What the peer holds for ``origin``; '' when it has never seen it, so
+    everything of that origin is sent. Anything but a string is ignored."""
+    bound = peer_vv.get(origin, "") if isinstance(peer_vv, dict) else ""
+    return bound if isinstance(bound, str) else ""
+
+
+def _collect(conn: sqlite3.Connection, peer_vv) -> list[dict]:
     conn.row_factory = storage_row_factory(STORAGE_PROFILE)
     out: list[dict] = []
     for t in _ALL_TABLES:
         try:
-            rows = conn.execute(
-                f"SELECT * FROM {t} WHERE origin_node IS NOT NULL"
-            ).fetchall()
+            origins = _origins(conn, t)
         except sqlite3.OperationalError:
             continue
-        for r in rows:
-            o, h = r["origin_node"], r["hlc"]
-            if h and h > peer_vv.get(o, ""):
-                out.append({"tbl": t, "op": "put", "hlc": h,
-                            "origin": o, "row": _row_payload(t, r)})
-    for r in conn.execute(
-        "SELECT tbl,gid,hlc,origin_node FROM sync_oplog WHERE op='del'"
-    ).fetchall():
-        o, h = r["origin_node"], r["hlc"]
-        if h and h > peer_vv.get(o, ""):
-            out.append({"tbl": r["tbl"], "op": "del", "hlc": h,
-                        "origin": o, "gid": r["gid"]})
+        for origin in origins:
+            # Strictly newer than what the peer knows; `hlc > ''` also leaves
+            # out rows that carry no HLC yet.
+            for r in conn.execute(
+                f"SELECT * FROM {t} WHERE origin_node=? AND hlc>? ORDER BY hlc",
+                (origin, _known(peer_vv, origin)),
+            ):
+                out.append({"tbl": t, "op": "put", "hlc": r["hlc"],
+                            "origin": origin, "row": _row_payload(t, r)})
+    for origin in _origins(conn, "sync_oplog", "op='del'"):
+        for r in conn.execute(
+            "SELECT tbl,gid,hlc FROM sync_oplog "
+            "WHERE op='del' AND origin_node=? AND hlc>? ORDER BY hlc",
+            (origin, _known(peer_vv, origin)),
+        ):
+            out.append({"tbl": r["tbl"], "op": "del", "hlc": r["hlc"],
+                        "origin": origin, "gid": r["gid"]})
     return out
+
+
+def collect_changes(conn: sqlite3.Connection, peer_vv: dict) -> list[dict]:
+    """Every row/tombstone whose hlc exceeds what the peer knows for its
+    origin. Read from the indexes in one snapshot: the cost follows what has
+    to be sent, not the size of the store."""
+    with _read_snapshot(conn):
+        return _collect(conn, peer_vv)
+
+
+def exchange_snapshot(conn: sqlite3.Connection, peer_vv: dict) -> tuple[dict, list[dict]]:
+    """(version vector, changes for the peer) read from the same snapshot, so
+    the vector never claims an HLC whose earlier rows are not in the changes."""
+    with _read_snapshot(conn):
+        return _version_vector(conn), _collect(conn, peer_vv)
 
 
 class SyncBusyError(RuntimeError):
@@ -300,33 +371,22 @@ def apply_changes(conn: sqlite3.Connection, changes: list[dict]) -> int:
 
 
 def rebuild_derived(conn: sqlite3.Connection) -> None:
-    """Rebuild FTS5 + vec locally after a merge (idempotent, self-healing).
+    """One bounded step of local vector maintenance after a merge.
 
-    Wrapped in applying_guard because these helpers write incidental control
-    state to a replicated table (e.g. the `style['fts_backfilled']` marker);
-    without the guard the capture triggers would log that as a fresh local
-    change on every sync, making reconcile non-idempotent and churning the
-    oplog forever."""
+    The merge itself keeps the full-text indexes right (rows are updated in
+    place, so their triggers fire); nothing is rebuilt here. What a merge
+    leaves behind is rows without a local vector, and those are embedded in
+    bounded slices: this call does one, vector maintenance does the rest.
+
+    Under applying_guard, so the derived writes are not captured as local
+    edits."""
+    from .. import vector_maintenance
+
     with applying_guard(conn):
         try:
-            conn.execute("INSERT INTO notes_fts(notes_fts) VALUES('rebuild')")
-        except sqlite3.OperationalError:
-            pass
-        try:
-            from ..ingest import (
-                _backfill_dialog_fts_if_empty, _vec_move_all,
-                _backfill_sync_embeddings,
-            )
-            _backfill_dialog_fts_if_empty(conn)
-            # Embed synced rows (notes/dialog/concepts) that arrived without a
-            # local vector tag. Bounded so this request path can't time out on
-            # a large corpus; vector maintenance finishes the remainder in
-            # later ticks (or `tk-vector-maintain` where no daemon runs).
-            _backfill_sync_embeddings(conn, max_rows=_SYNC_EMBED_PUSH_BUDGET)
-            # Walks only rows that still hold a BLOB, to the end of each table.
-            _vec_move_all(conn)
+            vector_maintenance.run_tick(conn, embed_budget=_SYNC_EMBED_PUSH_BUDGET)
         except Exception:
-            pass
+            logger.debug("post-merge vector maintenance failed", exc_info=True)
         conn.commit()
 
 
