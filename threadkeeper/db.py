@@ -1132,6 +1132,10 @@ CREATE TABLE IF NOT EXISTS sync_oplog (
     origin_node  TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_sync_oplog_hlc ON sync_oplog(hlc);
+-- Per-row tombstone lookups of the merge path ("was this id deleted later?",
+-- "is this delete already recorded?"). Without it each received row scans the
+-- whole log, which grows with every write.
+CREATE INDEX IF NOT EXISTS idx_sync_oplog_gid ON sync_oplog(tbl, gid, op, hlc);
 -- Version vector: highest HLC this node has durably applied per origin node.
 CREATE TABLE IF NOT EXISTS sync_peer_vv (
     origin_node  TEXT PRIMARY KEY,
@@ -1167,6 +1171,13 @@ END;
 # an incompatible global schema version and breaking still-running clients.
 # Keep this block strictly backward-compatible: CREATE ... IF NOT EXISTS only.
 ADDITIVE_RUNTIME_SCHEMA = """
+-- Node-local progress of bounded vector maintenance (recovery-scan position,
+-- vec0 mirror position). Never replicated. See threadkeeper/vector_maintenance.py.
+CREATE TABLE IF NOT EXISTS vector_maintenance_state (
+    name        TEXT PRIMARY KEY,
+    value       TEXT,
+    updated_at  INTEGER NOT NULL
+);
 -- Factual freshness is metadata; no lesson content is rewritten by an audit.
 CREATE TABLE IF NOT EXISTS lesson_verification_sources (
     source_url TEXT PRIMARY KEY,
@@ -1489,6 +1500,23 @@ POST_SCHEMA_INDEXES = (
     "ON tasks(retry_of)",
 )
 
+# Partial indexes behind the vector-maintenance queue. They hold only the rows
+# that still need work — no local vector tag yet, or a base-table BLOB not yet
+# mirrored into vec0 — so finding "nothing to do" never scans a table. Created
+# after the column migrations: older stores gain embed_backend/embedding late.
+VECTOR_MAINTENANCE_INDEXES = (
+    "CREATE INDEX IF NOT EXISTS idx_notes_embed_pending "
+    "ON notes(id) WHERE embed_backend IS NULL",
+    "CREATE INDEX IF NOT EXISTS idx_dialog_embed_pending "
+    "ON dialog_messages(uuid) WHERE embed_backend IS NULL",
+    "CREATE INDEX IF NOT EXISTS idx_concepts_embed_pending "
+    "ON concepts(id) WHERE embed_backend IS NULL",
+    "CREATE INDEX IF NOT EXISTS idx_notes_embedding_blob "
+    "ON notes(id) WHERE embedding IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS idx_dialog_embedding_blob "
+    "ON dialog_messages(uuid) WHERE embedding IS NOT NULL",
+)
+
 # Memory tables replicated by cross-machine sync (threadkeeper/sync/). Each gets
 # additive hlc/origin_node/deleted columns (see _run_schema_migrations). Node-
 # local tables (sessions, presence, cursors, ingest_state, resource_controls,
@@ -1629,6 +1657,31 @@ def _backfill_project_scopes(conn: sqlite3.Connection) -> None:
         )
 
 
+def _backfill_project_scopes_locally(conn: sqlite3.Connection) -> None:
+    """Run the scope backfill without turning it into sync writes.
+
+    On a store that already replicates, a bulk UPDATE fires the capture
+    triggers: every touched row is re-stamped with this node's id and a fresh
+    HLC, as if the user had just edited it. The next reconcile then ships the
+    whole table and last-writer-wins lets the migration overwrite real edits
+    made elsewhere. Each node runs the same migration on its own rows, so the
+    result needs no replication.
+    """
+    from .sync.capture import applying_guard
+
+    with applying_guard(conn):
+        _backfill_project_scopes(conn)
+
+
+def _backfill_schema_data_locally(conn: sqlite3.Connection) -> None:
+    """`_backfill_schema_data` under the same rule: a schema migration is not
+    a user edit and must not re-stamp replicated rows."""
+    from .sync.capture import applying_guard
+
+    with applying_guard(conn):
+        _backfill_schema_data(conn)
+
+
 def project_scope_migration_report(conn: sqlite3.Connection) -> list[dict[str, int | str]]:
     """Return the most recent per-table v5 migration accounting."""
     rows = conn.execute(
@@ -1745,13 +1798,13 @@ def _run_schema_migrations(conn: sqlite3.Connection, from_version: int) -> None:
     for tbl in _SYNC_REPLICATED_TABLES:
         for coldef in _SYNC_COLUMN_DEFS:
             _apply_column_migration(conn, f"ALTER TABLE {tbl} {coldef}")
-    _backfill_schema_data(conn)
+    _backfill_schema_data_locally(conn)
     if from_version < 7:
         from .curator_retirement import retire_older_reports
 
         retire_older_reports(conn)
     if from_version < 5:
-        _backfill_project_scopes(conn)
+        _backfill_project_scopes_locally(conn)
     elif from_version == 5:
         _ensure_project_namespaces(conn)
     for idx in POST_SCHEMA_INDEXES:
@@ -1759,6 +1812,25 @@ def _run_schema_migrations(conn: sqlite3.Connection, from_version: int) -> None:
     if from_version < 2:
         _rebuild_dialog_fts_if_needed(conn)
     _set_user_version(conn, CURRENT_SCHEMA_VERSION)
+
+
+def _ensure_sync_exchange_indexes(conn: sqlite3.Connection) -> None:
+    """Indexes that let a reconcile read only what the peer lacks.
+
+    "Rows of origin O newer than HLC h" is a range on (origin_node, hlc). The
+    indexes are partial, so a store that does not replicate — every
+    origin_node is NULL — carries empty indexes. Created here rather than in
+    SCHEMA because the columns are added by a column migration.
+    """
+    for table in _SYNC_REPLICATED_TABLES:
+        conn.execute(
+            f"CREATE INDEX IF NOT EXISTS idx_{table}_origin_hlc "
+            f"ON {table}(origin_node, hlc) WHERE origin_node IS NOT NULL"
+        )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_sync_oplog_origin "
+        "ON sync_oplog(op, origin_node, hlc)"
+    )
 
 
 def _ensure_additive_runtime_schema(conn: sqlite3.Connection) -> None:
@@ -1773,6 +1845,9 @@ def _ensure_additive_runtime_schema(conn: sqlite3.Connection) -> None:
     for ddl in ADDITIVE_RUNTIME_COLUMN_MIGRATIONS:
         _apply_column_migration(conn, ddl)
     _ensure_project_namespaces(conn)
+    for idx in VECTOR_MAINTENANCE_INDEXES:
+        conn.execute(idx)
+    _ensure_sync_exchange_indexes(conn)
     from .retrieval_text import schema as retrieval_schema
     for statement in _iter_sql_statements(retrieval_schema()):
         conn.execute(statement)
@@ -1795,7 +1870,7 @@ def _ensure_project_namespaces(conn: sqlite3.Connection) -> None:
         "SELECT 1 FROM project_scope_migration_report LIMIT 1"
     ).fetchone():
         return
-    _backfill_project_scopes(conn)
+    _backfill_project_scopes_locally(conn)
     for idx in POST_SCHEMA_INDEXES:
         conn.execute(idx)
 

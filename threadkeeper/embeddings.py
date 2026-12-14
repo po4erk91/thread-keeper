@@ -144,6 +144,16 @@ def prefetch_embedding_model() -> str:
         ))
     return _fastembed_snapshot_path()
 
+def _local_files_only_kwargs() -> dict:
+    """Extend the offline switch to the sentence-transformers loader.
+
+    The ONNX path resolves its snapshot with ``local_files_only`` already;
+    without this the PyTorch path would still reach for the Hub. Passed only
+    when set, so the default call is unchanged.
+    """
+    return {"local_files_only": True} if EMBED_LOCAL_FILES_ONLY else {}
+
+
 def _get_model():
     """Lazily load and cache the embedding model for the active backend.
 
@@ -165,6 +175,7 @@ def _get_model():
                     EMBED_MODEL_NAME,
                     cache_folder=str(EMBED_CACHE_DIR),
                     revision=EMBED_REVISION,
+                    **_local_files_only_kwargs(),
                 )
             else:  # 'onnx' (default)
                 from fastembed import TextEmbedding  # type: ignore
@@ -314,6 +325,7 @@ def _encode_for_generation(texts: list[str], generation: str):
                 from sentence_transformers import SentenceTransformer  # type: ignore
                 model = SentenceTransformer(
                     model_name, cache_folder=str(EMBED_CACHE_DIR), revision=revision,
+                    **_local_files_only_kwargs(),
                 )
             elif backend == "onnx":
                 from fastembed import TextEmbedding  # type: ignore
@@ -768,6 +780,23 @@ def _vec_delete_note(conn: sqlite3.Connection, note_id: int) -> None:
                 conn.execute("DELETE FROM notes_vec_map WHERE gid=?", (gid,))
         else:
             conn.execute("DELETE FROM notes_vec WHERE id=?", (note_id,))
+    except sqlite3.OperationalError:
+        pass  # vec0 table missing on this connection — silent fall-through
+
+
+def _vec_delete_dialog(conn: sqlite3.Connection, uuid: str) -> None:
+    """Drop a message's row from dialog_vec (and its map entry). Mirror of
+    `_vec_delete_note`; a no-op when vec0 isn't loaded on this connection."""
+    if not _vec_on():
+        return
+    try:
+        row = conn.execute(
+            "SELECT rowid FROM dialog_vec_map WHERE uuid=?", (uuid,)
+        ).fetchone()
+        if row is not None:
+            vec_rowid = row[0] if not hasattr(row, "keys") else row["rowid"]
+            conn.execute("DELETE FROM dialog_vec WHERE rowid=?", (vec_rowid,))
+            conn.execute("DELETE FROM dialog_vec_map WHERE uuid=?", (uuid,))
     except sqlite3.OperationalError:
         pass  # vec0 table missing on this connection — silent fall-through
 

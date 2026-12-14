@@ -959,24 +959,44 @@ _SYNC_EMBED_TABLES = (
 )
 
 
+def _source_text_current(conn: sqlite3.Connection, kind: str,
+                         memory_id, text: str) -> bool:
+    """True while the contextual source of a memory still equals ``text``."""
+    expr = "substr(content,1,2000)" if kind == "dialog" else "content"
+    return conn.execute(
+        f"SELECT 1 FROM {kind}_retrieval_sources WHERE memory_id=? AND {expr}=?",
+        (str(memory_id), text),
+    ).fetchone() is not None
+
+
 def _backfill_sync_embeddings(
     conn: sqlite3.Connection,
     batch: int = 100,
     max_rows: int | None = None,
+    tables: tuple[str, ...] | None = None,
 ) -> int:
-    """Re-embed replicated rows that lack an effective local vector.
+    """Embed replicated rows queued for a local vector.
 
     The wire payload omits `embedding`/`embed_backend` (they are local derived
     state), so new synced notes/dialog_messages/concepts are invisible to
-    semantic search until re-embedded here. A NULL base BLOB is otherwise valid
-    when vec0 holds the vector. MUST run under `applying_guard`
-    (rebuild_derived does) so the embedding UPDATEs are not captured as fresh
-    sync writes. Returns the total re-embedded. No-op without embeddings.
+    semantic search until embedded here. The queue is exactly the rows whose
+    `embed_backend` is NULL: that predicate is served by a partial index, so an
+    empty queue costs nothing however large the table is. A tagged row that
+    lost its vector is put back on the queue by the bounded recovery scan in
+    `vector_maintenance`, not searched for here. MUST run under
+    `applying_guard` (rebuild_derived does) so the embedding UPDATEs are not
+    captured as fresh sync writes. Returns the total embedded. No-op without
+    embeddings.
+
+    Inference runs with no write transaction open, and each batch is committed
+    before the next one is encoded. A vector is stored only while the row still
+    holds the text it was computed from; otherwise the row stays queued.
 
     `max_rows` caps the work per call so a request-path caller (e.g. /sync/push)
     stays bounded and can't time out on a large initial corpus; missing vectors
     are valid eventual state, so the centralized daemon finishes the remainder
     in later bounded ticks. `None` = process everything (background use).
+    `tables` restricts the pass to some of the replicated tables.
     """
     from .config import SEMANTIC_AVAILABLE
     if not SEMANTIC_AVAILABLE:
@@ -984,26 +1004,20 @@ def _backfill_sync_embeddings(
     from .embeddings import (
         encode_many, embedding_fingerprint,
         _vec_upsert_note, _vec_upsert_dialog,
-        _note_embedding_parts, _dialog_embedding_parts,
     )
     active = embedding_fingerprint(contextual=False)
     total = 0
     for table, text_col, pk_col, vec_kind, trunc in _SYNC_EMBED_TABLES:
+        if tables is not None and table not in tables:
+            continue
         while max_rows is None or total < max_rows:
             lim = batch if max_rows is None else min(batch, max_rows - total)
             alias = "e"
-            if vec_kind == "note":
-                join, effective_embedding = _note_embedding_parts(conn, alias)
-            elif vec_kind == "dialog":
-                join, effective_embedding = _dialog_embedding_parts(conn, alias)
-            else:
-                join, effective_embedding = "", f"{alias}.embedding"
             try:
                 rows = conn.execute(
                     f"SELECT {alias}.{pk_col} AS k, {alias}.{text_col} AS t "
-                    f"FROM {table} {alias} {join} "
-                    f"WHERE ({effective_embedding} IS NULL "
-                    f"OR {alias}.embed_backend IS NULL) "
+                    f"FROM {table} {alias} "
+                    f"WHERE {alias}.embed_backend IS NULL "
                     f"AND {alias}.{text_col} IS NOT NULL "
                     f"LIMIT ?",
                     (lim,),
@@ -1032,16 +1046,23 @@ def _backfill_sync_embeddings(
             for i, r in enumerate(rows):
                 emb = vectors[i].astype("float32").tobytes()
                 try:
-                    conn.execute(
+                    cur = conn.execute(
                         f"UPDATE {table} SET embedding=?, embed_backend=? "
-                        f"WHERE {pk_col}=?",
-                        (emb, active, r["k"]),
+                        f"WHERE {pk_col}=? AND embed_backend IS NULL "
+                        f"AND {text_col}=?",
+                        (emb, active, r["k"], r["t"]),
                     )
+                    if cur.rowcount != 1:
+                        # The text changed (or the row was embedded/deleted)
+                        # while it was being encoded: keep it queued.
+                        continue
                     if vec_kind == "note":
                         _vec_upsert_note(conn, r["k"], emb)
                     elif vec_kind == "dialog":
                         _vec_upsert_dialog(conn, r["k"], emb)
-                    if vec_kind:
+                    if vec_kind and _source_text_current(
+                        conn, vec_kind, r["k"], texts[i]
+                    ):
                         from .memory_compat import stage_vectors
                         contextual_blob = vectors[len(rows) + i].astype("float32").tobytes()
                         stage_vectors(conn, embedding_fingerprint(), vec_kind, [(r["k"], texts[i])], [contextual_blob])
@@ -1049,15 +1070,15 @@ def _backfill_sync_embeddings(
                 except sqlite3.OperationalError:
                     continue
             total += n
+            # Release the writer before the next batch is encoded.
+            try:
+                conn.commit()
+            except sqlite3.OperationalError:
+                pass
             if n == 0 or len(rows) < lim:
                 break  # no progress (avoid a hot loop) or last partial batch
         if max_rows is not None and total >= max_rows:
             break
-    if total:
-        try:
-            conn.commit()
-        except sqlite3.OperationalError:
-            pass
     return total
 
 
@@ -1081,7 +1102,15 @@ def _backfill_background_embeddings(
 
     active = active_generation(conn, embedding_fingerprint(), ensure=False)
     if contextual(active):
-        return _backfill_contextual_embeddings(conn, active, max_rows)
+        total = _backfill_contextual_embeddings(conn, active, max_rows)
+        # Concepts keep their vector in the base row and have no retrieval
+        # document, so the contextual pass above never reaches them.
+        if total < max_rows and is_migrated(conn):
+            with applying_guard(conn):
+                total += _backfill_sync_embeddings(
+                    conn, max_rows=max_rows - total, tables=("concepts",)
+                )
+        return total
 
     if is_migrated(conn):
         with applying_guard(conn):
@@ -1109,77 +1138,170 @@ def _backfill_contextual_embeddings(conn, generation: str, max_rows: int) -> int
         if vectors is None:
             return total
         blobs = [vector.astype("float32").tobytes() for vector in vectors]
-        total += stage_vectors(conn, generation, kind, batch, blobs)
+        # Inference ran with no write transaction open. Take the writer, then
+        # keep only documents that still hold the text that was encoded; the
+        # rest stay dirty for a later pass.
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
+        expr = "substr(embedding_text,1,2000)" if kind == "dialog" else "embedding_text"
+        current = [
+            (pair, blob) for pair, blob in zip(batch, blobs)
+            if conn.execute(
+                "SELECT 1 FROM retrieval_documents WHERE memory_kind=? "
+                f"AND memory_id=? AND {expr}=?", (kind, pair[0], pair[1]),
+            ).fetchone() is not None
+        ]
+        total += stage_vectors(
+            conn, generation, kind,
+            [pair for pair, _ in current], [blob for _, blob in current],
+        )
         conn.commit()
         if total >= max_rows:
             return total
     return total
 
 
+# Base tables whose BLOB vectors are mirrored into vec0: (table, key column).
+_VEC_MOVE_TABLES = (("notes", "id"), ("dialog_messages", "uuid"))
+
+
+def _vec_move_pass(
+    conn: sqlite3.Connection,
+    batch: int,
+    after: dict[str, object],
+    tables: set[str] | None = None,
+) -> tuple[dict[str, int], dict[str, int], dict[str, object]]:
+    """Mirror one bounded slice of base-table BLOBs into vec0.
+
+    Walks the rows that still hold a BLOB in key order, starting after
+    ``after[table]``, and examines at most ``batch`` of them per table. Returns
+    ``(written, scanned, next_after)``. ``written`` counts only vectors vec0
+    accepted; a BLOB it rejects (wrong dimension) is stepped over instead of
+    being selected again, so it cannot hide the valid rows behind it. A table
+    absent from ``next_after`` was walked to its end. ``tables`` restricts the
+    pass to some of the mirrored tables.
+    """
+    from .embeddings import _vec_upsert_note, _vec_upsert_dialog, _notes_mapped
+    written = {table: 0 for table, _ in _VEC_MOVE_TABLES}
+    scanned = {table: 0 for table, _ in _VEC_MOVE_TABLES}
+    next_after: dict[str, object] = {}
+    for table, key in _VEC_MOVE_TABLES:
+        if tables is not None and table not in tables:
+            continue
+        if table == "notes":
+            # Post-migration the presence check goes through notes_vec_map
+            # (notes_vec is keyed by rowid, not the note's TEXT id);
+            # pre-migration it is direct.
+            if _notes_mapped(conn):
+                present = (
+                    "SELECT 1 FROM notes_vec_map m JOIN notes_vec v "
+                    "ON v.rowid=m.rowid WHERE m.gid=e.id"
+                )
+            else:
+                present = "SELECT 1 FROM notes_vec v WHERE v.id=e.id"
+            upsert = _vec_upsert_note
+        else:
+            # dialog_vec is keyed by rowid, not uuid, hence the map.
+            present = (
+                "SELECT 1 FROM dialog_vec_map m JOIN dialog_vec v "
+                "ON v.rowid=m.rowid WHERE m.uuid=e.uuid"
+            )
+            upsert = _vec_upsert_dialog
+        start = after.get(table)
+        try:
+            rows = conn.execute(
+                f"SELECT e.{key} AS k, e.embedding AS emb, "
+                f"EXISTS({present}) AS has_vec FROM {table} e "
+                f"WHERE e.embedding IS NOT NULL "
+                + (f"AND e.{key} > ? " if start is not None else "")
+                + f"ORDER BY e.{key} LIMIT ?",
+                ((start, batch) if start is not None else (batch,)),
+            ).fetchall()
+        except sqlite3.OperationalError:
+            continue
+        for r in rows:
+            if not r["has_vec"] and upsert(conn, r["k"], r["emb"]):
+                written[table] += 1
+        scanned[table] = len(rows)
+        if len(rows) >= batch:
+            next_after[table] = rows[-1]["k"]
+    if any(written.values()):
+        try:
+            conn.commit()
+        except sqlite3.OperationalError:
+            pass
+    return written, scanned, next_after
+
+
 def _backfill_vec_tables(conn: sqlite3.Connection, batch: int = 500) -> tuple[int, int]:
     """Move legacy base-table embedding BLOBs into notes_vec / dialog_vec.
 
     A successful vec0 write clears the redundant BLOB. Idempotent —
-    `INSERT OR REPLACE` won't duplicate. Returns
-    (notes_inserted, dialog_inserted). Called from the background ingester
-    tick; bails fast when there's nothing to do.
+    `INSERT OR REPLACE` won't duplicate. Examines the first ``batch`` BLOB rows
+    of each table and returns (notes_written, dialog_written), counting only
+    vectors vec0 accepted. A zero therefore means "nothing written in this
+    slice", not "nothing left": callers that must reach every row walk the
+    tables with `_vec_move_all` (unbounded) or `vector_maintenance.run_tick`
+    (bounded, resumable).
     """
     from .config import SEMANTIC_AVAILABLE
     from .db import vec_available
     if not SEMANTIC_AVAILABLE or not vec_available():
         return (0, 0)
-    from .embeddings import _vec_upsert_note, _vec_upsert_dialog, _notes_mapped
-    n_notes = 0
-    n_dialog = 0
-    try:
-        # Notes that have embedding but aren't yet mirrored into notes_vec.
-        # Post-migration the presence check goes through notes_vec_map (notes_vec
-        # is keyed by rowid, not the note's TEXT id); pre-migration it is direct.
-        if _notes_mapped(conn):
-            rows = conn.execute(
-                "SELECT n.id, n.embedding FROM notes n "
-                "LEFT JOIN notes_vec_map m ON m.gid = n.id "
-                "LEFT JOIN notes_vec v ON v.rowid = m.rowid "
-                "WHERE n.embedding IS NOT NULL AND v.rowid IS NULL "
-                "LIMIT ?",
-                (batch,),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                "SELECT n.id, n.embedding FROM notes n "
-                "LEFT JOIN notes_vec v ON v.id = n.id "
-                "WHERE n.embedding IS NOT NULL AND v.id IS NULL "
-                "LIMIT ?",
-                (batch,),
-            ).fetchall()
-        for r in rows:
-            _vec_upsert_note(conn, r["id"], r["embedding"])
-            n_notes += 1
-    except sqlite3.OperationalError:
-        pass
-    try:
-        # Dialog messages with embedding but no dialog_vec_map row → need
-        # mirroring. (We check via the map because dialog_vec is keyed
-        # by rowid, not uuid.)
-        rows = conn.execute(
-            "SELECT d.uuid, d.embedding FROM dialog_messages d "
-            "LEFT JOIN dialog_vec_map m ON m.uuid = d.uuid "
-            "LEFT JOIN dialog_vec v ON v.rowid = m.rowid "
-            "WHERE d.embedding IS NOT NULL AND v.rowid IS NULL "
-            "LIMIT ?",
-            (batch,),
-        ).fetchall()
-        for r in rows:
-            _vec_upsert_dialog(conn, r["uuid"], r["embedding"])
-            n_dialog += 1
-    except sqlite3.OperationalError:
-        pass
-    if n_notes or n_dialog:
+    written, _scanned, _next = _vec_move_pass(conn, batch, {})
+    return (written["notes"], written["dialog_messages"])
+
+
+def _vec_move_all(conn: sqlite3.Connection, batch: int = 500) -> tuple[int, int]:
+    """Walk every BLOB row once, mirroring what vec0 accepts.
+
+    Ends when both tables were walked to their end, never because one slice
+    happened to write nothing. Returns (written, rejected): ``rejected`` is the
+    number of BLOB rows vec0 does not hold after the walk.
+    """
+    from .config import SEMANTIC_AVAILABLE
+    from .db import vec_available
+    if not SEMANTIC_AVAILABLE or not vec_available():
+        return (0, 0)
+    after: dict[str, object] = {}
+    pending = {table for table, _ in _VEC_MOVE_TABLES}
+    total_written = 0
+    while pending:
+        written, _scanned, next_after = _vec_move_pass(
+            conn, batch, after, tables=pending
+        )
+        for table in list(pending):
+            total_written += written[table]
+            if table in next_after:
+                after[table] = next_after[table]
+            else:
+                pending.discard(table)
+    return total_written, _count_unmirrored_blobs(conn)
+
+
+def _count_unmirrored_blobs(conn: sqlite3.Connection) -> int:
+    """BLOB rows that vec0 does not hold (it rejected them)."""
+    from .embeddings import _notes_mapped
+    total = 0
+    queries = (
+        (
+            "SELECT COUNT(*) FROM notes e WHERE e.embedding IS NOT NULL AND NOT EXISTS("
+            + (
+                "SELECT 1 FROM notes_vec_map m JOIN notes_vec v ON v.rowid=m.rowid "
+                "WHERE m.gid=e.id" if _notes_mapped(conn)
+                else "SELECT 1 FROM notes_vec v WHERE v.id=e.id"
+            ) + ")"
+        ),
+        "SELECT COUNT(*) FROM dialog_messages e WHERE e.embedding IS NOT NULL "
+        "AND NOT EXISTS(SELECT 1 FROM dialog_vec_map m JOIN dialog_vec v "
+        "ON v.rowid=m.rowid WHERE m.uuid=e.uuid)",
+    )
+    for sql in queries:
         try:
-            conn.commit()
+            total += int(conn.execute(sql).fetchone()[0])
         except sqlite3.OperationalError:
             pass
-    return (n_notes, n_dialog)
+    return total
 
 
 def _start_background_ingester() -> None:
@@ -1211,14 +1333,15 @@ def _start_background_ingester() -> None:
                         # Mark settled skill uses helped or corrected from
                         # the user turns that followed them.
                         classify_pending_outcomes(bg_conn)
-                        # Embed a bounded slice of NULL rows. On migrated DBs
-                        # this runs under applying_guard so derived embedding
-                        # UPDATEs never become LWW sync writes; the sync helper
-                        # covers light-child notes as well as dialog/concepts.
-                        _backfill_background_embeddings(bg_conn, max_rows=200)
-                        # Move legacy BLOB embeddings into vec0 in batches so
-                        # the sub-linear index warms without duplicate storage.
-                        _backfill_vec_tables(bg_conn, batch=500)
+                        # One bounded vector-maintenance pass: embed a slice
+                        # of queued rows (under applying_guard on migrated DBs,
+                        # so derived embedding UPDATEs never become LWW sync
+                        # writes), advance the recovery scan for lost vectors,
+                        # and mirror a slice of BLOB embeddings into vec0. Each
+                        # part is budgeted, so the cost of a tick does not grow
+                        # with the size of the store.
+                        from .vector_maintenance import run_tick
+                        run_tick(bg_conn)
                     finally:
                         bg_conn.close()
                 finally:

@@ -7,6 +7,62 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.31.9 — 2026-12-14
+
+### Fixed
+
+- Stop the background ingester from re-reading every stored vector on each
+  tick. On a store with a few hundred thousand messages that check took
+  seconds, ran every three seconds, and starved other writers. Rows waiting
+  for a vector are now found through an index, and the search for lost vectors
+  examines a fixed number of rows per tick.
+- Do not store a vector computed from text that was edited while it was being
+  encoded; the row stays queued instead.
+- Embed concepts received from a peer when the active generation is contextual.
+- Mirror valid embeddings into the vector index even when they sit behind
+  embeddings the index rejects.
+- Keep search consistent after a sync. A row received from a peer replaced the
+  local one wholesale, which left the old text in the full-text indexes; rows
+  are now updated in place. Stores already affected are checked once before
+  the next merge and only the indexes that disagree with their tables are
+  rebuilt.
+- Do not let a sync overwrite a local edit made while a changeset is being
+  merged. The whole changeset is one write transaction taken before the first
+  comparison; it is applied completely or not at all.
+- Keep the local vector of a row whose text a merge did not change, and stop
+  using the vector of the old text as soon as a merge changes it.
+- Answer a push with `503` when the database is busy instead of hanging or
+  applying part of a changeset; the peer retries on its next tick.
+- Stop a version upgrade from marking every replicated row as a fresh local
+  edit, which made the next sync resend whole tables and could overwrite
+  edits made on another machine.
+- Do not record the same delete again when a push is repeated.
+- Make an idle sync cheap. Each reconcile read every replicated row and
+  rebuilt a full-text index on both machines even when there was nothing to
+  exchange. Changes are now read through an index on origin and timestamp, so
+  the cost follows what has to be sent; an idle reconcile is one request and
+  writes nothing.
+- Do not lose a row written while a changeset is being read: the changes and
+  the version vector sent with them now come from one snapshot.
+- Report a sync that keeps failing. Failures were logged at debug level only;
+  the first failure of a kind is now a warning, repeated at most every 15
+  minutes, and recovery is logged once.
+- Keep working down the local vector queue from the reconcile tick when the
+  peer is unreachable or refuses a push.
+- Keep the tool list responsive while a large skill library is being read.
+  A host without its own skills folder receives the library over MCP; reading
+  and hashing every skill file ran on the server's event loop, so a host that
+  asked for resources and tools together waited for the whole library before
+  it got its tools, and could give up with a tool-listing error. The library
+  is now read in a worker thread.
+
+### Added
+
+- `tk-vector-maintain --db PATH` finishes local vector maintenance on one
+  database file offline, for nodes where no background process runs.
+- `THREADKEEPER_SYNC_TIMEOUT_S` (default 30) sets how long the client waits
+  for one peer request.
+
 ## v0.31.8 — 2026-12-13
 
 ### Fixed

@@ -131,3 +131,53 @@ def test_a_silent_connection_is_dropped(fresh_mp, monkeypatch):
             assert idle.recv(1) == b""
     finally:
         httpd.shutdown()
+
+
+def test_push_while_the_writer_is_busy_is_deferred_whole_and_retry_succeeds(
+    fresh_mp, monkeypatch,
+):
+    """A push that cannot take the writer lock answers 503 at once instead of
+    hanging, applies nothing, and the same push succeeds once the lock is
+    free."""
+    import sqlite3
+
+    sync_server = _migrated_server(fresh_mp, monkeypatch)
+    db = fresh_mp["db"]
+    path = str(db.DB_PATH)
+
+    def short_wait_db():
+        conn = sqlite3.connect(path, timeout=0.2)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    monkeypatch.setattr(sync_server, "get_db", short_wait_db)
+    changes = [
+        {"tbl": "threads", "op": "put", "hlc": f"9{i}", "origin": "Npeer",
+         "row": {"id": f"Tbusy{i}", "question": f"q{i}", "state": "active",
+                 "opened_at": 1, "last_touched_at": 1,
+                 "hlc": f"9{i}", "origin_node": "Npeer"}}
+        for i in range(3)
+    ]
+    httpd, port = _serve(sync_server)
+    holder = sqlite3.connect(path)
+    try:
+        holder.execute("BEGIN IMMEDIATE")
+        try:
+            _post(port, "/sync/push", {"changes": changes}, token="s3cret")
+            assert False, "expected 503"
+        except urllib.error.HTTPError as e:
+            assert e.code == 503
+            assert e.headers.get("Retry-After")
+            assert json.loads(e.read().decode()) == {"error": "busy"}
+        holder.rollback()
+
+        probe = sqlite3.connect(path)
+        assert probe.execute(
+            "SELECT COUNT(*) FROM threads WHERE id LIKE 'Tbusy%'").fetchone()[0] == 0
+        probe.close()
+
+        out = _post(port, "/sync/push", {"changes": changes}, token="s3cret")
+        assert out == {"applied": 3}
+    finally:
+        holder.close()
+        httpd.shutdown()

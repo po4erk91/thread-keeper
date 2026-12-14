@@ -82,6 +82,81 @@ The receive path also absorbs the highest HLC it applies into the local clock
 local edit is stamped from a clock that dominates everything just received —
 otherwise a local edit after a clock-ahead remote row would lose under LWW.
 
+### Merging a changeset
+
+`apply_changes` merges one changeset as a single write transaction, opened with
+`BEGIN IMMEDIATE` **before** the first last-writer-wins read. The comparison
+"is the incoming row newer than mine" and the write that acts on it therefore
+see the same state, and a local edit cannot land between them. Either the whole
+changeset is merged — rows, tombstones and the absorbed HLC — or none of it.
+
+- An existing row is **updated in place**, a new one inserted, a deleted one
+  deleted. Rows are never replaced wholesale: SQLite fires no delete trigger for
+  the row an `INSERT OR REPLACE` displaces (`recursive_triggers` is off), which
+  left the old text in the full-text indexes. In-place updates keep the row's
+  `rowid` and let the FTS and retrieval triggers see every change.
+- The local vector follows the text. A merge that leaves `content` (or a
+  concept's `description`) unchanged keeps the vector; a merge that changes it
+  clears `embed_backend` and removes the vec0 row in the same transaction, so
+  the vector of the old text is out of search until vector maintenance
+  recomputes it. Contextual vectors follow the retrieval document: when a
+  thread's question or a conversation's first message changes, the documents
+  that quote it change and are queued again even though their own row did not.
+- A delete that was already recorded is not recorded again, so a push repeated
+  after a lost reply does not grow the oplog.
+- When the writer lock cannot be taken within the connection's busy timeout,
+  nothing is applied. `/sync/push` answers `503` with `Retry-After`; the client
+  treats it like an unreachable peer and tries again on its next tick.
+
+### Cost of a reconcile
+
+Each side reads what the other lacks through an index on
+`(origin_node, hlc)`: per origin, the rows newer than the peer's version-vector
+entry. The cost follows what has to be sent, not the size of the store. The
+changes and the version vector sent with them are read in **one snapshot**, so
+the vector never claims an HLC whose earlier rows are missing from the changes;
+the read transaction ends before any network I/O.
+
+When the peer already has everything, a reconcile is one `/sync/pull` request,
+no push, and no write on either side. Measured on a pair of stores with 231k
+messages: 0.34 s, 5 MB of extra memory.
+
+A **first** reconcile of a large store is a different matter. Everything the
+peer lacks travels in one request and is merged in one transaction. Measured
+on the same pair (226k rows in one direction): 165 s, about 1.8 GB of memory
+in each process, and the receiving database write-locked for the length of the
+merge — a host running against it missed its 2-second heartbeat deadline
+throughout. Do the first reconcile with thread-keeper stopped on both
+machines, as the [deployment runbook](sync-deployment.md) describes, and raise
+`THREADKEEPER_SYNC_TIMEOUT_S` for that run. Transfer in bounded batches is not
+implemented.
+
+A reconcile that fails is logged as a warning the first time it fails in a
+given way, at most every 15 minutes while it keeps failing, and once more when
+it works again.
+
+### One-off search index check
+
+Stores written by releases before this merge path may hold full-text indexes
+that disagree with their tables, and an in-place update of such a row would
+fail. Before the first merge after upgrading — from the reconcile loop, or
+from a thread the listener starts — a migrated store is checked once under the
+writer lock: `notes_fts` and `dialog_fts` are compared with their
+tables (FTS5 `integrity-check`) and rebuilt only if they differ, the retrieval
+documents that exist are re-derived from their source rows (none are created),
+and `retrieval_fts` is checked the same way. No HLC changes. The result is recorded in
+`vector_maintenance_state` (`search_index_repair`) in the same transaction, so
+concurrent processes do the work once and a failed check leaves no record.
+
+Until that record exists the node keeps working locally but **merges nothing**:
+an incoming push gets `503`, an outgoing reconcile is skipped, and the check is
+retried on the next merge attempt.
+
+The check reads every indexed document while holding the writer lock: about
+half a minute on a store with 230k messages, once. Other writers wait or time
+out for that long, so expect one burst of write-deadline warnings from a
+running host the first time.
+
 ## Transport
 
 Each instance runs a client daemon (`sync/daemon.py`) and an HTTP server
@@ -130,6 +205,7 @@ network controls.
 | env | meaning |
 |---|---|
 | `THREADKEEPER_SYNC_INTERVAL_S` | client reconcile tick; 0 = daemon off |
+| `THREADKEEPER_SYNC_TIMEOUT_S` | seconds the client waits for one peer request (default 30) |
 | `THREADKEEPER_SYNC_PEERS` | CSV of peer base URLs (`http://host:port`) |
 | `THREADKEEPER_SYNC_LISTEN` | local `host:port` to serve; empty = no server |
 | `THREADKEEPER_SYNC_TOKEN` | shared bearer token for peer auth |
@@ -202,11 +278,24 @@ reset is the required path.
 - Counter columns (`skill_usage.*_count`) merge by LWW for now (an increment on
   the losing side is dropped); a per-node partial-count CRDT summed at read
   (G-Counter style) fits the schema as a follow-up.
-- Synced rows arrive without embeddings (never shipped). `/sync/push` re-embeds
-  only a bounded slice per request so it can't blow the client timeout on a large
-  initial corpus; the background ingester drains the remainder in bounded ticks
-  under `applying_guard`. All migrated-DB embedding backfills are derived-only:
-  they preserve the row's `origin_node`/HLC and never append to the sync oplog.
-  NULL embeddings are a valid eventual state until then.
+- Synced rows arrive without embeddings (never shipped) and are queued for a
+  local vector: the queue is the rows whose `embed_backend` is NULL, served by a
+  partial index, so an empty queue costs nothing on a store of any size.
+  `/sync/push` embeds only a bounded slice per request so it can't blow the
+  client timeout on a large initial corpus; vector maintenance drains the
+  remainder in bounded ticks under `applying_guard`. All migrated-DB embedding
+  backfills are derived-only: they preserve the row's `origin_node`/HLC and
+  never append to the sync oplog. NULL embeddings are a valid eventual state
+  until then.
+- Who drains that queue depends on what runs on the node:
+
+  | Node | Owner |
+  |---|---|
+  | ingester running | the ingest tick (`vector_maintenance.run_tick`): a bounded queue slice, a bounded step of the recovery scan for tagged rows whose vector is gone, and a bounded slice of BLOB→vec0 mirroring. Under a contextual generation note/dialog vectors come from dirty retrieval documents and concepts from the queue. |
+  | ingester off, periodic reconcile on | the reconcile tick runs the same bounded step after every exchange, whatever its outcome — peer unreachable, push refused, nothing to merge. A node that only listens has no such tick: its queue is worked down by a slice per received push, or by `tk-vector-maintain` |
+  | background daemons off, or a one-off manual reconcile | `tk-vector-maintain --db PATH`: offline, runs to the end, exits `0` when nothing is left queued, `1` when rows remain, `3` when the embedding model is not in the local cache. It opens only the named file, never uses the network, and changes no ids or HLCs. |
+
+  A vector is stored only while the row still holds the text it was computed
+  from; a row edited during inference stays queued.
 - TLS termination in-process, mDNS/reachability-triggered sync, and a relay for
   NAT'd peers are follow-ups; the current MVP relies on a private network.
