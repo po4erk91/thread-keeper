@@ -7,6 +7,27 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.31.10 — 2026-12-14
+
+### Fixed
+
+- Keep search consistent after a sync. A row received from a peer replaced the
+  local one wholesale, which left the old text in the full-text indexes; rows
+  are now updated in place. Stores already affected are checked once before
+  the next merge and only the indexes that disagree with their tables are
+  rebuilt.
+- Do not let a sync overwrite a local edit made while a changeset is being
+  merged. The whole changeset is one write transaction taken before the first
+  comparison; it is applied completely or not at all.
+- Keep the local vector of a row whose text a merge did not change, and stop
+  using the vector of the old text as soon as a merge changes it.
+- Answer a push with `503` when the database is busy instead of hanging or
+  applying part of a changeset; the peer retries on its next tick.
+- Stop a version upgrade from marking every replicated row as a fresh local
+  edit, which made the next sync resend whole tables and could overwrite
+  edits made on another machine.
+- Do not record the same delete again when a push is repeated.
+
 ## v0.31.9 — 2026-12-14
 
 ### Fixed
