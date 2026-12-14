@@ -319,6 +319,15 @@ Migration advances the schema. An older thread-keeper build refuses a
 newer-than-it-supports schema (`database schema version N is newer than this
 build supports`). Keep versions moving forward, aligned across peers.
 
+Within one schema version, if an older release did run against the store (a rollback), its merge path can
+leave the full-text indexes stale again. Before starting the newer release,
+drop the record of the one-off index check so it runs once more:
+
+```bash
+sqlite3 ~/.threadkeeper/db.sqlite \
+  "DELETE FROM vector_maintenance_state WHERE name='search_index_repair';"
+```
+
 ### 6. Multiple installs on one machine
 
 A single machine can accumulate several installs (pipx, `uv tool`, an editable

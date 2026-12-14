@@ -784,6 +784,23 @@ def _vec_delete_note(conn: sqlite3.Connection, note_id: int) -> None:
         pass  # vec0 table missing on this connection — silent fall-through
 
 
+def _vec_delete_dialog(conn: sqlite3.Connection, uuid: str) -> None:
+    """Drop a message's row from dialog_vec (and its map entry). Mirror of
+    `_vec_delete_note`; a no-op when vec0 isn't loaded on this connection."""
+    if not _vec_on():
+        return
+    try:
+        row = conn.execute(
+            "SELECT rowid FROM dialog_vec_map WHERE uuid=?", (uuid,)
+        ).fetchone()
+        if row is not None:
+            vec_rowid = row[0] if not hasattr(row, "keys") else row["rowid"]
+            conn.execute("DELETE FROM dialog_vec WHERE rowid=?", (vec_rowid,))
+            conn.execute("DELETE FROM dialog_vec_map WHERE uuid=?", (uuid,))
+    except sqlite3.OperationalError:
+        pass  # vec0 table missing on this connection — silent fall-through
+
+
 def _vec_upsert_dialog(conn: sqlite3.Connection, uuid: str,
                        emb_blob: Optional[bytes]) -> bool:
     """Store a dialog embedding in vec0 and remove the redundant base BLOB."""

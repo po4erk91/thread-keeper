@@ -82,6 +82,48 @@ The receive path also absorbs the highest HLC it applies into the local clock
 local edit is stamped from a clock that dominates everything just received —
 otherwise a local edit after a clock-ahead remote row would lose under LWW.
 
+### Merging a changeset
+
+`apply_changes` merges one changeset as a single write transaction, opened with
+`BEGIN IMMEDIATE` **before** the first last-writer-wins read. The comparison
+"is the incoming row newer than mine" and the write that acts on it therefore
+see the same state, and a local edit cannot land between them. Either the whole
+changeset is merged — rows, tombstones and the absorbed HLC — or none of it.
+
+- An existing row is **updated in place**, a new one inserted, a deleted one
+  deleted. Rows are never replaced wholesale: SQLite fires no delete trigger for
+  the row an `INSERT OR REPLACE` displaces (`recursive_triggers` is off), which
+  left the old text in the full-text indexes. In-place updates keep the row's
+  `rowid` and let the FTS and retrieval triggers see every change.
+- The local vector follows the text. A merge that leaves `content` (or a
+  concept's `description`) unchanged keeps the vector; a merge that changes it
+  clears `embed_backend` and removes the vec0 row in the same transaction, so
+  the vector of the old text is out of search until vector maintenance
+  recomputes it. Contextual vectors follow the retrieval document: when a
+  thread's question or a conversation's first message changes, the documents
+  that quote it change and are queued again even though their own row did not.
+- A delete that was already recorded is not recorded again, so a push repeated
+  after a lost reply does not grow the oplog.
+- When the writer lock cannot be taken within the connection's busy timeout,
+  nothing is applied. `/sync/push` answers `503` with `Retry-After`; the client
+  treats it like an unreachable peer and tries again on its next tick.
+
+### One-off search index check
+
+Stores written by releases before this merge path may hold full-text indexes
+that disagree with their tables, and an in-place update of such a row would
+fail. On the first start after upgrading, a migrated store is checked once
+under the writer lock: `notes_fts` and `dialog_fts` are compared with their
+tables (FTS5 `integrity-check`) and rebuilt only if they differ, retrieval
+documents are re-derived from their source rows, and `retrieval_fts` is
+checked the same way. No HLC changes. The result is recorded in
+`vector_maintenance_state` (`search_index_repair`) in the same transaction, so
+concurrent processes do the work once and a failed check leaves no record.
+
+Until that record exists the node keeps working locally but **merges nothing**:
+an incoming push gets `503`, an outgoing reconcile is skipped, and the check is
+retried on the next start or merge attempt.
+
 ## Transport
 
 Each instance runs a client daemon (`sync/daemon.py`) and an HTTP server

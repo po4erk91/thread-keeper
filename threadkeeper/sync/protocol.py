@@ -125,11 +125,16 @@ def collect_changes(conn: sqlite3.Connection, peer_vv: dict) -> list[dict]:
     return out
 
 
-def _local_hlc(conn, table, key_where, key_vals):
+class SyncBusyError(RuntimeError):
+    """The merge could not start now; nothing was applied. Retry later."""
+
+
+def _local_row(conn, table, key_where, key_vals) -> tuple[bool, str | None]:
+    """(exists, hlc) of the local copy. A row can exist without an hlc."""
     row = conn.execute(
         f"SELECT hlc FROM {table} WHERE {key_where}", key_vals
     ).fetchone()
-    return row[0] if row else None
+    return (False, None) if row is None else (True, row[0])
 
 
 def _has_newer_tombstone(conn, table, gid, hlc) -> bool:
@@ -140,93 +145,157 @@ def _has_newer_tombstone(conn, table, gid, hlc) -> bool:
     return bool(row and row[0] and row[0] >= hlc)
 
 
+def _record_tombstone(conn, table, gid, hlc, origin) -> None:
+    """Persist a received delete for relay + the resurrection guard, once.
+
+    A push whose reply was lost is sent again; the delete it carries is the
+    same (tbl, gid, hlc, origin) and must not grow the oplog on every retry.
+    """
+    conn.execute(
+        "INSERT INTO sync_oplog(tbl,gid,op,hlc,origin_node) "
+        "SELECT ?,?,'del',?,? WHERE NOT EXISTS ("
+        "SELECT 1 FROM sync_oplog WHERE tbl=? AND gid=? AND op='del' "
+        "AND hlc=? AND origin_node=?)",
+        (table, gid, hlc, origin, table, gid, hlc, origin),
+    )
+
+
+def _drop_vector(conn, table, key) -> None:
+    """Forget the vec0 copy of a row whose text changed or that was deleted."""
+    from ..embeddings import _vec_delete_dialog, _vec_delete_note
+
+    if table == "notes":
+        _vec_delete_note(conn, key)
+    elif table == "dialog_messages":
+        _vec_delete_dialog(conn, key)
+
+
+def _begin_merge(conn: sqlite3.Connection) -> None:
+    """Take the writer lock before the first last-writer-wins read.
+
+    The decision "is the incoming row newer than mine" and the write that acts
+    on it must see the same state: a local edit committed in between would be
+    overwritten by a decision made against the row it replaced. Waiting is
+    bounded by the connection's busy timeout.
+    """
+    from . import index_repair
+
+    if not index_repair.ensure(conn):
+        raise SyncBusyError("search indexes are not verified yet")
+    if conn.in_transaction:
+        return  # the caller already holds a transaction on this connection
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+    except sqlite3.OperationalError as exc:
+        raise SyncBusyError("database is busy") from exc
+
+
 def apply_changes(conn: sqlite3.Connection, changes: list[dict]) -> int:
     """Merge a peer changeset (LWW by hlc). Runs under applying_guard so the
     capture triggers don't re-log these as local writes. Returns count applied.
 
-    Before committing, every received HLC is absorbed into the local clock so a
-    subsequent local edit is stamped from a clock that already dominates the
-    merged rows — otherwise the local write lands with a lower HLC and the next
-    reconcile drops it via LWW. Done inside the guard's transaction so the clock
-    advance is atomic with the applied rows.
+    The whole changeset is one write transaction, taken before the first read:
+    either every change is merged or none is. Before committing, every received
+    HLC is absorbed into the local clock so a subsequent local edit is stamped
+    from a clock that already dominates the merged rows — otherwise the local
+    write lands with a lower HLC and the next reconcile drops it via LWW.
 
-    Raises UnknownColumnError, before anything is committed, when a row names
-    a column its table does not have."""
+    An existing row is updated in place and a new one inserted, so the FTS and
+    retrieval triggers see every change and the row keeps its rowid. The local
+    vector survives a merge that leaves the source text unchanged; when the
+    text changes, the vector tag is cleared in the same statement, which takes
+    the old vector out of search until vector maintenance recomputes it.
+
+    Raises SyncBusyError when the merge cannot start (writer busy, or the
+    one-off search index check has not completed), and UnknownColumnError when
+    a row names a column its table does not have. Nothing is committed in
+    either case."""
     from . import identity as sync_identity
 
     n = 0
     max_hlc = ""
     columns: dict[str, frozenset[str]] = {}
     with applying_guard(conn):
-        for c in changes:
-            t = c["tbl"]
-            if t not in _PK and t not in _COMPOSITE:
-                continue
-            where, keyfn = _pk_where(t)
-            hlc = c["hlc"]
-            if hlc and hlc > max_hlc:
-                max_hlc = hlc
-            if c["op"] == "del":
-                gid = c["gid"]
-                # resolve pk value(s) from gid (composite is 'a:b')
-                if t in _COMPOSITE:
-                    kv = tuple(gid.split(":", 1))
-                else:
-                    kv = (gid,)
-                local = _local_hlc(conn, t, where, kv)
-                if local is None or hlc > local:
-                    conn.execute(f"DELETE FROM {t} WHERE {where}", kv)
-                # persist tombstone for relay + resurrection guard
-                conn.execute(
-                    "INSERT INTO sync_oplog(tbl,gid,op,hlc,origin_node) "
-                    "VALUES(?,?,?,?,?)", (t, gid, "del", hlc, c["origin"]))
+        _begin_merge(conn)
+        try:
+            for c in changes:
+                t = c["tbl"]
+                if t not in _PK and t not in _COMPOSITE:
+                    continue
+                where, keyfn = _pk_where(t)
+                hlc = c["hlc"]
+                if hlc and hlc > max_hlc:
+                    max_hlc = hlc
+                if c["op"] == "del":
+                    gid = c["gid"]
+                    # resolve pk value(s) from gid (composite is 'a:b')
+                    if t in _COMPOSITE:
+                        kv = tuple(gid.split(":", 1))
+                    else:
+                        kv = (gid,)
+                    exists, local = _local_row(conn, t, where, kv)
+                    if exists and (local is None or hlc > local):
+                        conn.execute(f"DELETE FROM {t} WHERE {where}", kv)
+                        _drop_vector(conn, t, kv[0])
+                    _record_tombstone(conn, t, gid, hlc, c["origin"])
+                    n += 1
+                    continue
+                # put
+                row = dict(c["row"])
+                if t not in columns:
+                    columns[t] = _table_columns(conn, t)
+                _require_known_columns(row, t, columns[t])
+                keyvals = keyfn(row)
+                gid = ":".join(str(v) for v in keyvals)
+                if _has_newer_tombstone(conn, t, gid, hlc):
+                    continue  # deleted later than this write — stay deleted
+                exists, local = _local_row(conn, t, where, keyvals)
+                if exists and local is not None and hlc <= local:
+                    continue  # local copy is newer-or-equal
+                cols = list(row.keys())
+                if not exists:
+                    # OR REPLACE resolves a clash on a secondary UNIQUE key the
+                    # way the merge always has; the primary key is free here.
+                    conn.execute(
+                        f"INSERT OR REPLACE INTO {t} ({','.join(cols)}) "
+                        f"VALUES ({','.join('?' for _ in cols)})",
+                        [row[k] for k in cols],
+                    )
+                    n += 1
+                    continue
+                key_cols = set(_COMPOSITE[t]) if t in _COMPOSITE else {_PK[t]}
+                assignments = [f"{k}=?" for k in cols if k not in key_cols]
+                values = [row[k] for k in cols if k not in key_cols]
+                # embedding/embed_backend are never shipped. Leave them alone
+                # while the source text is unchanged; drop the tag (and the
+                # base BLOB) when it changes, so the old vector is not used.
+                etext = _EMBED_TEXT_COL.get(t)
+                text_changed = False
+                if etext is not None and etext in row:
+                    current = conn.execute(
+                        f"SELECT {etext} FROM {t} WHERE {where}", keyvals
+                    ).fetchone()
+                    text_changed = current[0] != row[etext]
+                if text_changed:
+                    assignments += ["embedding=NULL", "embed_backend=NULL"]
+                if assignments:
+                    conn.execute(
+                        f"UPDATE OR REPLACE {t} SET {','.join(assignments)} "
+                        f"WHERE {where}",
+                        [*values, *keyvals],
+                    )
+                if text_changed:
+                    _drop_vector(conn, t, keyvals[0])
                 n += 1
-                continue
-            # put
-            row = dict(c["row"])
-            if t not in columns:
-                columns[t] = _table_columns(conn, t)
-            _require_known_columns(row, t, columns[t])
-            keyvals = keyfn(row)
-            gid = ":".join(str(v) for v in keyvals)
-            if _has_newer_tombstone(conn, t, gid, hlc):
-                continue  # deleted later than this write — stay deleted
-            local = _local_hlc(conn, t, where, keyvals)
-            if local is not None and hlc <= local:
-                continue  # local copy is newer-or-equal
-            # embedding/embed_backend are never shipped, so INSERT OR REPLACE
-            # would forget the local vector generation. Preserve the local
-            # storage marker when source text is unchanged; the vector itself
-            # may live only in vec0 (embedding=NULL). A content change leaves
-            # the marker NULL so rebuild_derived recomputes the vector.
-            etext = _EMBED_TEXT_COL.get(t)
-            preserve = None
-            if etext is not None:
-                lr = conn.execute(
-                    f"SELECT {etext} AS tc, embedding, embed_backend "
-                    f"FROM {t} WHERE {where}", keyvals
-                ).fetchone()
-                if lr is not None and lr[2] is not None and lr[0] == row.get(etext):
-                    preserve = (lr[1], lr[2])
-            cols = list(row.keys())
-            placeholders = ",".join("?" for _ in cols)
-            conn.execute(
-                f"INSERT OR REPLACE INTO {t} ({','.join(cols)}) "
-                f"VALUES ({placeholders})",
-                [row[k] for k in cols],
-            )
-            if preserve is not None:
-                conn.execute(
-                    f"UPDATE {t} SET embedding=?, embed_backend=? WHERE {where}",
-                    (preserve[0], preserve[1], *keyvals),
-                )
-            n += 1
-        # Absorb the highest HLC just received so the next local write is
-        # stamped from a clock that dominates it (LWW would otherwise drop the
-        # local edit). Inside the guard's transaction → atomic with the rows.
-        if max_hlc:
-            sync_identity.hlc_absorb(conn, max_hlc)
-    conn.commit()
+            # Absorb the highest HLC just received so the next local write is
+            # stamped from a clock that dominates it (LWW would otherwise drop
+            # the local edit). Same transaction → atomic with the rows.
+            if max_hlc:
+                sync_identity.hlc_absorb(conn, max_hlc)
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
     return n
 
 

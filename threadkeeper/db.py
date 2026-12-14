@@ -1132,6 +1132,10 @@ CREATE TABLE IF NOT EXISTS sync_oplog (
     origin_node  TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_sync_oplog_hlc ON sync_oplog(hlc);
+-- Per-row tombstone lookups of the merge path ("was this id deleted later?",
+-- "is this delete already recorded?"). Without it each received row scans the
+-- whole log, which grows with every write.
+CREATE INDEX IF NOT EXISTS idx_sync_oplog_gid ON sync_oplog(tbl, gid, op, hlc);
 -- Version vector: highest HLC this node has durably applied per origin node.
 CREATE TABLE IF NOT EXISTS sync_peer_vv (
     origin_node  TEXT PRIMARY KEY,
@@ -1653,6 +1657,31 @@ def _backfill_project_scopes(conn: sqlite3.Connection) -> None:
         )
 
 
+def _backfill_project_scopes_locally(conn: sqlite3.Connection) -> None:
+    """Run the scope backfill without turning it into sync writes.
+
+    On a store that already replicates, a bulk UPDATE fires the capture
+    triggers: every touched row is re-stamped with this node's id and a fresh
+    HLC, as if the user had just edited it. The next reconcile then ships the
+    whole table and last-writer-wins lets the migration overwrite real edits
+    made elsewhere. Each node runs the same migration on its own rows, so the
+    result needs no replication.
+    """
+    from .sync.capture import applying_guard
+
+    with applying_guard(conn):
+        _backfill_project_scopes(conn)
+
+
+def _backfill_schema_data_locally(conn: sqlite3.Connection) -> None:
+    """`_backfill_schema_data` under the same rule: a schema migration is not
+    a user edit and must not re-stamp replicated rows."""
+    from .sync.capture import applying_guard
+
+    with applying_guard(conn):
+        _backfill_schema_data(conn)
+
+
 def project_scope_migration_report(conn: sqlite3.Connection) -> list[dict[str, int | str]]:
     """Return the most recent per-table v5 migration accounting."""
     rows = conn.execute(
@@ -1769,13 +1798,13 @@ def _run_schema_migrations(conn: sqlite3.Connection, from_version: int) -> None:
     for tbl in _SYNC_REPLICATED_TABLES:
         for coldef in _SYNC_COLUMN_DEFS:
             _apply_column_migration(conn, f"ALTER TABLE {tbl} {coldef}")
-    _backfill_schema_data(conn)
+    _backfill_schema_data_locally(conn)
     if from_version < 7:
         from .curator_retirement import retire_older_reports
 
         retire_older_reports(conn)
     if from_version < 5:
-        _backfill_project_scopes(conn)
+        _backfill_project_scopes_locally(conn)
     elif from_version == 5:
         _ensure_project_namespaces(conn)
     for idx in POST_SCHEMA_INDEXES:
@@ -1821,7 +1850,7 @@ def _ensure_project_namespaces(conn: sqlite3.Connection) -> None:
         "SELECT 1 FROM project_scope_migration_report LIMIT 1"
     ).fetchone():
         return
-    _backfill_project_scopes(conn)
+    _backfill_project_scopes_locally(conn)
     for idx in POST_SCHEMA_INDEXES:
         conn.execute(idx)
 
@@ -2099,6 +2128,11 @@ def bootstrap_db(force: bool = False) -> None:
             _ensure_vec_tables(conn, vec_loaded=vec_loaded)
             _ensure_sync_capture(conn)
             conn.commit()
+            # One-off: search indexes written by the old merge path can be
+            # stale. Verify them before this process merges anything; a store
+            # that cannot be verified now keeps merges off and retries later.
+            from .sync import index_repair
+            index_repair.ensure(conn)
             _BOOTSTRAPPED = True
         finally:
             if conn is not None:

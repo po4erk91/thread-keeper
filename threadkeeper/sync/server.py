@@ -102,6 +102,18 @@ class _Handler(BaseHTTPRequestHandler):
     def _push(self, conn, body: dict) -> None:
         try:
             applied = protocol.apply_changes(conn, body.get("changes", []))
+        except protocol.SyncBusyError as error:
+            # Nothing was applied. Tell the peer to retry on its next tick
+            # instead of letting the request hang on the writer lock.
+            logger.info("sync push deferred: %s", error)
+            self.send_response(503)
+            body_bytes = protocol.dumps({"error": "busy"}).encode()
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Retry-After", "30")
+            self.send_header("Content-Length", str(len(body_bytes)))
+            self.end_headers()
+            self.wfile.write(body_bytes)
+            return
         except (protocol.UnknownColumnError, KeyError, TypeError) as error:
             conn.rollback()
             logger.warning("sync push refused: %s: %s", type(error).__name__, error)
