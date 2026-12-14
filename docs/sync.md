@@ -202,11 +202,23 @@ reset is the required path.
 - Counter columns (`skill_usage.*_count`) merge by LWW for now (an increment on
   the losing side is dropped); a per-node partial-count CRDT summed at read
   (G-Counter style) fits the schema as a follow-up.
-- Synced rows arrive without embeddings (never shipped). `/sync/push` re-embeds
-  only a bounded slice per request so it can't blow the client timeout on a large
-  initial corpus; the background ingester drains the remainder in bounded ticks
-  under `applying_guard`. All migrated-DB embedding backfills are derived-only:
-  they preserve the row's `origin_node`/HLC and never append to the sync oplog.
-  NULL embeddings are a valid eventual state until then.
+- Synced rows arrive without embeddings (never shipped) and are queued for a
+  local vector: the queue is the rows whose `embed_backend` is NULL, served by a
+  partial index, so an empty queue costs nothing on a store of any size.
+  `/sync/push` embeds only a bounded slice per request so it can't blow the
+  client timeout on a large initial corpus; vector maintenance drains the
+  remainder in bounded ticks under `applying_guard`. All migrated-DB embedding
+  backfills are derived-only: they preserve the row's `origin_node`/HLC and
+  never append to the sync oplog. NULL embeddings are a valid eventual state
+  until then.
+- Who drains that queue depends on what runs on the node:
+
+  | Node | Owner |
+  |---|---|
+  | ingester running | the ingest tick (`vector_maintenance.run_tick`): a bounded queue slice, a bounded step of the recovery scan for tagged rows whose vector is gone, and a bounded slice of BLOB→vec0 mirroring. Under a contextual generation note/dialog vectors come from dirty retrieval documents and concepts from the queue. |
+  | background daemons off, or a one-off manual reconcile | `tk-vector-maintain --db PATH`: offline, runs to the end, exits `0` when nothing is left queued, `1` when rows remain, `3` when the embedding model is not in the local cache. It opens only the named file, never uses the network, and changes no ids or HLCs. |
+
+  A vector is stored only while the row still holds the text it was computed
+  from; a row edited during inference stays queued.
 - TLS termination in-process, mDNS/reachability-triggered sync, and a relay for
   NAT'd peers are follow-ups; the current MVP relies on a private network.

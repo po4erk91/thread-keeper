@@ -121,6 +121,9 @@ tk-sync-migrate = "threadkeeper.sync.migrate:main"
 # Assign a fresh sync identity to a CLONED DB before it accepts writes/sync, so
 # two machines don't share one node_id. `python -m threadkeeper.sync.reset_node`.
 tk-sync-reset-node = "threadkeeper.sync.reset_node:main"
+# Finish local vector maintenance on one DB file, offline (no network, no sync,
+# no id/HLC changes). `python -m threadkeeper.vector_maintenance`.
+tk-vector-maintain = "threadkeeper.vector_maintenance:main"
 # JSON/text status feed for menu-bar widgets and terminal monitors.
 tk-agent-status = "threadkeeper.agent_status:main"
 

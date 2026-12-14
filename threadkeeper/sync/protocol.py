@@ -245,17 +245,17 @@ def rebuild_derived(conn: sqlite3.Connection) -> None:
             pass
         try:
             from ..ingest import (
-                _backfill_dialog_fts_if_empty, _backfill_vec_tables,
+                _backfill_dialog_fts_if_empty, _vec_move_all,
                 _backfill_sync_embeddings,
             )
             _backfill_dialog_fts_if_empty(conn)
-            # Re-embed synced rows (notes/dialog/concepts) that arrived without
-            # an effective local vector. Bounded
-            # so this request path can't time out on a large corpus; the
-            # background ingester finishes the remainder in later ticks.
+            # Embed synced rows (notes/dialog/concepts) that arrived without a
+            # local vector tag. Bounded so this request path can't time out on
+            # a large corpus; vector maintenance finishes the remainder in
+            # later ticks (or `tk-vector-maintain` where no daemon runs).
             _backfill_sync_embeddings(conn, max_rows=_SYNC_EMBED_PUSH_BUDGET)
-            while any(_backfill_vec_tables(conn)):
-                pass
+            # Walks only rows that still hold a BLOB, to the end of each table.
+            _vec_move_all(conn)
         except Exception:
             pass
         conn.commit()

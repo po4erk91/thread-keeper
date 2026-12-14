@@ -1167,6 +1167,13 @@ END;
 # an incompatible global schema version and breaking still-running clients.
 # Keep this block strictly backward-compatible: CREATE ... IF NOT EXISTS only.
 ADDITIVE_RUNTIME_SCHEMA = """
+-- Node-local progress of bounded vector maintenance (recovery-scan position,
+-- vec0 mirror position). Never replicated. See threadkeeper/vector_maintenance.py.
+CREATE TABLE IF NOT EXISTS vector_maintenance_state (
+    name        TEXT PRIMARY KEY,
+    value       TEXT,
+    updated_at  INTEGER NOT NULL
+);
 -- Factual freshness is metadata; no lesson content is rewritten by an audit.
 CREATE TABLE IF NOT EXISTS lesson_verification_sources (
     source_url TEXT PRIMARY KEY,
@@ -1489,6 +1496,23 @@ POST_SCHEMA_INDEXES = (
     "ON tasks(retry_of)",
 )
 
+# Partial indexes behind the vector-maintenance queue. They hold only the rows
+# that still need work — no local vector tag yet, or a base-table BLOB not yet
+# mirrored into vec0 — so finding "nothing to do" never scans a table. Created
+# after the column migrations: older stores gain embed_backend/embedding late.
+VECTOR_MAINTENANCE_INDEXES = (
+    "CREATE INDEX IF NOT EXISTS idx_notes_embed_pending "
+    "ON notes(id) WHERE embed_backend IS NULL",
+    "CREATE INDEX IF NOT EXISTS idx_dialog_embed_pending "
+    "ON dialog_messages(uuid) WHERE embed_backend IS NULL",
+    "CREATE INDEX IF NOT EXISTS idx_concepts_embed_pending "
+    "ON concepts(id) WHERE embed_backend IS NULL",
+    "CREATE INDEX IF NOT EXISTS idx_notes_embedding_blob "
+    "ON notes(id) WHERE embedding IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS idx_dialog_embedding_blob "
+    "ON dialog_messages(uuid) WHERE embedding IS NOT NULL",
+)
+
 # Memory tables replicated by cross-machine sync (threadkeeper/sync/). Each gets
 # additive hlc/origin_node/deleted columns (see _run_schema_migrations). Node-
 # local tables (sessions, presence, cursors, ingest_state, resource_controls,
@@ -1773,6 +1797,8 @@ def _ensure_additive_runtime_schema(conn: sqlite3.Connection) -> None:
     for ddl in ADDITIVE_RUNTIME_COLUMN_MIGRATIONS:
         _apply_column_migration(conn, ddl)
     _ensure_project_namespaces(conn)
+    for idx in VECTOR_MAINTENANCE_INDEXES:
+        conn.execute(idx)
     from .retrieval_text import schema as retrieval_schema
     for statement in _iter_sql_statements(retrieval_schema()):
         conn.execute(statement)

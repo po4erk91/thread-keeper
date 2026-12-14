@@ -144,6 +144,16 @@ def prefetch_embedding_model() -> str:
         ))
     return _fastembed_snapshot_path()
 
+def _local_files_only_kwargs() -> dict:
+    """Extend the offline switch to the sentence-transformers loader.
+
+    The ONNX path resolves its snapshot with ``local_files_only`` already;
+    without this the PyTorch path would still reach for the Hub. Passed only
+    when set, so the default call is unchanged.
+    """
+    return {"local_files_only": True} if EMBED_LOCAL_FILES_ONLY else {}
+
+
 def _get_model():
     """Lazily load and cache the embedding model for the active backend.
 
@@ -165,6 +175,7 @@ def _get_model():
                     EMBED_MODEL_NAME,
                     cache_folder=str(EMBED_CACHE_DIR),
                     revision=EMBED_REVISION,
+                    **_local_files_only_kwargs(),
                 )
             else:  # 'onnx' (default)
                 from fastembed import TextEmbedding  # type: ignore
@@ -314,6 +325,7 @@ def _encode_for_generation(texts: list[str], generation: str):
                 from sentence_transformers import SentenceTransformer  # type: ignore
                 model = SentenceTransformer(
                     model_name, cache_folder=str(EMBED_CACHE_DIR), revision=revision,
+                    **_local_files_only_kwargs(),
                 )
             elif backend == "onnx":
                 from fastembed import TextEmbedding  # type: ignore

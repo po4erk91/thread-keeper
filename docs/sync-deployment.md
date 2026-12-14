@@ -203,6 +203,17 @@ for peer in [p.strip() for p in c.SYNC_PEERS.split(',') if p.strip()]:
 
 The first run reports a large `pulled=/pushed=` (the full initial merge).
 
+Rows received from a peer arrive without vectors and are embedded locally. A
+running thread-keeper process finishes that in the background. On a node where
+no such process runs (daemons disabled, or you reconciled once by hand), finish
+it explicitly — offline, on the named file only, without touching ids or HLCs:
+
+```bash
+tk-vector-maintain --db ~/.threadkeeper/db.sqlite
+# exit 0: nothing left queued · 1: rows remain (see the message)
+# exit 3: the embedding model is not in the local cache — load it once online
+```
+
 **Proof of union** (run on both machines):
 
 ```bash

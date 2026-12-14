@@ -251,11 +251,19 @@ def _rebuild_derived(conn: sqlite3.Connection) -> None:
     # Re-embed rows whose old vec tables were invalidated by the id rewrite,
     # then populate the new maps. This works for both legacy BLOB-backed and
     # vec-only stores (the latter no longer has a base-table copy to mirror).
+    # Offline and unbounded by contract: every tagged row whose vector the id
+    # rewrite dropped is requeued and embedded, then every BLOB is offered to
+    # vec0. Each walk ends at the end of its table, and rows that cannot be
+    # embedded are reported rather than retried forever.
     try:
-        from ..ingest import _backfill_sync_embeddings, _backfill_vec_tables
-        _backfill_sync_embeddings(conn)
-        while any(_backfill_vec_tables(conn)):
-            pass
+        from ..vector_maintenance import run_to_completion
+        result = run_to_completion(conn, raw=True)
+        if result.pending or result.rejected_blobs:
+            print(
+                f"note: vector rebuild left {result.pending} rows without a "
+                f"vector and {result.rejected_blobs} BLOBs outside vec0; "
+                "background maintenance retries the former."
+            )
     except Exception:
         pass
 
