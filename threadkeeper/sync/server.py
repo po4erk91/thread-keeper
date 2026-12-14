@@ -151,6 +151,19 @@ def _is_safe_bind_host(host: str) -> bool:
     return ip.is_loopback or ip.is_private or ip.is_link_local
 
 
+def _verify_search_indexes() -> None:
+    from . import index_repair
+
+    try:
+        conn = get_db()
+        try:
+            index_repair.ensure(conn)
+        finally:
+            conn.close()
+    except Exception:
+        logger.debug("search index check failed", exc_info=True)
+
+
 def start_server() -> None:
     """Start the sync HTTP server if a listen address + token are configured."""
     global _started
@@ -174,4 +187,9 @@ def start_server() -> None:
     t = threading.Thread(target=httpd.serve_forever, name="sync_server", daemon=True)
     t.start()
     _started = True
+    # A node that only listens has no reconcile loop to run the one-off search
+    # index check, and the first push should not have to wait for it.
+    threading.Thread(
+        target=_verify_search_indexes, name="sync_index_check", daemon=True
+    ).start()
     logger.info("sync server listening on %s:%d", *addr)

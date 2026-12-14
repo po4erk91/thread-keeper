@@ -15,6 +15,11 @@ is re-read under the writer lock and written together with the verified
 repair, so concurrent processes do the work once and a failed repair leaves no
 marker. Until the marker exists, ``apply_changes`` refuses to merge.
 
+Checking reads every indexed document under the writer lock (tens of seconds
+on a store with a few hundred thousand messages), so it is not part of
+process start-up: the merge path runs it before its first merge, from the
+reconcile loop or from a thread the sync listener starts.
+
 The marker is tied to ``REPAIR_VERSION``, not the package version: checking
 means reading every indexed document. After running an older release against
 the store, delete the marker so the next start verifies again::
@@ -76,15 +81,37 @@ def _repair_fts(conn: sqlite3.Connection, fts: str) -> bool:
     return True
 
 
-def _repair(conn: sqlite3.Connection) -> list[str]:
-    from ..retrieval_text import rebuild_documents
+def _refresh_documents(conn: sqlite3.Connection) -> None:
+    """Bring the retrieval documents that exist back in line with their source.
 
+    Drops documents whose source row is gone and re-derives those whose text
+    no longer matches. A document whose text changes is marked dirty by its
+    own trigger, so vector maintenance recomputes its vector. Documents are
+    not created here: a store upgraded from an older release has them only for
+    rows written since, and building the rest is not a repair.
+    """
+    for kind in ("note", "dialog"):
+        source = f"{kind}_retrieval_sources"
+        conn.execute(
+            "DELETE FROM retrieval_documents WHERE memory_kind=? AND memory_id "
+            f"NOT IN (SELECT memory_id FROM {source})", (kind,),
+        )
+        conn.execute(
+            "UPDATE retrieval_documents SET "
+            f"content=(SELECT v.lexical_content FROM {source} v "
+            "WHERE v.memory_id=retrieval_documents.memory_id), "
+            f"embedding_text=(SELECT v.content FROM {source} v "
+            "WHERE v.memory_id=retrieval_documents.memory_id) "
+            "WHERE memory_kind=? AND embedding_text<>"
+            f"(SELECT v.content FROM {source} v "
+            "WHERE v.memory_id=retrieval_documents.memory_id)", (kind,),
+        )
+
+
+def _repair(conn: sqlite3.Connection) -> list[str]:
     rebuilt = [fts for fts in _SOURCE_FTS if _repair_fts(conn, fts)]
     try:
-        # Re-derive every retrieval document from its source rows. A document
-        # whose text changes is marked dirty by its own trigger, so its vector
-        # is recomputed by vector maintenance; nothing here touches an HLC.
-        rebuild_documents(conn)
+        _refresh_documents(conn)
     except sqlite3.OperationalError as exc:
         if "no such table" not in str(exc).lower():
             raise

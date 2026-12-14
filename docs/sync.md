@@ -112,17 +112,23 @@ changeset is merged — rows, tombstones and the absorbed HLC — or none of it.
 
 Stores written by releases before this merge path may hold full-text indexes
 that disagree with their tables, and an in-place update of such a row would
-fail. On the first start after upgrading, a migrated store is checked once
-under the writer lock: `notes_fts` and `dialog_fts` are compared with their
-tables (FTS5 `integrity-check`) and rebuilt only if they differ, retrieval
-documents are re-derived from their source rows, and `retrieval_fts` is
-checked the same way. No HLC changes. The result is recorded in
+fail. Before the first merge after upgrading — from the reconcile loop, or
+from a thread the listener starts — a migrated store is checked once under the
+writer lock: `notes_fts` and `dialog_fts` are compared with their
+tables (FTS5 `integrity-check`) and rebuilt only if they differ, the retrieval
+documents that exist are re-derived from their source rows (none are created),
+and `retrieval_fts` is checked the same way. No HLC changes. The result is recorded in
 `vector_maintenance_state` (`search_index_repair`) in the same transaction, so
 concurrent processes do the work once and a failed check leaves no record.
 
 Until that record exists the node keeps working locally but **merges nothing**:
 an incoming push gets `503`, an outgoing reconcile is skipped, and the check is
-retried on the next start or merge attempt.
+retried on the next merge attempt.
+
+The check reads every indexed document while holding the writer lock: about
+half a minute on a store with 230k messages, once. Other writers wait or time
+out for that long, so expect one burst of write-deadline warnings from a
+running host the first time.
 
 ## Transport
 

@@ -2128,11 +2128,6 @@ def bootstrap_db(force: bool = False) -> None:
             _ensure_vec_tables(conn, vec_loaded=vec_loaded)
             _ensure_sync_capture(conn)
             conn.commit()
-            # One-off: search indexes written by the old merge path can be
-            # stale. Verify them before this process merges anything; a store
-            # that cannot be verified now keeps merges off and retries later.
-            from .sync import index_repair
-            index_repair.ensure(conn)
             _BOOTSTRAPPED = True
         finally:
             if conn is not None:

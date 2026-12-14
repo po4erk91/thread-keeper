@@ -892,3 +892,27 @@ def test_repair_rederives_documents_whose_subject_was_replaced(fresh_mp, tmp_pat
         assert _fts_ok(conn, "retrieval_fts")
     finally:
         conn.close()
+
+
+def test_repair_does_not_create_documents_a_store_never_had(fresh_mp, tmp_path):
+    """A store upgraded from an older release has retrieval documents only for
+    rows written since. The one-off check repairs what exists; it must not
+    build the rest under the writer lock."""
+    from threadkeeper.helpers import gen_global_id
+    from threadkeeper.sync import index_repair, migrate
+    conn = _open(_build_db(fresh_mp["db"], migrate, tmp_path / "B.sqlite"))
+    try:
+        tid = _add_thread(conn, gen_global_id, "upgraded")
+        old_note, _ = _add_note_and_message(conn, gen_global_id, tid, "old body", "old msg")
+        new_note, _ = _add_note_and_message(conn, gen_global_id, tid, "new body", "new msg")
+        conn.execute("DELETE FROM retrieval_documents WHERE memory_id=?", (old_note,))
+        conn.commit()
+        _clear_marker(conn)
+
+        assert index_repair.ensure(conn) is True
+        present = {r[0] for r in conn.execute(
+            "SELECT memory_id FROM retrieval_documents WHERE memory_kind='note'")}
+        assert new_note in present and old_note not in present
+        assert _fts_ok(conn, "retrieval_fts")
+    finally:
+        conn.close()
