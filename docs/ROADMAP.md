@@ -8,6 +8,20 @@ question. Below is the current work and the history behind it.
 
 ---
 
+## 2026-12-14 reviewer audit
+
+**Restore private security reporting
+([#543](https://github.com/po4erk91/thread-keeper/issues/543)).**
+
+People reporting a vulnerability cannot use the private route documented in
+`SECURITY.md`. It points only to GitHub's reporting form, while the repository's
+private vulnerability reporting setting is disabled. A read-only repository
+settings check confirmed `enabled=false`.
+
+This needs a maintainer to enable private reporting or document another working
+private channel, then verify access from a signed-in account without maintainer
+permissions.
+
 ## 2026-12-13 reviewer audit
 
 **Keep newer issues visible to duplicate checking
