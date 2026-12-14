@@ -7,6 +7,17 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.31.9 — 2026-12-14
+
+### Fixed
+
+- Keep the tool list responsive while a large skill library is being read.
+  A host without its own skills folder receives the library over MCP; reading
+  and hashing every skill file ran on the server's event loop, so a host that
+  asked for resources and tools together waited for the whole library before
+  it got its tools, and could give up with a tool-listing error. The library
+  is now read in a worker thread.
+
 ## v0.31.8 — 2026-12-13
 
 ### Fixed
