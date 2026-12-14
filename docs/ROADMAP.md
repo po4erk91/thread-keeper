@@ -877,15 +877,14 @@ the launch namespace. Schema v6 preserves existing memory scopes.
   and whole-log requests stay finite, and replies disclose omitted output.
   Existing safe file access remains in place. Task retention (#42) continues
   to govern stored history separately from a single diagnostic read.
-- **Check every Curator phase's required tools (follow-up to #353).** The
-  capability gap also affects public research: the default `curator_researcher`
-  role selects `core`, which hides `curator_research_write`. Evaluators and
-  verifiers also lack required operations. Compose a narrow tool set for each
-  phase and reject dispatch when the parent or adapter cannot grant it. Keep
-  web research separate from memory mutation, preserve task-bound writer
-  authority, and cover real child discovery and writer calls on Codex. The
-  new model-router profile and missing-writer preflight provide an existing
-  pattern for this check.
+- **Done: check every Curator phase's required tools
+  ([#528](https://github.com/po4erk91/thread-keeper/issues/528), follow-up to #353).**
+  Curator's review, verification, and research workers receive the tools their
+  jobs require within the parent's restrictions. Phase catalogs and cold-host
+  startup were repaired in [PR #452](https://github.com/po4erk91/thread-keeper/pull/452),
+  released in v0.27.0. The v0.30.18 dispatch checks refuse missing tools before
+  reserving work, without consuming a Curator attempt. Research remains
+  separate from memory mutation.
 
 Disposable probes read only synthetic logs. Both filename escape forms reached
 a sibling log and changed its directory from 0755 to 0700; an identifier-check
@@ -893,8 +892,8 @@ control refused them and preserved valid task reads. Returning a 20-byte tail
 from an 8 MiB log used about 25.6 MB of Python allocations. Phase-contract
 checks found one hidden research writer, nine hidden evaluator operations, and
 six hidden verifier operations. An exact allowlist with the full profile
-exposed each required set without adding other tools; production still needs
-the phase-specific composition and child integration tests above. All 67
+exposed each required set without adding other tools. These findings led to
+the phase-catalog and dispatch fixes completed in PR #452 and #528. All 67
 focused profile, spool, connection, Evolve, Curator, and status checks passed
 with a disposable database and background daemons disabled.
 
@@ -928,8 +927,10 @@ No external research digest was available.
   leak or a held write transaction.
 
 Disposable probes confirmed the worktree and research gaps. The existing worktree, task-retention,
-and Curator research checks passed all 10 focused tests. The branch-development
-Curator capability coverage and mirror-root policy recorded below remain open.
+and Curator research checks passed all 10 focused tests. Branch-development
+isolation is complete in #534, and Curator capability coverage is complete in
+PR #452 and #528. Mirror-root policy remains open in #539.
+
 A follow-up reviewed all five
 legacy suggestions: source availability belongs to #373, mirror-root policy
 belongs to #388, and connection cleanup is distinct from the neutral-read
@@ -940,8 +941,8 @@ operations: `lesson_list`, `lesson_get`, `lesson_append`, `lesson_patch`,
 `list_concepts`, `expand_concept`, `concept_manage`, `curator_merge_verdict`,
 and `evolve_format`. Report persistence is already exposed. An exact parent
 allowlist with the full profile exposed the required set without widening
-that allowlist; a production solution still needs phase-specific composition
-and the spawned-Codex integration coverage recorded below. All 33 focused
+that allowlist. The phase composition and child launch paths were later repaired
+in PR #452, with dispatch validation added in #528. All 33 focused
 profile, database-runtime, Evolve, and agent-status checks passed against a
 disposable database with background daemons disabled.
 
@@ -956,23 +957,21 @@ disposable database with background daemons disabled.
   unreadable sources, while owner listings show the recovery action. Routing
   checks remain observational.
 
-The Curator capability and mirror-root gaps recorded below remain open. A
-controlled profile check confirms that `curator_report_write` is present, while
-five required read, repair, concept, merge-verdict, and escalation tools are
+The Curator capability gap recorded below is complete in PR #452 and #528;
+mirror-root policy remains open in #539. Before the capability fixes, a
+controlled profile check found `curator_report_write` present while five
+required read, repair, concept, merge-verdict, and escalation tools were
 filtered out. Mirror checks pass for matching persistent copies and add
 `mirror_missing` when an empty workspace root is included; required consumer
 failures must remain visible when optional roots are classified separately.
 
 ## 2026-10-26 reviewer audit
 
-- **Curator capability coverage after [#353](https://github.com/po4erk91/thread-keeper/issues/353).** The `curator` role selects the
-  `learning-loops` profile, which omits `lesson_get`, `lesson_patch`,
-  `concept_manage`, `curator_merge_verdict`, and `evolve_format` even though
-  the Curator contract requests them. Compose the required role/phase tool
-  set while preserving the parent allowlist and mutation authorization.
-  Check the final server and adapter grants before launching a child, and
-  return a capability error if its required operations are unavailable.
-  Cover the actual Codex child discovery/call path as well as profile sets.
+- **Done: Curator capability coverage after [#353](https://github.com/po4erk91/thread-keeper/issues/353).**
+  Phase catalogs now include the required read, repair, concept, merge-verdict,
+  and escalation operations within the parent's restrictions (PR #452,
+  v0.27.0). Assignment checks before launch refuse unavailable server or adapter
+  grants ([#528](https://github.com/po4erk91/thread-keeper/issues/528), v0.30.18).
 - **Mirror root policy
   ([#539](https://github.com/po4erk91/thread-keeper/issues/539), needs design
   after [#388](https://github.com/po4erk91/thread-keeper/issues/388)).**
@@ -1668,13 +1667,14 @@ foreground `lesson_append`, shadow-review, candidate-reviewer, auto-review, and
 curator children; the curator's own single-flight remains only its dispatch
 guard.
 
-✅ DONE (#35): curator wake-ups now hash the stable lessons / lesson_usage /
-skills / concepts inventory before spawning. If the hash matches the last
-complete/endorsed pass, the scheduler records an `unchanged_inventory` no-op
-instead of asking another curator child to re-grade the same snapshot. The same
-dispatch lock and running-child guard coalesce concurrent foreground wake-ups
-before they re-read the inventory, and `curator_review_status()` surfaces the
-last endorsed `inventory_sha256` plus the current hash for quiescence checks.
+✅ DONE (#35): Curator hashes the stable lessons / lesson_usage / skills /
+concepts inventory before spawning. Manual repeat requests record an
+`unchanged_inventory` no-op when the hash matches the last endorsed pass.
+Scheduled reviews still assess unchanged content when due because external
+relevance and CLI behavior can change without local edits. The dispatch lock
+and running-child guard coalesce concurrent foreground wake-ups before they
+re-read the inventory. `curator_review_status()` surfaces the last endorsed
+`inventory_sha256` plus the current hash for quiescence checks.
 
 ✅ DONE (#298): Curator inventory reads now fail closed. Lessons, skill
 telemetry, skill files, and concepts each return an explicit completeness
