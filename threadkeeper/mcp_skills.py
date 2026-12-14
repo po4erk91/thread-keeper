@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
+import anyio
 import yaml
 from mcp.server.extension import Extension, MethodBinding
 from mcp.server.mcpserver.exceptions import ResourceNotFoundError
@@ -317,7 +318,8 @@ def _cursor_offset(cursor: str | None, count: int) -> int:
 
 
 async def _list_skills(_ctx: object, params: ListSkillsParams) -> dict[str, Any]:
-    catalog = published_skills()
+    # Off the event loop: the catalog reads and hashes every skill file.
+    catalog = await anyio.to_thread.run_sync(published_skills)
     offset = _cursor_offset(params.cursor, len(catalog))
     page = catalog[offset:offset + SKILL_LIST_PAGE_SIZE]
     next_offset = offset + len(page)
@@ -336,7 +338,7 @@ async def _get_skill(_ctx: object, params: GetSkillParams) -> dict[str, Any]:
     parsed = _safe_relative_path(params.uri)
     if parsed is None or parsed[1] != "SKILL.md":
         raise _invalid_params("uri must identify a served skill SKILL.md")
-    for entry in published_skills():
+    for entry in await anyio.to_thread.run_sync(published_skills):
         if entry.uri == params.uri:
             return {
                 "resultType": "complete",
