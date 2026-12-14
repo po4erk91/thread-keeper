@@ -34,6 +34,9 @@ _PAYLOAD_EXCLUDE = {"embedding", "embed_backend"}
 # valid eventual state; the background ingester finishes them in bounded ticks.
 _SYNC_EMBED_PUSH_BUDGET = 200
 _ALL_TABLES = list(_PK) + list(_COMPOSITE)
+# Table names spliced into SQL come from here, never from a changeset: the
+# name a peer sends only selects an entry.
+_TABLE_NAME = {name: name for name in _ALL_TABLES}
 # Replicated tables whose embedding is derived from a text column — used to
 # preserve an existing local embedding across an upsert when the source text is
 # unchanged (the wire payload never carries the embedding itself).
@@ -219,8 +222,8 @@ def apply_changes(conn: sqlite3.Connection, changes: list[dict]) -> int:
         _begin_merge(conn)
         try:
             for c in changes:
-                t = c["tbl"]
-                if t not in _PK and t not in _COMPOSITE:
+                t = _TABLE_NAME.get(c["tbl"])
+                if t is None:
                     continue
                 where, keyfn = _pk_where(t)
                 hlc = c["hlc"]
@@ -252,7 +255,9 @@ def apply_changes(conn: sqlite3.Connection, changes: list[dict]) -> int:
                 exists, local = _local_row(conn, t, where, keyvals)
                 if exists and local is not None and hlc <= local:
                     continue  # local copy is newer-or-equal
-                cols = list(row.keys())
+                # Column names spliced into SQL are the table's own, in the
+                # table's own spelling; the changeset only selects among them.
+                cols = [name for name in sorted(columns[t]) if name in row]
                 if not exists:
                     # OR REPLACE resolves a clash on a secondary UNIQUE key the
                     # way the merge always has; the primary key is free here.
