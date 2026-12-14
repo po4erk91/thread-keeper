@@ -7,6 +7,26 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.31.9 — 2026-12-14
+
+### Fixed
+
+- Stop the background ingester from re-reading every stored vector on each
+  tick. On a store with a few hundred thousand messages that check took
+  seconds, ran every three seconds, and starved other writers. Rows waiting
+  for a vector are now found through an index, and the search for lost vectors
+  examines a fixed number of rows per tick.
+- Do not store a vector computed from text that was edited while it was being
+  encoded; the row stays queued instead.
+- Embed concepts received from a peer when the active generation is contextual.
+- Mirror valid embeddings into the vector index even when they sit behind
+  embeddings the index rejects.
+
+### Added
+
+- `tk-vector-maintain --db PATH` finishes local vector maintenance on one
+  database file offline, for nodes where no background process runs.
+
 ## v0.31.8 — 2026-12-13
 
 ### Fixed
