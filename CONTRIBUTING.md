@@ -52,17 +52,21 @@ python -m pytest                 # full suite
 python -m pytest -m "not slow"   # fast inner loop — skips the embedding-warmup tests
 ```
 
+Pull requests run the full suite on Python 3.13. Python 3.11 and 3.12 run
+the compatibility tests for installation, server startup, database upgrades
+and session briefs. Pushes to `main` run the full suite on all three versions.
+
 CI runs the full suite under `--forked` (each test in its own process; the
 per-test package re-import otherwise piles up native ONNX/tokenizer thread
 pools that can deadlock sqlite finalize in one long-lived interpreter). To run
 in parallel without giving that up, CI splits the suite into three shard jobs:
 `THREADKEEPER_TEST_SHARD=k/3` keeps only the tests whose id hashes to shard
-`k` (see `tests/conftest.py`). A per-Python `pytest (py3.x)` job passes only
-when every shard passed, so the branch-protection check names stay stable.
+`k` (see `tests/conftest.py`). The required `pytest (py3.x)` checks use the
+result of the corresponding test group. Every job in that group must pass.
 Reproduce one CI shard locally with:
 
 ```bash
-THREADKEEPER_TEST_SHARD=2/3 python -m pytest -q --forked
+THREADKEEPER_TEST_SHARD=2/3 python -m pytest --forked
 ```
 
 CI also runs a blocking `pip-audit` job against the fully resolved
