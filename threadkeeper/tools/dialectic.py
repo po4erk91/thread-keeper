@@ -60,6 +60,8 @@ free-text but a small enumeration is recommended:
 """
 from __future__ import annotations
 
+from contextlib import closing
+
 import sqlite3
 import time
 from datetime import datetime, timezone
@@ -323,27 +325,27 @@ def recompute_all_tiers() -> int:
     global _recompute_in_flight
     _recompute_in_flight = True
     try:
-        conn = get_db()
-        _ensure_session(conn)
-        now_t = int(time.time())
-        claim_filter, claim_params = recall_where("user_dialectic")
-        rows = conn.execute(
-            f"SELECT id, tier FROM user_dialectic WHERE state='active' AND {claim_filter}",
-            claim_params,
-        ).fetchall()
-        changed = 0
-        for r in rows:
-            start_tier = r["tier"] or "hypothesis"
-            current_tier = start_tier
-            for _ in range(4):  # ample to settle a 2-step climb
-                _, new_tier = _recompute_tier(conn, r["id"], now_t)
-                if new_tier == current_tier:
-                    break
-                current_tier = new_tier
-            if current_tier != start_tier:
-                changed += 1
-        conn.commit()
-        return changed
+        with closing(get_db()) as conn:
+            _ensure_session(conn)
+            now_t = int(time.time())
+            claim_filter, claim_params = recall_where("user_dialectic")
+            rows = conn.execute(
+                f"SELECT id, tier FROM user_dialectic WHERE state='active' AND {claim_filter}",
+                claim_params,
+            ).fetchall()
+            changed = 0
+            for r in rows:
+                start_tier = r["tier"] or "hypothesis"
+                current_tier = start_tier
+                for _ in range(4):  # ample to settle a 2-step climb
+                    _, new_tier = _recompute_tier(conn, r["id"], now_t)
+                    if new_tier == current_tier:
+                        break
+                    current_tier = new_tier
+                if current_tier != start_tier:
+                    changed += 1
+            conn.commit()
+            return changed
     finally:
         _recompute_in_flight = False
 

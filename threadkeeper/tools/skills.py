@@ -24,7 +24,7 @@ Validator enforces the agentskills.io-compatible frontmatter shape:
 
 from __future__ import annotations
 
-from contextlib import contextmanager, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import dataclass
 import hashlib
 import json
@@ -2357,69 +2357,69 @@ def curator_run(stale_after_days: int = 30,
 
     `dry_run=True` (default) reports what would change without writing.
     Set False to apply."""
-    conn = get_db()
-    _ensure_session(conn)
-    now = int(time.time())
+    with closing(get_db()) as conn:
+        _ensure_session(conn)
+        now = int(time.time())
 
-    if not dry_run:
-        # Rows that went stale before stale_since existed start their dwell now.
-        conn.execute(
-            "UPDATE skill_usage SET stale_since=? "
-            "WHERE state='stale' AND stale_since IS NULL AND classification='production'",
-            (now,),
-        )
+        if not dry_run:
+            # Rows that went stale before stale_since existed start their dwell now.
+            conn.execute(
+                "UPDATE skill_usage SET stale_since=? "
+                "WHERE state='stale' AND stale_since IS NULL AND classification='production'",
+                (now,),
+            )
+            conn.commit()
+        origins = sorted(CURATABLE_SKILL_ORIGINS)
+        rows = conn.execute(
+            "SELECT * FROM skill_usage WHERE pinned=0 AND availability='available' "
+            "AND classification='production' "
+            "AND created_by_origin IN "
+            f"({','.join('?' for _ in origins)})",
+            origins,
+        ).fetchall()
+
+        plan: list[dict] = []
+        for r in rows:
+            transition = _aging_transition(conn, r, now, stale_after_days, archive_after_days)
+            if transition:
+                plan.append(transition)
+        plan += _over_cap_transitions(conn, rows, plan, now)
+
+        if not plan:
+            return "nothing_to_do"
+
+        lines = [f"plan n={len(plan)} dry_run={dry_run}"]
+        for p in plan:
+            age = (now - p["last"]) // 86400
+            lines.append(
+                f"  {p['name']}: {p['from']} → {p['to']} "
+                f"(tier={p['tier']} last {age}d ago reason={p['reason']})"
+            )
+
+        if dry_run:
+            return "\n".join(lines)
+
+        # Apply.
+        arch = _archive_dir()
+        arch.mkdir(parents=True, exist_ok=True)
+        for p in plan:
+            conn.execute(
+                "UPDATE skill_usage SET state=?, stale_since=? WHERE name=?",
+                (p["to"], now if p["to"] == "stale" else None, p["name"]),
+            )
+            if p["to"] == "archived":
+                src = _skill_dir(p["name"])
+                if src.exists():
+                    dst = arch / p["name"]
+                    if dst.exists():
+                        # collide — keep both with timestamp suffix
+                        dst = arch / f"{p['name']}_{now}"
+                    shutil.move(str(src), str(dst))
+                _unmirror_skill(p["name"])
+            _emit(conn, "curator_transition", target=p["name"],
+                  summary=f"{p['from']}→{p['to']} tier={p['tier']} reason={p['reason']}")
         conn.commit()
-    origins = sorted(CURATABLE_SKILL_ORIGINS)
-    rows = conn.execute(
-        "SELECT * FROM skill_usage WHERE pinned=0 AND availability='available' "
-        "AND classification='production' "
-        "AND created_by_origin IN "
-        f"({','.join('?' for _ in origins)})",
-        origins,
-    ).fetchall()
-
-    plan: list[dict] = []
-    for r in rows:
-        transition = _aging_transition(conn, r, now, stale_after_days, archive_after_days)
-        if transition:
-            plan.append(transition)
-    plan += _over_cap_transitions(conn, rows, plan, now)
-
-    if not plan:
-        return "nothing_to_do"
-
-    lines = [f"plan n={len(plan)} dry_run={dry_run}"]
-    for p in plan:
-        age = (now - p["last"]) // 86400
-        lines.append(
-            f"  {p['name']}: {p['from']} → {p['to']} "
-            f"(tier={p['tier']} last {age}d ago reason={p['reason']})"
-        )
-
-    if dry_run:
         return "\n".join(lines)
-
-    # Apply.
-    arch = _archive_dir()
-    arch.mkdir(parents=True, exist_ok=True)
-    for p in plan:
-        conn.execute(
-            "UPDATE skill_usage SET state=?, stale_since=? WHERE name=?",
-            (p["to"], now if p["to"] == "stale" else None, p["name"]),
-        )
-        if p["to"] == "archived":
-            src = _skill_dir(p["name"])
-            if src.exists():
-                dst = arch / p["name"]
-                if dst.exists():
-                    # collide — keep both with timestamp suffix
-                    dst = arch / f"{p['name']}_{now}"
-                shutil.move(str(src), str(dst))
-            _unmirror_skill(p["name"])
-        _emit(conn, "curator_transition", target=p["name"],
-              summary=f"{p['from']}→{p['to']} tier={p['tier']} reason={p['reason']}")
-    conn.commit()
-    return "\n".join(lines)
 
 
 # ──────────────────────────────────────────────────────────────────────────
