@@ -8,6 +8,40 @@ question. Below is the current work and the history behind it.
 
 ---
 
+## 2026-12-16 reviewer audit
+
+**Keep failure history visible during normal activity
+([#580](https://github.com/po4erk91/thread-keeper/issues/580)).**
+
+People checking background work can see an empty failure history while a
+recent failure is still inside its one-hour window. Status selects the newest
+30 pass events before checking which are failures, so normal activity from
+another loop can hide it. Apply the result limit to qualifying failures while
+keeping reads bounded, ordered, and free of side effects. Preserve expiry,
+redaction, notification controls, and project access. This follows the completed
+reporting work in #257; #577 separately covers unrecognized failure summaries.
+
+A disposable probe used the real Evolve and Curator event writers and the
+shared status snapshot. A recognized failure remained visible after 29 normal
+events and disappeared after 30 or 60. The source row stayed inside the window;
+the notifier's separate scanner and a larger-limit control still found it.
+An expired-failure control stayed absent, and the reads changed no durable
+rows. No worker, external request, or notification ran. This establishes local
+selection behavior, not a production outage or failed macOS delivery.
+
+The full paginated issue history, including rejected work, was checked before
+filing. The supplied research leads remain covered by existing evidence and
+answer evaluation, temporal and forgetting fixtures, memory authority checks,
+and MCP annotation and protocol coverage. No additional research issue or
+legacy queue decision was needed.
+
+Verification: 509 focused Evolve, Curator, status, connection-lifecycle,
+research-launch, memory-evaluation, authority, annotation, protocol, and
+documentation checks passed. One semantic smoke check was excluded; these
+offline checks do not establish hybrid retrieval quality or live model behavior.
+All checkout imports used isolated temporary databases with background daemons
+disabled. This change updates only roadmap documentation.
+
 ## 2026-12-15 reviewer audit
 
 **Report failed background checks accurately
@@ -146,7 +180,7 @@ instead of leaving it only against closed #263.
   errors and before sleep. Connections supplied by the caller stay open.
   The earlier lesson-read fix in #533 is complete in v0.31.1.
 - **Deliver memory updates to modern listeners
-  ([#557](https://github.com/po4erk91/thread-keeper/issues/557)).** Modern
+  ([#557](https://github.com/po4erk91/thread-keeper/issues/557)).**
   In v0.31.12, modern `subscriptions/listen` streams receive content-free,
   filtered updates for committed memory changes independently of legacy
   subscriptions. The shared poller stops when all memory listeners leave;
