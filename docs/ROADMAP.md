@@ -8,6 +8,37 @@ question. Below is the current work and the history behind it.
 
 ---
 
+## 2026-12-15 reviewer audit
+
+**Report failed background checks accurately
+([#577](https://github.com/po4erk91/thread-keeper/issues/577)).**
+
+People monitoring background work can see healthy status and no failure entry
+when an inventory or GitHub read fails before review starts. Curator inventory
+errors, reviewer backlog-read errors, and applier issue-fetch errors are treated
+as neutral outcomes by the shared reporting classifier. They can replace the
+last successful pass used for health checks. Recognize these failures across
+health, failure history, and notification eligibility while preserving normal
+waiting outcomes, retry timing, redaction, and read-only status behavior.
+The supervision and notification work in #114 and #257 remains complete;
+this follow-up covers the missed outcome families.
+
+A disposable probe ran all three real pass producers with synthetic dependency
+failures, a live-thread observation, and an older successful pass. Each reported
+healthy status and no failure entry. A test-bench classifier control preserved
+the older success, restored the stale verdict, and exposed one failure entry
+for each case. Normal waiting and existing error controls kept their behavior,
+and status reads changed no durable rows. The probe launched no worker,
+external request, or notification.
+
+Audit verification on fetched main: 580 focused offline checks passed, with one
+semantic smoke check excluded. The research leads remain covered by existing
+memory evaluation, temporal fixtures, authority and forgetting checks, and MCP
+schema and protocol coverage. No additional research issue or legacy queue
+decision was needed. All checkout imports used isolated temporary databases
+with background daemons disabled. These checks do not establish hybrid
+retrieval quality or live model behavior.
+
 ## 2026-12-14 reviewer audit
 
 **Restore private security reporting
