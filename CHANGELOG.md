@@ -7,6 +7,13 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.31.12 — 2026-12-15
+
+### Fixed
+
+- Keep attached memory fresh for modern MCP listeners, including changes made
+  by another process, without requiring a legacy subscription.
+
 ## v0.31.11 — 2026-12-15
 
 ### Fixed

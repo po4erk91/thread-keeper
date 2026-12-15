@@ -197,6 +197,7 @@ class _MemoryResourceSubscriptions:
 
     def __init__(self) -> None:
         self._subscriptions: list[_ResourceSubscription] = []
+        self._modern_listeners = 0
         self._last_event_id: int | None = None
         self._poller: asyncio.Task[None] | None = None
         self._cleanup_key = object()
@@ -213,13 +214,30 @@ class _MemoryResourceSubscriptions:
     def count(self) -> int:
         return len(self._subscriptions)
 
+    def _has_demand(self) -> bool:
+        return bool(self._subscriptions or self._modern_listeners)
+
+    def _start(self) -> None:
+        if self._last_event_id is None:
+            self._last_event_id = self._latest_event_id()
+        if self._poller is None or self._poller.done():
+            self._poller = asyncio.create_task(self._poll_loop())
+
+    def add_modern_listener(self) -> None:
+        self._start()
+        self._modern_listeners += 1
+
+    def remove_modern_listener(self) -> None:
+        self._modern_listeners -= 1
+        self._stop_if_unused()
+
     async def subscribe(self, uri: str, session: Any) -> None:
         if uri not in MEMORY_RESOURCE_URIS:
             raise ValueError(f"unknown memory resource: {uri}")
         if any(item.session is session and item.uri == uri for item in self._subscriptions):
             return
         latest = self._latest_event_id()
-        if not self._subscriptions:
+        if not self._has_demand():
             self._last_event_id = latest
         self._subscriptions.append(
             _ResourceSubscription(session=session, uri=uri, after_event_id=latest)
@@ -227,8 +245,7 @@ class _MemoryResourceSubscriptions:
         if hasattr(session, "exit_stack") and self._cleanup_key not in session.state:
             session.state[self._cleanup_key] = True
             session.exit_stack.callback(self._remove_connection, session)
-        if self._poller is None or self._poller.done():
-            self._poller = asyncio.create_task(self._poll_loop())
+        self._start()
 
     async def unsubscribe(self, uri: str, session: Any) -> None:
         self._subscriptions = [
@@ -242,7 +259,7 @@ class _MemoryResourceSubscriptions:
         self._stop_if_unused()
 
     def _stop_if_unused(self) -> None:
-        if self._subscriptions:
+        if self._has_demand():
             return
         self._last_event_id = None
         if self._poller is not None:
@@ -252,7 +269,7 @@ class _MemoryResourceSubscriptions:
 
     async def _poll_loop(self) -> None:
         try:
-            while self._subscriptions:
+            while self._has_demand():
                 await asyncio.sleep(_SUBSCRIPTION_POLL_SECONDS)
                 await self.poll_once()
         except asyncio.CancelledError:
@@ -262,7 +279,7 @@ class _MemoryResourceSubscriptions:
 
     async def poll_once(self) -> None:
         """Deliver one coalesced committed-event batch to current subscribers."""
-        if not self._subscriptions:
+        if not self._has_demand():
             return
         if self._last_event_id is None:
             self._last_event_id = self._latest_event_id()
@@ -281,10 +298,12 @@ class _MemoryResourceSubscriptions:
 
         self._last_event_id = int(rows[-1]["id"])
         pending: dict[tuple[int, str], tuple[Any, int]] = {}
+        changed_uris: set[str] = set()
         for row in rows:
             event_id = int(row["id"])
             changed_at = int(row["created_at"])
             for uri in resources_for_event(row["kind"]):
+                changed_uris.add(uri)
                 for subscription in self._subscriptions:
                     if subscription.uri != uri or event_id <= subscription.after_event_id:
                         continue
@@ -320,11 +339,30 @@ class _MemoryResourceSubscriptions:
             ]
             self._stop_if_unused()
 
-        for uri in {uri for _, uri in pending}:
+        for uri in changed_uris:
             await mcp._subscriptions.publish(ResourceUpdated(uri=uri))
 
 
 _subscriptions = _MemoryResourceSubscriptions()
+
+
+_listen_handler = mcp._lowlevel_server._request_handlers["subscriptions/listen"].handler
+
+
+async def _listen_for_memory_updates(context, params):
+    requested = set(params.notifications.resource_subscriptions or ())
+    if not requested.intersection(MEMORY_RESOURCE_URIS):
+        return await _listen_handler(context, params)
+    _subscriptions.add_modern_listener()
+    try:
+        return await _listen_handler(context, params)
+    finally:
+        _subscriptions.remove_modern_listener()
+
+
+mcp._lowlevel_server.add_request_handler(
+    "subscriptions/listen", types.SubscriptionsListenRequestParams, _listen_for_memory_updates
+)
 
 
 @mcp.resource(

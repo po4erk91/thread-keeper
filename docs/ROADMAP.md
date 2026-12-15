@@ -147,11 +147,10 @@ instead of leaving it only against closed #263.
   The earlier lesson-read fix in #533 is complete in v0.31.1.
 - **Deliver memory updates to modern listeners
   ([#557](https://github.com/po4erk91/thread-keeper/issues/557)).** Modern
-  `subscriptions/listen` streams depend on an event producer that currently
-  starts and publishes only through legacy subscriptions. Connect committed
-  memory changes to modern demand independently, keeping updates content-free,
-  coalesced, and filtered. Preserve legacy subscriptions, disconnect cleanup,
-  and pull-only clients. The completed legacy work in #345 and #486 remains.
+  In v0.31.12, modern `subscriptions/listen` streams receive content-free,
+  filtered updates for committed memory changes independently of legacy
+  subscriptions. The shared poller stops when all memory listeners leave;
+  legacy subscriptions and pull-only clients continue to work.
 
 The full paginated issue history, including rejected work, was checked before
 filing. The research leads map to existing evidence/answer scoring, temporal

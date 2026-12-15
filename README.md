@@ -264,8 +264,11 @@ is `brief()`, `memory://context` is `context()`, and so on. The win is for
 surface memory as attachable / `@`-mentionable context through a mechanical
 channel. The brief resource renders lean and agent-status uses a cached snapshot,
 so an automatic host pull is **side-effect-free**.
-Hosts that subscribe to a memory URI receive one content-free update per
-committed batch. Repeated subscriptions on the same connection are idempotent;
+Hosts using legacy resource subscriptions or modern `subscriptions/listen`
+streams receive one content-free update per requested memory URI and committed
+batch, including changes made by another process. Modern streams filter updates
+independently; polling stops when no memory subscriptions remain.
+Repeated legacy subscriptions on the same connection are idempotent;
 unsubscribing or disconnecting stops that connection’s updates. Hosts that do
 not subscribe can continue to pull snapshots. Brief subscribers are notified
 when user-model claims are created or replaced, evidence is added, or claim
