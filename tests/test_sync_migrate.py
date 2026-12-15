@@ -195,3 +195,37 @@ def test_migration_rebuilds_notes_fts_and_indexes(fresh_mp):
         assert _orphan_counts(conn)["notes_fts_orphans"] == 0
     finally:
         conn.close()
+
+
+def test_rebuild_derived_reaches_valid_blobs_behind_rejected_ones(fresh_mp, monkeypatch):
+    """The offline rebuild must end at the end of the table, not at the first
+    slice in which vec0 accepted nothing: a run of BLOBs it rejects (wrong
+    dimension) used to hide every valid row behind it."""
+    import pytest
+    from threadkeeper.sync import migrate
+
+    db = fresh_mp["db"]
+    db.get_db().close()
+    assert migrate.apply(db.DB_PATH, do_apply=True) == 0
+    conn = db.get_db()
+    try:
+        if not db.vec_available():
+            pytest.skip("sqlite-vec extension not available in this environment")
+        monkeypatch.setattr(fresh_mp["config"], "SEMANTIC_AVAILABLE", True)
+        dim = fresh_mp["config"].EMBED_DIM
+        rows = [(f"a{i:04d}", b"\x00" * 8) for i in range(600)]
+        rows += [(f"b{i}", b"\x00" * (dim * 4)) for i in range(3)]
+        conn.executemany(
+            "INSERT INTO notes(id,content,kind,created_at,embedding,embed_backend) "
+            "VALUES(?,?,?,?,?,?)",
+            [(nid, "text", "move", 1, blob, "x") for nid, blob in rows],
+        )
+        conn.commit()
+        migrate._rebuild_derived(conn)
+        mirrored = conn.execute(
+            "SELECT COUNT(*) FROM notes_vec_map m JOIN notes_vec v "
+            "ON v.rowid=m.rowid WHERE m.gid LIKE 'b%'"
+        ).fetchone()[0]
+        assert mirrored == 3
+    finally:
+        conn.close()

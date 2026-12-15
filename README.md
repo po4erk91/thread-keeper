@@ -3140,8 +3140,10 @@ pip install -e '.[semantic,dev]'
 python -m pytest
 ```
 
-The suite runs on Python 3.11 / 3.12 / 3.13. CI runs it, together with a
-resolved-dependency `pip-audit` gate, on every push and PR.
+Pull requests run the full suite on Python 3.13 and check installation, server
+startup, database upgrades and session briefs on Python 3.11 and 3.12.
+Pushes to `main` run the full suite on all three versions before release.
+Both workflows audit the resolved dependencies with `pip-audit`.
 CodeQL scans the Python source on those changes and weekly; see
 [SECURITY.md](SECURITY.md#continuous-security-scanning) for the exception
 process and reporting policy.

@@ -16,9 +16,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 3.11 is the floor (config.py uses tomllib + dict[str,...]).
-        # 3.13 is current. 3.12 sits in between.
+        # PRs run the full suite on 3.13. Main tests every supported version.
         python: ["3.11", "3.12", "3.13"]
+        event: ["${{ github.event_name }}"]
+        exclude:
+          - {event: pull_request, python: "3.11"}
+          - {event: pull_request, python: "3.12"}
         # Durable Tasks requires MCP 2.3's 2026-07-28 extension surface.
         mcp: [">=2.3.0,<3"]
         # The suite is split into three deterministic shards (by test id)
@@ -77,25 +80,53 @@ jobs:
           # also why parallelism comes from shard jobs, not xdist workers: an
           # xdist worker is one long-lived interpreter, and an unforked -n auto
           # run took over two hours on CI.
-          python -m pytest -q --forked --tb=short
+          python -m pytest --forked --tb=short
 
-  # Branch protection requires one `pytest (py3.x)` check per Python. Each of
-  # these succeeds only when every shard job above succeeded.
+  pytest-compat:
+    name: Startup and database compatibility (py${{ matrix.python }})
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+          cache: "pip"
+      - name: Install package and test dependencies
+        run: python -m pip install -e '.[dev]'
+      - name: Check server startup, database upgrades and session briefs
+        run: |
+          python -m pytest --tb=short tests/test_mcp_sdk_compat.py tests/test_db_schema.py \
+            tests/test_threads.py tests/test_brief_performance.py
+
+  # Keep the protected check names. A skipped or cancelled test is not a pass.
   pytest:
     name: pytest (py${{ matrix.python }})
-    needs: pytest-shard
+    needs: [pytest-shard, pytest-compat]
     if: always()
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         python: ["3.11", "3.12", "3.13"]
     steps:
-      - name: Require every shard to pass
+      - name: Require the tests for this Python version to pass
         env:
           SHARDS: ${{ needs.pytest-shard.result }}
+          COMPAT: ${{ needs.pytest-compat.result }}
+          PYTHON_VERSION: ${{ matrix.python }}
         run: |
-          echo "pytest shards: $SHARDS"
-          test "$SHARDS" = "success"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request && "$PYTHON_VERSION" != 3.13 ]]; then
+            echo "Compatibility tests $COMPAT"
+            test "$COMPAT" = success
+          else
+            echo "Full test suite $SHARDS"
+            test "$SHARDS" = success
+          fi
 
   agent-plugin:
     name: Agent Plugins package

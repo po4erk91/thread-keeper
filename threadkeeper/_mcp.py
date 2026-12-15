@@ -19,6 +19,8 @@ from functools import wraps
 from inspect import iscoroutinefunction
 import secrets
 
+import anyio
+
 from mcp.server.caching import CacheHint
 from mcp.server.lowlevel.helper_types import ReadResourceContents
 from mcp.server.mcpserver import MCPServer
@@ -48,11 +50,17 @@ class ThreadKeeperMCPServer(MCPServer):
     The SDK resource manager owns the static memory resources.  Skills change
     while this server is running, so their resource metadata is rebuilt for
     each list/read request instead of registering stale copies at startup.
+
+    Building that view reads and hashes every file of every skill. It runs in
+    a worker thread: on the event loop it would hold back every other request
+    of the session, so a host that asks for resources and tools together
+    would time out listing tools while the skill files were being read.
     """
 
     async def list_resources(self):
         static_resources = await super().list_resources()
-        return [*static_resources, *resource_catalog()]
+        skill_resources = await anyio.to_thread.run_sync(resource_catalog)
+        return [*static_resources, *skill_resources]
 
     async def read_resource(self, uri: AnyUrl | str, context=None):
         value = str(uri)
@@ -66,16 +74,20 @@ class ThreadKeeperMCPServer(MCPServer):
                 meta={"cacheScope": "private", "ttl": 0},
             )]
         if value.startswith(f"skill://{SKILL_URI_ORIGIN}/"):
-            item = read_skill_resource(value)
-            try:
-                data = item.path.read_bytes()
-            except OSError as exc:
-                raise ResourceNotFoundError(f"Unknown resource: {value}") from exc
+            def _read() -> tuple[bytes, str]:
+                # Admission and the file itself are always read fresh.
+                item = read_skill_resource(value)
+                try:
+                    return item.path.read_bytes(), item.mime_type
+                except OSError as exc:
+                    raise ResourceNotFoundError(f"Unknown resource: {value}") from exc
+
+            data, mime_type = await anyio.to_thread.run_sync(_read)
             if len(data) > MAX_SKILL_RESOURCE_BYTES:
                 raise ResourceNotFoundError(f"Unknown resource: {value}")
             # The client checks the catalog digest.  This read is delivery only;
             # it does not activate the skill or record any usage telemetry.
-            return [ReadResourceContents(content=data, mime_type=item.mime_type)]
+            return [ReadResourceContents(content=data, mime_type=mime_type)]
         return await super().read_resource(uri, context)
 
 

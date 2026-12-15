@@ -233,3 +233,76 @@ def test_host_without_a_skills_folder_still_receives_skills_over_mcp(fresh_mp):
     uri = "skill://thread-keeper/only-over-mcp/SKILL.md"
     assert [entry["uri"] for entry in listed["skills"]] == [uri]
     assert uri in {str(r.uri) for r in resources}
+
+
+def _other_request_latency(slow_request, other_request) -> tuple[float, float]:
+    """Issue both requests at the same moment on one event loop; return how
+    long after that moment each one was answered."""
+    import time
+
+    async def both():
+        issued = time.monotonic()
+
+        async def answered(make):
+            await make()
+            return time.monotonic() - issued
+
+        return await asyncio.gather(answered(slow_request), answered(other_request))
+
+    return tuple(asyncio.run(both()))
+
+
+def test_listing_tools_does_not_wait_for_the_skill_catalog(fresh_mp, monkeypatch):
+    """A host asks for resources and tools together on a cold start. Reading
+    a large skill library must not hold the tool list back: that is what made
+    hosts give up with a tool-listing error."""
+    import time
+
+    from threadkeeper import _mcp, mcp_skills
+
+    _write_skill(fresh_mp, "slow-library")
+    real_catalog = mcp_skills.resource_catalog
+
+    def slow_catalog():
+        time.sleep(0.6)  # stands in for hashing thousands of skill files
+        return real_catalog()
+
+    monkeypatch.setattr(_mcp, "resource_catalog", slow_catalog)
+    mcp = fresh_mp["mcp"]
+
+    resources_s, tools_s = _other_request_latency(mcp.list_resources, mcp.list_tools)
+
+    assert resources_s >= 0.6
+    assert tools_s < 0.3, f"tools/list waited {tools_s:.2f}s behind resources/list"
+
+
+def test_skill_methods_do_not_block_other_requests(fresh_mp, monkeypatch):
+    import time
+
+    from threadkeeper import mcp_skills
+    from threadkeeper.mcp_skills import GetSkillParams, ListSkillsParams
+
+    _write_skill(fresh_mp, "slow-library")
+    real_published = mcp_skills.published_skills
+
+    def slow_published():
+        time.sleep(0.6)
+        return real_published()
+
+    monkeypatch.setattr(mcp_skills, "published_skills", slow_published)
+    mcp = fresh_mp["mcp"]
+    handlers = mcp._lowlevel_server._request_handlers
+    ctx = SimpleNamespace(protocol_version=_STABLE_PROTOCOL)
+    uri = "skill://thread-keeper/slow-library/SKILL.md"
+
+    for method, params in (("skills/list", ListSkillsParams()),
+                           ("skills/get", GetSkillParams(uri=uri))):
+        slow_s, tools_s = _other_request_latency(
+            lambda: handlers[method].handler(ctx, params), mcp.list_tools)
+        assert slow_s >= 0.6, method
+        assert tools_s < 0.3, f"tools/list waited {tools_s:.2f}s behind {method}"
+
+    for read in (lambda: mcp.read_resource(uri),):
+        slow_s, tools_s = _other_request_latency(read, mcp.list_tools)
+        assert slow_s >= 0.6
+        assert tools_s < 0.3, f"tools/list waited {tools_s:.2f}s behind resources/read"

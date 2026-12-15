@@ -202,6 +202,23 @@ for peer in [p.strip() for p in c.SYNC_PEERS.split(',') if p.strip()]:
 ```
 
 The first run reports a large `pulled=/pushed=` (the full initial merge).
+Everything travels in one request and is merged in one transaction, so keep
+thread-keeper stopped on both machines until it has finished, and give the
+client more than the default 30 seconds for it
+(`THREADKEEPER_SYNC_TIMEOUT_S=1800` in its environment for this run). On a
+pair of stores with 231k messages the first reconcile took about three minutes
+and 1.8 GB of memory per process.
+
+Rows received from a peer arrive without vectors and are embedded locally. A
+running thread-keeper process finishes that in the background. On a node where
+no such process runs (daemons disabled, or you reconciled once by hand), finish
+it explicitly — offline, on the named file only, without touching ids or HLCs:
+
+```bash
+tk-vector-maintain --db ~/.threadkeeper/db.sqlite
+# exit 0: nothing left queued · 1: rows remain (see the message)
+# exit 3: the embedding model is not in the local cache — load it once online
+```
 
 **Proof of union** (run on both machines):
 
@@ -221,7 +238,7 @@ Things that actually went wrong during a first rollout, and how to handle them.
 
 ### 1. Schema drift between peers → `no column named X`
 
-Sync applies a peer's rows with `INSERT OR REPLACE`, so **both DBs must have the
+Sync writes every column a peer sends, so **both DBs must have the
 same columns** on every replicated table. A one-off reconcile fails with e.g.:
 
 ```
@@ -307,6 +324,15 @@ share one identity and silently lose writes. See
 Migration advances the schema. An older thread-keeper build refuses a
 newer-than-it-supports schema (`database schema version N is newer than this
 build supports`). Keep versions moving forward, aligned across peers.
+
+Within one schema version, if an older release did run against the store (a rollback), its merge path can
+leave the full-text indexes stale again. Before starting the newer release,
+drop the record of the one-off index check so it runs once more:
+
+```bash
+sqlite3 ~/.threadkeeper/db.sqlite \
+  "DELETE FROM vector_maintenance_state WHERE name='search_index_repair';"
+```
 
 ### 6. Multiple installs on one machine
 

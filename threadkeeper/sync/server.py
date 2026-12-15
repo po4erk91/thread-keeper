@@ -87,11 +87,9 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send_json(409, {"error": "not_migrated"})
                 return
             if self.path.rstrip("/") == "/sync/pull":
-                vv = body.get("vv", {})
-                self._send_json(200, {
-                    "vv": protocol.version_vector(conn),
-                    "changes": protocol.collect_changes(conn, vv),
-                })
+                # One snapshot for both, ended before the reply is written.
+                vv, changes = protocol.exchange_snapshot(conn, body.get("vv", {}))
+                self._send_json(200, {"vv": vv, "changes": changes})
             elif self.path.rstrip("/") == "/sync/push":
                 self._push(conn, body)
             else:
@@ -102,6 +100,18 @@ class _Handler(BaseHTTPRequestHandler):
     def _push(self, conn, body: dict) -> None:
         try:
             applied = protocol.apply_changes(conn, body.get("changes", []))
+        except protocol.SyncBusyError as error:
+            # Nothing was applied. Tell the peer to retry on its next tick
+            # instead of letting the request hang on the writer lock.
+            logger.info("sync push deferred: %s", error)
+            self.send_response(503)
+            body_bytes = protocol.dumps({"error": "busy"}).encode()
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Retry-After", "30")
+            self.send_header("Content-Length", str(len(body_bytes)))
+            self.end_headers()
+            self.wfile.write(body_bytes)
+            return
         except (protocol.UnknownColumnError, KeyError, TypeError) as error:
             conn.rollback()
             logger.warning("sync push refused: %s: %s", type(error).__name__, error)
@@ -139,6 +149,19 @@ def _is_safe_bind_host(host: str) -> bool:
     return ip.is_loopback or ip.is_private or ip.is_link_local
 
 
+def _verify_search_indexes() -> None:
+    from . import index_repair
+
+    try:
+        conn = get_db()
+        try:
+            index_repair.ensure(conn)
+        finally:
+            conn.close()
+    except Exception:
+        logger.debug("search index check failed", exc_info=True)
+
+
 def start_server() -> None:
     """Start the sync HTTP server if a listen address + token are configured."""
     global _started
@@ -162,4 +185,9 @@ def start_server() -> None:
     t = threading.Thread(target=httpd.serve_forever, name="sync_server", daemon=True)
     t.start()
     _started = True
+    # A node that only listens has no reconcile loop to run the one-off search
+    # index check, and the first push should not have to wait for it.
+    threading.Thread(
+        target=_verify_search_indexes, name="sync_index_check", daemon=True
+    ).start()
     logger.info("sync server listening on %s:%d", *addr)

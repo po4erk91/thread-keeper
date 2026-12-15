@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import importlib
 import sys
+
+import pytest
 from types import ModuleType
 
 
@@ -62,10 +64,16 @@ def test_onnx_loader_uses_configured_pinned_snapshot(monkeypatch, tmp_path):
     }
 
 
-def test_sentence_transformer_loader_passes_configured_revision(monkeypatch, tmp_path):
+@pytest.mark.parametrize("offline", [False, True])
+def test_sentence_transformer_loader_passes_configured_revision(
+    monkeypatch, tmp_path, offline,
+):
+    """The offline switch reaches the PyTorch loader too: without it this
+    path would still contact the Hub when local files only was requested."""
     emb = _reimport(
         monkeypatch, tmp_path,
         THREADKEEPER_EMBED_REVISION="test-pinned-revision",
+        THREADKEEPER_EMBED_LOCAL_FILES_ONLY="1" if offline else "0",
     )
     seen = {}
 
@@ -86,5 +94,6 @@ def test_sentence_transformer_loader_passes_configured_revision(monkeypatch, tmp
         "kwargs": {
             "cache_folder": str(emb.EMBED_CACHE_DIR),
             "revision": "test-pinned-revision",
+            **({"local_files_only": True} if offline else {}),
         },
     }

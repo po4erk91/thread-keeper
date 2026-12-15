@@ -31,7 +31,7 @@ import time
 from . import daemon_state, identity
 from .config import PROPOSAL_REVIEW_BATCH_SIZE, PROPOSAL_REVIEW_INTERVAL_S
 from .db import get_db
-from .helpers import alive, daemon_sleep, single_flight_lock
+from .helpers import alive, daemon_sleep, seconds_until_due, single_flight_lock
 from .review_prompts import (
     ANTI_CAPTURE, DATA_FENCE, OBSERVED_CLOSE, OBSERVED_OPEN, fence_observed,
 )
@@ -650,14 +650,29 @@ def run_proposal_review_pass(force: bool = False, *, scheduled: bool = False) ->
         return out
 
 
+def _wait_after_pass(out: str) -> float:
+    """Wait for both the last completed review and any newer shared claim."""
+    if out != "not_due":
+        return PROPOSAL_REVIEW_INTERVAL_S
+    conn = get_db()
+    try:
+        last_pass_at = _last_pass_ts(conn)
+        claimed_at = daemon_state.last_run_at("proposal_review", conn) or 0
+    finally:
+        conn.close()
+    return seconds_until_due(max(last_pass_at, claimed_at), PROPOSAL_REVIEW_INTERVAL_S)
+
+
 def _serve_loop() -> None:
-    """Daemon body. Sleep → tick → sleep, until process dies."""
+    """Run reviews on schedule even after an early wake or a restart."""
     while True:
         try:
-            run_proposal_review_pass(scheduled=True)
+            out = run_proposal_review_pass(scheduled=True)
+            wait_s = _wait_after_pass(out)
         except Exception:
             logger.debug("proposal_reviewer tick failed", exc_info=True)
-        daemon_sleep(PROPOSAL_REVIEW_INTERVAL_S)
+            wait_s = PROPOSAL_REVIEW_INTERVAL_S
+        daemon_sleep(wait_s)
 
 
 def start_proposal_reviewer_daemon() -> None:

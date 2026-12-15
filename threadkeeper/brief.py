@@ -162,6 +162,22 @@ def _proposal_queue_line(counts: dict[str, int]) -> str:
     )
 
 
+def _unread_event_count(conn: sqlite3.Connection) -> int:
+    session_id = identity._session_id
+    if session_id is None:
+        # A read-only SessionStart has no cursor and cannot have unread events.
+        return 0
+    _ensure_cursor(conn)
+    cursor = conn.execute(
+        "SELECT last_event_id FROM cursors WHERE session_id=?", (session_id,)
+    ).fetchone()
+    last_event_id = cursor["last_event_id"] if cursor else 0
+    return conn.execute(
+        "SELECT COUNT(*) FROM events WHERE id > ? AND session_id != ?",
+        (last_event_id, session_id),
+    ).fetchone()[0]
+
+
 def render_brief(conn: sqlite3.Connection, query: str = "", k: int = 6,
                  scope: str = "full", lean: Optional[bool] = None,
                  consumer_cli: Optional[str] = None) -> str:
@@ -213,29 +229,21 @@ def render_brief(conn: sqlite3.Connection, query: str = "", k: int = 6,
     sem = "on" if SEMANTIC_AVAILABLE else "off"
 
     # live=N: events from OTHER sessions since this session's cursor
-    _ensure_cursor(conn)
-    cur_row = conn.execute(
-        "SELECT last_event_id FROM cursors WHERE session_id=?", (identity._session_id,)
-    ).fetchone()
-    cur_id = cur_row["last_event_id"] if cur_row else 0
-    fresh = conn.execute(
-        "SELECT COUNT(*) c FROM events WHERE id > ? AND session_id != ?",
-        (cur_id, identity._session_id),
-    ).fetchone()["c"]
-
+    fresh = _unread_event_count(conn)
     self_cid = _detect_self_cid()
 
-    # peers=N: distinct OTHER session_ids that wrote to dialog_messages
-    # in the last 5 min. Separate from live= (event backlog) — peers is
-    # "who is rendering alongside me right now", live is "what cross-session
-    # signals haven't I read yet".
-    peers_n = conn.execute(
-        "SELECT COUNT(DISTINCT session_id) c FROM dialog_messages "
+    # Without statistics SQLite can scan every visible project row twice.
+    # Both peer queries only need the last five minutes, even on a new install.
+    recent_dialog = (
+        "FROM dialog_messages INDEXED BY idx_dialog_created "
         "WHERE created_at > ? AND session_id IS NOT NULL AND session_id != '' "
-        "AND session_id != ? "
         "AND content NOT LIKE '[tool_result]%' AND content NOT LIKE '[Image%' "
-        f"AND {dialog_filter}",
-        (now - 300, self_cid or "", *dialog_params),
+        f"AND {dialog_filter}"
+    )
+    recent_params = (now - 300, *dialog_params)
+    peers_n = conn.execute(
+        f"SELECT COUNT(DISTINCT session_id) c {recent_dialog} AND session_id != ?",
+        (*recent_params, self_cid or ""),
     ).fetchone()["c"]
 
     out.append(
@@ -418,11 +426,9 @@ def render_brief(conn: sqlite3.Connection, query: str = "", k: int = 6,
     # Recent activity (last 5 min) from concurrent claude conversations.
     # Identity is jsonl conversation_id. Self is marked with `*`.
     peer_rows = conn.execute(
-        "SELECT session_id, role, content, created_at FROM dialog_messages "
-        "WHERE created_at > ? AND session_id IS NOT NULL AND session_id != '' "
-        "AND content NOT LIKE '[tool_result]%' AND content NOT LIKE '[Image%' "
-        f"AND {dialog_filter} ORDER BY created_at DESC LIMIT 200",
-        (now - 300, *dialog_params),
+        "SELECT session_id, role, content, created_at "
+        f"{recent_dialog} ORDER BY created_at DESC LIMIT 200",
+        recent_params,
     ).fetchall()
     by_sess: dict[str, dict] = {}
     for r in peer_rows:

@@ -138,3 +138,90 @@ def test_single_write_logs_one_oplog_put(fresh_mp):
         assert puts == 2, puts  # exactly one more for the edit
     finally:
         conn.close()
+
+
+def _reopen_with_package(monkeypatch, path):
+    import importlib
+    import sys
+
+    monkeypatch.setenv("THREADKEEPER_DB", str(path))
+    for name in [m for m in list(sys.modules) if m.startswith("threadkeeper")]:
+        del sys.modules[name]
+    return importlib.import_module("threadkeeper.db")
+
+
+def _stamps(conn):
+    return {
+        "threads": conn.execute(
+            "SELECT id, hlc, origin_node, memory_scope FROM threads ORDER BY id"
+        ).fetchall(),
+        "oplog": conn.execute("SELECT COUNT(*) FROM sync_oplog").fetchone()[0],
+        "clock": tuple(conn.execute(
+            "SELECT hlc_phys_ms, hlc_counter FROM sync_state WHERE id=1").fetchone()),
+    }
+
+
+def _replicating_store_needing_scope_backfill(fresh_mp, tmp_path):
+    """A store that already replicates (capture triggers installed) and still
+    holds rows the project-scope backfill has to rewrite."""
+    import shutil
+    import sqlite3
+
+    from threadkeeper.sync import migrate
+    from threadkeeper.sync.capture import applying_guard
+
+    db = fresh_mp["db"]
+    live = db.get_db()
+    live.execute(
+        "INSERT INTO threads(id,question,state,opened_at,last_touched_at) "
+        "VALUES('legacy1','old thread','active',1,1)")
+    live.commit()
+    live.close()
+    assert migrate.apply(db.DB_PATH, do_apply=True) == 0
+    path = tmp_path / "upgrade.sqlite"
+    shutil.copy(db.DB_PATH, path)
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    with applying_guard(conn):
+        conn.execute("UPDATE threads SET memory_scope='unresolved'")
+    conn.execute("DELETE FROM project_scope_migration_report")
+    conn.commit()
+    before = _stamps(conn)
+    assert before["threads"] and all(r["hlc"] for r in before["threads"])
+    return path, conn, before
+
+
+def _assert_backfilled_without_restamp(dbmod, before):
+    live = dbmod.get_db()
+    try:
+        after = _stamps(live)
+        assert [r["memory_scope"] for r in after["threads"]] == (
+            ["global"] * len(before["threads"]))
+        assert [(r["id"], r["hlc"], r["origin_node"]) for r in after["threads"]] == [
+            (r["id"], r["hlc"], r["origin_node"]) for r in before["threads"]]
+        assert after["oplog"] == before["oplog"]
+        assert after["clock"] == before["clock"]
+    finally:
+        live.close()
+
+
+def test_version_upgrade_backfill_does_not_restamp_replicated_rows(
+    fresh_mp, tmp_path, monkeypatch,
+):
+    """The scope backfill of a version upgrade is not a user edit: it must not
+    give every row this node's id and a fresh HLC."""
+    path, conn, before = _replicating_store_needing_scope_backfill(fresh_mp, tmp_path)
+    conn.execute("PRAGMA user_version=4")
+    conn.commit()
+    conn.close()
+    _assert_backfilled_without_restamp(_reopen_with_package(monkeypatch, path), before)
+
+
+def test_current_version_backfill_does_not_restamp_replicated_rows(
+    fresh_mp, tmp_path, monkeypatch,
+):
+    """Same rule on the second path: a current-version store whose backfill
+    never ran (empty migration report)."""
+    path, conn, before = _replicating_store_needing_scope_backfill(fresh_mp, tmp_path)
+    conn.close()
+    _assert_backfilled_without_restamp(_reopen_with_package(monkeypatch, path), before)

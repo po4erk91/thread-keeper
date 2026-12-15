@@ -44,14 +44,9 @@ retrieval quality or live model behavior.
 **Restore private security reporting
 ([#543](https://github.com/po4erk91/thread-keeper/issues/543)).**
 
-People reporting a vulnerability cannot use the private route documented in
-`SECURITY.md`. It points only to GitHub's reporting form, while the repository's
-private vulnerability reporting setting is disabled. A read-only repository
-settings check confirmed `enabled=false`.
-
-This needs a maintainer to enable private reporting or document another working
-private channel, then verify access from a signed-in account without maintainer
-permissions.
+The December 14 audit found that private reporting was disabled. People
+trying to use the GitHub form saw a 404. See [SECURITY.md](../SECURITY.md)
+for current reporting instructions and #543 for the follow-up.
 
 ## 2026-12-13 reviewer audit
 
@@ -144,13 +139,11 @@ instead of leaving it only against closed #263.
 
 **Existing follow-ups now visible here**
 
-- **Prepared in [PR #569](https://github.com/po4erk91/thread-keeper/pull/569):
-  release polling connections between background checks
-  ([#556](https://github.com/po4erk91/thread-keeper/issues/556)).** The open PR
-  adds explicit cleanup for Evolve and Curator polling and dispatch connections,
-  including on errors and before daemon sleep, while preserving caller-owned
-  connections. This work remains pending merge. Current main's v0.31.9 changelog
-  covers separate sync and vector fixes; it does not include this cleanup.
+- **Release polling connections between background checks
+  ([#556](https://github.com/po4erk91/thread-keeper/issues/556)).** In v0.31.11,
+  [PR #569](https://github.com/po4erk91/thread-keeper/pull/569) closes the
+  connections Evolve and Curator open for polling and dispatch, including on
+  errors and before sleep. Connections supplied by the caller stay open.
   The earlier lesson-read fix in #533 is complete in v0.31.1.
 - **Deliver memory updates to modern listeners
   ([#557](https://github.com/po4erk91/thread-keeper/issues/557)).** Modern
