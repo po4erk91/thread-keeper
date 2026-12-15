@@ -388,6 +388,32 @@ def test_the_loop_is_off_at_interval_zero_and_starts_no_child_itself(fresh_mp, m
     assert reviewer._started is False and prompts == []
 
 
+@pytest.mark.parametrize("claim_age, expected", [(None, 100), (500, 400)])
+def test_a_tick_before_the_pass_is_due_waits_only_for_the_time_left(
+    fresh_mp, monkeypatch, claim_age, expected,
+):
+    from threadkeeper import proposal_reviewer as reviewer
+
+    monkeypatch.setattr(reviewer, "PROPOSAL_REVIEW_INTERVAL_S", 900)
+    now = int(time.time())
+    monkeypatch.setattr(time, "time", lambda: now)
+    conn = fresh_mp["db"].get_db()
+    try:
+        reviewer._record_pass(conn, now - 800, "nothing_pending")
+        if claim_age is not None:
+            reviewer.daemon_state.claim_pass(
+                "proposal_review", 900, conn=conn, now=now - claim_age,
+            )
+    finally:
+        conn.close()
+
+    outcome = reviewer.run_proposal_review_pass(scheduled=True)
+
+    assert outcome == "not_due"
+    assert reviewer._wait_after_pass(outcome) == expected
+    assert reviewer._wait_after_pass("nothing_pending") == 900
+
+
 def test_a_claim_citing_a_cut_message_id_ends_up_in_the_user_model(fresh_mp, monkeypatch):
     from threadkeeper import proposal_reviewer as reviewer
     from threadkeeper.authority import record_root
