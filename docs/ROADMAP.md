@@ -1507,18 +1507,20 @@ available history format; registration alone does not imply ingest support.
 Additional adapters remain demand-led work in the item above. The old
 Claude-only premise is no longer a reason to defer portability.
 
-**Three-tier memory (former Phase 2).** Idea of promotion/eviction between
-working_set / recall / archival. In practice brief() with priority +
-core_set + FTS+semantic search cover the working case. The metric "do
-we even need tiers" was not collected — there's no data showing that
-briefs lose anything important. **Open question, not a task.** Scope for
-prototype in shadow-mode: M.
+**Additional memory tiers (former Phase 2).** Briefs, core memory, and
+search already provide working context and recall. The completed memory-quality
+harness ([#71](https://github.com/po4erk91/thread-keeper/issues/71),
+[#347](https://github.com/po4erk91/thread-keeper/issues/347)) measures retrieval,
+required abstention, context size, latency, and final-answer quality. Use
+representative labeled cases to identify a specific shortfall before selecting
+another tier. This remains a design question; no prototype is selected.
 
-**ML-extraction (former Phase 3).** `extract_recent` + accept_candidate
-ledger provides a positive/negative corpus. Could replace regex with
-sentence-transformers similarity scorer plus a classifier, bootstrap from
-the current ledger. But: review_candidates is not actively used yet,
-first need to understand — why. Possibly a UX problem, not ML. Scope: M.
+**Extraction-model choice (former Phase 3).** Candidate collection and review
+already have background loops. Both are off by default and can be enabled
+separately. The accept/reject ledger and the completed decision-quality harness
+([#72](https://github.com/po4erk91/thread-keeper/issues/72)) support evaluation.
+Use recent, representative labeled cases before deciding whether to tighten
+current heuristics or replace them with a model. No replacement model is selected.
 
 **Rule-enforcement escalation.** ✅ DONE (#228). Repeatedly re-broken
 class-level rules are tracked as `memory-insufficient`, and the learning loop
@@ -1737,9 +1739,8 @@ applier (the old "NEVER mutate concepts" punt is gone). Concepts are all
 system-generated, so `concept_manage` needs no `force` guard. Shares the
 recency/corroboration treatment proposed for the saturating lessons store (#27).
 
-**Extract_recent precision.** ✅ PARTIALLY DONE. The hypothesis was
-"too many / too noisy", and the ledger confirmed it hard: 107 decisions,
-1 accept, ~5% precision. Root cause found by reading the 106 rejects —
+**Extraction precision: historical finding and current evaluation.** An early
+audit recorded 107 decisions with one acceptance. Reading the 106 rejects found
 the dominant noise (66/107, all on the H1 user_want heuristic) was
 thread-keeper's OWN spawned-child sessions (curator/panel/research
 agents) whose system prompts re-entered the dialog and got re-extracted.
@@ -1753,13 +1754,13 @@ shared recursive lineage filter for shadow-review, extract, dialectic mining,
 dialectic-validator cleanup, and passive skill-use foreground promotion:
 native Agent/Workflow `agent-*` parent cids and descendants reached through
 `tasks.parent_cid -> tasks.spawned_cid` are excluded even when their prompt has
-no daemon spawn marker. Remaining open: even with self-noise gone, the
-surviving heuristics (H2 long_insight on assistant summaries, H3
-example_regularity on bulleted reports) still over-fire on work artifacts; a
-precision re-measurement after a few real sessions decides whether they need
-tightening or a similarity-scorer (the ML-extraction item above).
-Auto-flow-to-notes is explicitly NOT pursued — at the observed precision it
-would inject garbage. Scope of remainder: S.
+no daemon spawn marker. The historical ledger does not establish today's
+error rate. The completed decision-quality harness
+([#72](https://github.com/po4erk91/thread-keeper/issues/72)) supports a fresh
+labeled evaluation of the remaining heuristics, including H2 `long_insight`
+and H3 `example_regularity`. Any rule or model change should follow that
+evidence; it is not selected implementation work. Candidate review and the
+proposal checks remain the path to durable memory.
 
 ---
 
