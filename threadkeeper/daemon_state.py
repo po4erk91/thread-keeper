@@ -46,6 +46,7 @@ def claim_pass(
     the claim — worst case is the pre-gate behavior.
     """
     ts = int(now if now is not None else time.time())
+    owns_connection = conn is None
     try:
         if conn is None:
             from .db import get_db
@@ -80,12 +81,16 @@ def claim_pass(
             rollback_quietly(conn)
         logger.debug("daemon_state claim failed for %r", name, exc_info=True)
         return True
+    finally:
+        if owns_connection and conn is not None:
+            conn.close()
 
 
 def last_run_at(
     name: str, conn: sqlite3.Connection | None = None
 ) -> int | None:
     """Stored last-run timestamp for a loop, or None when it never ran."""
+    owns_connection = conn is None
     try:
         if conn is None:
             from .db import get_db
@@ -96,6 +101,9 @@ def last_run_at(
         ).fetchone()
     except sqlite3.Error:
         return None
+    finally:
+        if owns_connection and conn is not None:
+            conn.close()
     if row is None:
         return None
     return int(row[0])
