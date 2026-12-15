@@ -113,12 +113,14 @@ instead of leaving it only against closed #263.
 
 **Existing follow-ups now visible here**
 
-- **Completed in v0.31.9: release polling connections between background checks
-  ([#556](https://github.com/po4erk91/thread-keeper/issues/556)).** Evolve and
-  Curator release their owned polling and dispatch connections on return and
-  error, including before daemon sleep. Caller-owned connections remain open.
-  This separately completes the background polling cleanup after the lesson-read
-  fix in #533, released in v0.31.1.
+- **Prepared in [PR #569](https://github.com/po4erk91/thread-keeper/pull/569):
+  release polling connections between background checks
+  ([#556](https://github.com/po4erk91/thread-keeper/issues/556)).** The open PR
+  adds explicit cleanup for Evolve and Curator polling and dispatch connections,
+  including on errors and before daemon sleep, while preserving caller-owned
+  connections. This work remains pending merge. Current main's v0.31.9 changelog
+  covers separate sync and vector fixes; it does not include this cleanup.
+  The earlier lesson-read fix in #533 is complete in v0.31.1.
 - **Deliver memory updates to modern listeners
   ([#557](https://github.com/po4erk91/thread-keeper/issues/557)).** Modern
   `subscriptions/listen` streams depend on an event producer that currently
@@ -1918,12 +1920,13 @@ auditable recovery. `agent_status`, `mp_health`, and `mp_dashboard` distinguish
 `disabled`, `dead`, `stale`, and `ok`; a succession of `*_running`
 single-flight records does not hide a missing completed pass. Scope: M.
 
-**Daemon robustness under load.** ✅ PARTIAL (#24/#53/#105). Curator
-single-flight has landed, #53 unified the fcntl single-flight helper across the
-spawning daemon family, and #105 bounds Curator inventory prompts plus the
-Claude prompt argv path. The remaining #24 work is bounding the
-`candidate_reviewer` queue prompt payload so a full dump cannot hit `E2BIG`
-(the class already fixed for `dialectic_validator`). Scope: S.
+**Daemon robustness under load.** ✅ DONE (#24/#53/#105). Large backlogs no
+longer become one oversized review request. Curator uses bounded batches and
+shared dispatch protection; #53 unified that protection across spawning daemons.
+The candidate reviewer takes at most `CANDIDATE_REVIEW_BATCH_SIZE` oldest
+candidates per pass and leaves the rest queued (#24). Large Claude prompts use
+stdin instead of a command-line argument (#105). The earlier candidate-review
+follow-up is implemented and needs no new issue.
 
 **Spawn cost accounting.** ✅ DONE (#25, extends #6). The spawn budget now
 tracks more than child RSS: `_spawn_wrap.py` parses JSON or human-readable CLI
