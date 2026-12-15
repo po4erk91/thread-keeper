@@ -7,6 +7,16 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.31.10 — 2026-12-15
+
+### Fixed
+
+- Start sessions faster on large histories. The brief looks up events for
+  each quoted thread and checks only recent messages for active conversations.
+  The first launch builds a new index on existing databases.
+- Keep proposal reviews on schedule after a restart or an early wake-up.
+  The reviewer waits only for the time left until the next review is due.
+
 ## v0.31.9 — 2026-12-14
 
 ### Fixed

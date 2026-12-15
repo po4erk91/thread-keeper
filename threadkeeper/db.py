@@ -995,6 +995,7 @@ CREATE INDEX IF NOT EXISTS idx_threads_state  ON threads(state);
 CREATE INDEX IF NOT EXISTS idx_threads_touch  ON threads(last_touched_at DESC);
 CREATE INDEX IF NOT EXISTS idx_events_created ON events(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_events_session ON events(session_id);
+CREATE INDEX IF NOT EXISTS idx_events_target_created_kind ON events(target, created_at, kind);
 CREATE INDEX IF NOT EXISTS idx_presence_hb    ON presence(heartbeat_at DESC);
 CREATE INDEX IF NOT EXISTS idx_dialog_session ON dialog_messages(session_id);
 CREATE INDEX IF NOT EXISTS idx_dialog_created ON dialog_messages(created_at DESC);
