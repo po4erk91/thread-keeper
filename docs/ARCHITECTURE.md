@@ -2917,10 +2917,14 @@ the other two for the read/act split they fit naturally:
   `lastModified`, and its rendered byte size. Hosts that send
   `resources/subscribe` are tracked per connection and URI, not per request
   proxy. Repeated subscriptions are idempotent; unsubscribe removes only that
-  connection and URI, and connection teardown releases its subscriptions and
-  stops the poller when none remain. A short poller reads only committed
-  rows from the durable event log, coalesces a burst, and emits an update with
-  the URI plus freshness metadata only. The narrow invalidation map is: thread
+  connection and URI, and connection teardown releases its subscriptions. Modern
+  `subscriptions/listen` streams independently register memory-resource demand;
+  cancellation or disconnect releases it. A shared poller runs only while either
+  kind of demand exists. It reads committed rows from the durable event log,
+  coalesces a burst, and publishes changed URIs to the SDK bus for per-stream
+  filtering. Legacy updates include URI and freshness metadata; modern updates
+  include URI and the stream identifier. Neither carries resource contents.
+  The narrow invalidation map is: thread
   mutations → brief/context/dashboard; signals → brief/dashboard; task lifecycle
   → brief/dashboard/agent-status; user-model claim, evidence, supersession and
   tier changes → brief/dashboard/agent-status; observation maintenance and

@@ -61,13 +61,15 @@ class StdioMcp:
         for line in self.process.stdout:
             self.responses.put(json.loads(line))
 
-    def request(self, request_id: int, method: str, params: dict) -> dict:
+    def send(self, request_id: int, method: str, params: dict) -> None:
         assert self.process.stdin is not None
         self.process.stdin.write(
-            json.dumps({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
-            + "\n"
+            json.dumps({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}) + "\n"
         )
         self.process.stdin.flush()
+
+    def request(self, request_id: int, method: str, params: dict) -> dict:
+        self.send(request_id, method, params)
         while True:
             response = self.responses.get(timeout=10)
             if response.get("id") == request_id:
@@ -199,6 +201,86 @@ def test_numeric_and_string_request_ids_are_distinct(stdio_mcp):
         assert "result" in result, result
     with sqlite3.connect(db_path) as conn:
         assert conn.execute("SELECT COUNT(*) FROM threads").fetchone()[0] == 2
+
+
+def test_modern_listen_receives_committed_updates_and_filters_streams(stdio_mcp):
+    client, db_path = stdio_mcp
+    meta = _modern_meta("listen-wire")
+    subscription_key = "io.modelcontextprotocol/subscriptionId"
+
+    def listen(request_id, uri):
+        client.send(request_id, "subscriptions/listen", {
+            "notifications": {"resourceSubscriptions": [uri]}, "_meta": meta,
+        })
+        ack = client.responses.get(timeout=10)
+        assert ack["method"] == "notifications/subscriptions/acknowledged"
+        assert ack["params"]["_meta"][subscription_key] == request_id
+        assert ack["params"]["notifications"]["resourceSubscriptions"] == [uri]
+
+    def update(request_id, uri):
+        event = client.responses.get(timeout=10)
+        assert event["method"] == "notifications/resources/updated"
+        assert event["params"] == {"uri": uri, "_meta": {subscription_key: request_id}}
+
+    def quiet():
+        with pytest.raises(queue.Empty):
+            client.responses.get(timeout=0.65)
+
+    listen(20, "memory://brief")
+    listen(21, "memory://agent-status")
+    client.send(10, "tools/call", {
+        "name": "open_thread", "arguments": {"question": "same connection"}, "_meta": meta,
+    })
+    response = client.responses.get(timeout=10)
+    event = client.responses.get(timeout=10)
+    messages = [response, event]
+    result = next(message for message in messages if message.get("id") == 10)
+    notification = next(message for message in messages if message.get("method") == "notifications/resources/updated")
+    assert not result["result"]["isError"]
+    assert notification["params"] == {"uri": "memory://brief", "_meta": {subscription_key: 20}}
+    quiet()
+    # A separate server process writes to the same durable event log.
+    writer = StdioMcp(db_path)
+    try:
+        result = writer.request(1, "tools/call", {
+            "name": "open_thread", "arguments": {"question": "background update"},
+            "_meta": _modern_meta("independent-writer"),
+        })
+        assert not result["result"]["isError"]
+        update(20, "memory://brief")
+        quiet()  # thread events do not change agent-status
+
+        with sqlite3.connect(db_path) as conn:
+            conn.execute(
+                "INSERT INTO events(session_id, kind, created_at) VALUES (?, ?, ?)",
+                ("test", "open_thread", int(time.time())),
+            )
+            conn.rollback()
+            conn.execute(
+                "INSERT INTO events(session_id, kind, created_at) VALUES (?, ?, ?)",
+                ("test", "unrelated_event", int(time.time())),
+            )
+        quiet()
+        failed = writer.request(2, "tools/call", {
+            "name": "note", "arguments": {"thread_id": "missing", "content": "fail"},
+            "_meta": _modern_meta("independent-writer"),
+        })
+        assert "ERR thread_not_found=missing" in failed["result"]["content"][0]["text"]
+        quiet()
+
+        client.notify("notifications/cancelled", {"requestId": 20, "reason": "done"})
+        time.sleep(0.3)
+        # Reconnect a new stream and ensure the old one no longer receives updates.
+        listen(22, "memory://brief")
+        result = writer.request(3, "tools/call", {
+            "name": "open_thread", "arguments": {"question": "after reconnect"},
+            "_meta": _modern_meta("independent-writer"),
+        })
+        assert not result["result"]["isError"]
+        update(22, "memory://brief")
+        quiet()
+    finally:
+        writer.close()
 
 
 def _context(meta: dict) -> ServerRequestContext:

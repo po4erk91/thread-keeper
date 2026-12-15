@@ -504,6 +504,53 @@ def test_subscription_requests_use_connection_identity_and_cleanup(fresh_mp, mon
     asyncio.run(exercise())
 
 
+def test_modern_and_legacy_demand_share_poller_and_cleanup(fresh_mp, monkeypatch):
+    from mcp import types
+    from threadkeeper.tools import resources
+
+    monkeypatch.setattr(resources, "_SUBSCRIPTION_POLL_SECONDS", 60)
+
+    class ModernSession:
+        def __init__(self):
+            self.notifications = asyncio.Queue()
+
+        async def send_notification(self, notification, **kwargs):
+            await self.notifications.put(notification)
+
+    async def exercise():
+        legacy = _RecordingSession()
+        modern = ModernSession()
+        context = SimpleNamespace(request_id=1, session=modern)
+        params = types.SubscriptionsListenRequestParams(
+            notifications=types.SubscriptionFilter(resource_subscriptions=["memory://brief"])
+        )
+        await resources._subscriptions.subscribe("memory://context", legacy)
+        poller = resources._subscriptions._poller
+        stream = asyncio.create_task(resources._listen_for_memory_updates(context, params))
+        await modern.notifications.get()  # acknowledgement
+        assert resources._subscriptions._modern_listeners == 1
+        assert resources._subscriptions._poller is poller
+
+        _tool(fresh_mp, "open_thread")(question="mixed subscription demand")
+        await resources._subscriptions.poll_once()
+        event = await asyncio.wait_for(modern.notifications.get(), timeout=1)
+        assert event.params.uri == "memory://brief"
+        assert len(legacy.notifications) == 1
+        assert str(_notification_payload(legacy.notifications[0])["uri"]) == "memory://context"
+
+        await resources._subscriptions.unsubscribe("memory://context", legacy)
+        assert resources._subscriptions._poller is poller
+        stream.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await stream
+        await asyncio.sleep(0)
+        assert resources._subscriptions._modern_listeners == 0
+        assert resources._subscriptions._poller is None
+        assert poller.done()
+
+    asyncio.run(exercise())
+
+
 # ──────────────────────────────────────────────────────────────────────
 # Prompts: listing + render
 # ──────────────────────────────────────────────────────────────────────
