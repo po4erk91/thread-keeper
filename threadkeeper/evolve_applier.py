@@ -63,7 +63,7 @@ auto-reset.
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 import errno
 import json
@@ -1657,51 +1657,56 @@ def _refresh_managed_repo(dest: Path) -> str:
             return source_err
         if not _is_git_repo(dest):
             return "ERR evolve_repo_refresh_missing_checkout"
+        conn = None
         try:
-            conn = get_db()
-            running = _running_git_writer_children(conn)
-        except Exception as e:  # noqa: BLE001 — fail closed before a reset.
-            return f"ERR evolve_repo_refresh_running_check_failed={_short(str(e))}"
-        if running:
-            return f"ERR evolve_repo_refresh_in_use n={len(running)}"
-        recovery, quarantine_err = _quarantine_managed_untracked(dest)
-        if quarantine_err:
-            return f"ERR evolve_repo_refresh_{quarantine_err}"
-        if recovery:
-            _record_git_safety_event(conn, "managed_repo_refresh", recovery)
-        dirty, status_err = _tracked_worktree_status(dest)
-        if status_err:
-            return f"ERR evolve_repo_refresh_status_failed={_short(status_err)}"
-        if dirty:
-            recovered, recovery = _recover_dirty_managed_checkout(dest)
-            if not recovered:
-                suffix = f" reason={_short(recovery)}" if recovery else ""
-                return f"ERR evolve_repo_refresh_blocked_dirty{suffix}"
-            _record_git_safety_event(conn, "managed_repo_refresh", recovery)
+            try:
+                conn = get_db()
+                running = _running_git_writer_children(conn)
+            except Exception as e:  # noqa: BLE001 — fail closed before a reset.
+                return f"ERR evolve_repo_refresh_running_check_failed={_short(str(e))}"
+            if running:
+                return f"ERR evolve_repo_refresh_in_use n={len(running)}"
+            recovery, quarantine_err = _quarantine_managed_untracked(dest)
+            if quarantine_err:
+                return f"ERR evolve_repo_refresh_{quarantine_err}"
+            if recovery:
+                _record_git_safety_event(conn, "managed_repo_refresh", recovery)
             dirty, status_err = _tracked_worktree_status(dest)
             if status_err:
-                return (
-                    "ERR evolve_repo_refresh_status_failed_after_recovery="
-                    f"{_short(status_err)}"
-                )
+                return f"ERR evolve_repo_refresh_status_failed={_short(status_err)}"
             if dirty:
-                return "ERR evolve_repo_refresh_recovery_left_dirty"
-        branch = _base_branch_name()
-        fetch_err = _run(["git", "fetch", "origin", branch], 60, cwd=dest)
-        if fetch_err:
-            return f"ERR evolve_repo_refresh_fetch_failed={_short(fetch_err)}"
-        commit, _pin_err = _expected_managed_commit()
-        checkout_err = _run(
-            ["git", "checkout", "--detach", "--force", commit], 30, cwd=dest
-        )
-        if checkout_err:
-            return (
-                "ERR evolve_repo_refresh_pin_checkout_failed="
-                f"{_short(checkout_err)}"
+                recovered, recovery = _recover_dirty_managed_checkout(dest)
+                if not recovered:
+                    suffix = f" reason={_short(recovery)}" if recovery else ""
+                    return f"ERR evolve_repo_refresh_blocked_dirty{suffix}"
+                _record_git_safety_event(conn, "managed_repo_refresh", recovery)
+                dirty, status_err = _tracked_worktree_status(dest)
+                if status_err:
+                    return (
+                        "ERR evolve_repo_refresh_status_failed_after_recovery="
+                        f"{_short(status_err)}"
+                    )
+                if dirty:
+                    return "ERR evolve_repo_refresh_recovery_left_dirty"
+            branch = _base_branch_name()
+            fetch_err = _run(["git", "fetch", "origin", branch], 60, cwd=dest)
+            if fetch_err:
+                return f"ERR evolve_repo_refresh_fetch_failed={_short(fetch_err)}"
+            commit, _pin_err = _expected_managed_commit()
+            checkout_err = _run(
+                ["git", "checkout", "--detach", "--force", commit], 30, cwd=dest
             )
-        pin_err = _verify_managed_repo_ref(dest)
-        if pin_err:
-            return pin_err
+            if checkout_err:
+                return (
+                    "ERR evolve_repo_refresh_pin_checkout_failed="
+                    f"{_short(checkout_err)}"
+                )
+            pin_err = _verify_managed_repo_ref(dest)
+            if pin_err:
+                return pin_err
+        finally:
+            if conn is not None:
+                conn.close()
     return ""
 
 
@@ -2393,14 +2398,14 @@ def _record_claim_host_identity(
         f"comment={comment_url or '?'}"
     )[:300]
     try:
-        conn = get_db()
-        conn.execute(
-            "INSERT INTO events (session_id, kind, target, summary, created_at) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (identity._session_id or "", ROADMAP_ISSUE_CLAIM_HOST_KIND,
-             str(int(issue_number)), summary, int(time.time())),
-        )
-        conn.commit()
+        with closing(get_db()) as conn:
+            conn.execute(
+                "INSERT INTO events (session_id, kind, target, summary, created_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (identity._session_id or "", ROADMAP_ISSUE_CLAIM_HOST_KIND,
+                 str(int(issue_number)), summary, int(time.time())),
+            )
+            conn.commit()
     except (sqlite3.OperationalError, sqlite3.ProgrammingError,
             ValueError, TypeError):
         pass
@@ -2938,21 +2943,21 @@ def _applier_pr_queue(
     owner, err = _gh_viewer_login(repo_root)
     if err:
         return [], err
-    conn = get_db()
-    queue = []
-    for pr in prs:
-        action = _pr_landing_action(pr, owner)
-        if not action:
-            continue
-        reason = _pr_ownership_wait_reason(pr)
-        if not reason:
-            reason = _pr_handoff_wait_reason(conn, pr)
-        if reason:
-            action = "wait"
-        pr = {**pr, "automationOwnershipWaitReason": reason}
-        queue.append((action, pr))
-    queue.sort(key=lambda item: int(item[1].get("number") or 0))
-    return queue, ""
+    with closing(get_db()) as conn:
+        queue = []
+        for pr in prs:
+            action = _pr_landing_action(pr, owner)
+            if not action:
+                continue
+            reason = _pr_ownership_wait_reason(pr)
+            if not reason:
+                reason = _pr_handoff_wait_reason(conn, pr)
+            if reason:
+                action = "wait"
+            pr = {**pr, "automationOwnershipWaitReason": reason}
+            queue.append((action, pr))
+        queue.sort(key=lambda item: int(item[1].get("number") or 0))
+        return queue, ""
 
 
 def _conflicted_applier_prs(
@@ -3355,17 +3360,17 @@ def run_evolve_landing_pass() -> str:
     repo_root = _repo_root()
     if not _is_git_repo(repo_root):
         return "repo_unavailable"
-    conn = get_db()
-    running = _running_git_writer_children(conn)
-    if running:
-        return f"git_writer_running n={len(running)}"
-    queue, err = _applier_pr_queue(repo_root)
-    if err:
-        return f"pr_fetch_error: {err}"
-    landed = _land_applier_prs(conn, queue, repo_root)
-    if _apply_pass_needed_now(conn, queue, _merged_pr_numbers(landed)):
-        return run_evolve_apply_pass(force=True)
-    return landed or "no_landing_work"
+    with closing(get_db()) as conn:
+        running = _running_git_writer_children(conn)
+        if running:
+            return f"git_writer_running n={len(running)}"
+        queue, err = _applier_pr_queue(repo_root)
+        if err:
+            return f"pr_fetch_error: {err}"
+        landed = _land_applier_prs(conn, queue, repo_root)
+        if _apply_pass_needed_now(conn, queue, _merged_pr_numbers(landed)):
+            return run_evolve_apply_pass(force=True)
+        return landed or "no_landing_work"
 
 
 def _resolve_claim_race(
@@ -4187,46 +4192,46 @@ def apply_conflicted_pr(
         if not locked:
             return "applier_running n=1 (single-flight lock)"
 
-        conn = get_db()
-        repo_root, repo_err = _ensure_repo_ready()
-        if repo_err:
-            return repo_err
+        with closing(get_db()) as conn:
+            repo_root, repo_err = _ensure_repo_ready()
+            if repo_err:
+                return repo_err
 
-        exact = bool(pr_number)
-        if exact:
-            prs, err = _fetch_open_prs(repo_root)
-            if err:
-                return f"ERR conflicted_pr_fetch_failed: {err}"
-            pr = next(
-                (p for p in prs if int(p.get("number") or 0) == int(pr_number)),
-                None,
+            exact = bool(pr_number)
+            if exact:
+                prs, err = _fetch_open_prs(repo_root)
+                if err:
+                    return f"ERR conflicted_pr_fetch_failed: {err}"
+                pr = next(
+                    (p for p in prs if int(p.get("number") or 0) == int(pr_number)),
+                    None,
+                )
+                if pr is None:
+                    return f"ERR conflicted_pr_not_open={int(pr_number)}"
+                if not _pr_is_applier_owned(pr):
+                    return f"ERR conflicted_pr_not_applier_owned={int(pr_number)}"
+                if not _pr_has_merge_conflicts(pr):
+                    return f"ERR conflicted_pr_not_conflicted={int(pr_number)}"
+                candidates = [pr]
+            elif queued_prs is not None:
+                candidates = list(queued_prs)
+                if not candidates:
+                    return "no_conflicted_pr"
+            else:
+                candidates, err = _conflicted_applier_prs(repo_root)
+                if err:
+                    return f"ERR conflicted_pr_fetch_failed: {err}"
+                if not candidates:
+                    return "no_conflicted_pr"
+
+            running = _running_applier_children(conn)
+            if running:
+                return f"applier_running n={len(running)} (single-flight)"
+
+            started, status = _start_pr_conflict_repair_child(
+                candidates[0], repo_root
             )
-            if pr is None:
-                return f"ERR conflicted_pr_not_open={int(pr_number)}"
-            if not _pr_is_applier_owned(pr):
-                return f"ERR conflicted_pr_not_applier_owned={int(pr_number)}"
-            if not _pr_has_merge_conflicts(pr):
-                return f"ERR conflicted_pr_not_conflicted={int(pr_number)}"
-            candidates = [pr]
-        elif queued_prs is not None:
-            candidates = list(queued_prs)
-            if not candidates:
-                return "no_conflicted_pr"
-        else:
-            candidates, err = _conflicted_applier_prs(repo_root)
-            if err:
-                return f"ERR conflicted_pr_fetch_failed: {err}"
-            if not candidates:
-                return "no_conflicted_pr"
-
-        running = _running_applier_children(conn)
-        if running:
-            return f"applier_running n={len(running)} (single-flight)"
-
-        started, status = _start_pr_conflict_repair_child(
-            candidates[0], repo_root
-        )
-        return status
+            return status
 
 
 def apply_failing_pr(pr: dict) -> str:
@@ -4236,15 +4241,15 @@ def apply_failing_pr(pr: dict) -> str:
     with _apply_spawn_lock() as locked:
         if not locked:
             return "applier_running n=1 (single-flight lock)"
-        conn = get_db()
-        repo_root, repo_err = _ensure_repo_ready()
-        if repo_err:
-            return repo_err
-        running = _running_applier_children(conn)
-        if running:
-            return f"applier_running n={len(running)} (single-flight)"
-        _started, status = _start_pr_check_repair_child(pr, repo_root)
-        return status
+        with closing(get_db()) as conn:
+            repo_root, repo_err = _ensure_repo_ready()
+            if repo_err:
+                return repo_err
+            running = _running_applier_children(conn)
+            if running:
+                return f"applier_running n={len(running)} (single-flight)"
+            _started, status = _start_pr_check_repair_child(pr, repo_root)
+            return status
 
 
 def _start_roadmap_issue_child(
@@ -4373,86 +4378,86 @@ def apply_roadmap_issue(
         if not locked:
             return "applier_running n=1 (single-flight lock)"
 
-        conn = get_db()
-        repo_root, repo_err = _ensure_repo_ready()
-        if repo_err:
-            return repo_err
-        running = _running_applier_children(conn)
-        if running:
-            return f"applier_running n={len(running)} (single-flight)"
-        exact = bool(issue_number)
-        # Queue mode honours the backoff/dead-letter gate and flags poison
-        # issues; exact mode is a deliberate human override that ignores it.
-        # Label-denylisted issues are skipped in both modes; exact mode reports
-        # that skip explicitly instead of switching tasks. A daemon pass can
-        # provide its single already-fetched snapshot, avoiding a second full
-        # GitHub issue sweep before dispatch.
-        diagnostics: dict[str, list[int]] = {}
-        if queued_issues is None:
-            issues, err, label_skipped = _open_roadmap_issue_candidates(
-                conn, repo_root,
-                enforce_author_trust=not exact,
-                enforce_approval=not exact,
-                diagnostics=diagnostics,
-                skip_backoff=not exact,
-                flag_dead_letter=not exact,
-            )
-            if err:
-                return f"ERR roadmap_issue_fetch_failed: {err}"
-        else:
-            issues = list(queued_issues)
-            label_skipped = list(queued_label_skipped or [])
-        if exact:
-            if _roadmap_issue_applied(conn, int(issue_number)):
-                return f"ERR roadmap_issue_already_applied={int(issue_number)}"
-            issue = next(
-                (i for i in issues if int(i.get("number") or 0) == int(issue_number)),
-                None,
-            )
-            if issue is None:
-                skipped = [
-                    (num, label) for num, label in label_skipped
-                    if num == int(issue_number)
-                ]
-                if skipped:
-                    _record_roadmap_issue_skipped(conn, skipped)
-                    return (
-                        f"ERR roadmap_issue_skipped={int(issue_number)}: "
-                        f"skipped: label {skipped[0][1]}"
-                    )
-                return f"ERR roadmap_issue_not_open={int(issue_number)}"
-            candidates = [issue]
-        else:
-            if not issues:
-                if label_skipped:
-                    _record_roadmap_issue_skipped(conn, label_skipped)
-                    return ("no_roadmap_issue " + _format_label_skip(label_skipped)
-                            + _format_approval_diagnostics(diagnostics))
-                return "no_roadmap_issue" + _format_approval_diagnostics(diagnostics)
-            candidates = issues
+        with closing(get_db()) as conn:
+            repo_root, repo_err = _ensure_repo_ready()
+            if repo_err:
+                return repo_err
+            running = _running_applier_children(conn)
+            if running:
+                return f"applier_running n={len(running)} (single-flight)"
+            exact = bool(issue_number)
+            # Queue mode honours the backoff/dead-letter gate and flags poison
+            # issues; exact mode is a deliberate human override that ignores it.
+            # Label-denylisted issues are skipped in both modes; exact mode reports
+            # that skip explicitly instead of switching tasks. A daemon pass can
+            # provide its single already-fetched snapshot, avoiding a second full
+            # GitHub issue sweep before dispatch.
+            diagnostics: dict[str, list[int]] = {}
+            if queued_issues is None:
+                issues, err, label_skipped = _open_roadmap_issue_candidates(
+                    conn, repo_root,
+                    enforce_author_trust=not exact,
+                    enforce_approval=not exact,
+                    diagnostics=diagnostics,
+                    skip_backoff=not exact,
+                    flag_dead_letter=not exact,
+                )
+                if err:
+                    return f"ERR roadmap_issue_fetch_failed: {err}"
+            else:
+                issues = list(queued_issues)
+                label_skipped = list(queued_label_skipped or [])
+            if exact:
+                if _roadmap_issue_applied(conn, int(issue_number)):
+                    return f"ERR roadmap_issue_already_applied={int(issue_number)}"
+                issue = next(
+                    (i for i in issues if int(i.get("number") or 0) == int(issue_number)),
+                    None,
+                )
+                if issue is None:
+                    skipped = [
+                        (num, label) for num, label in label_skipped
+                        if num == int(issue_number)
+                    ]
+                    if skipped:
+                        _record_roadmap_issue_skipped(conn, skipped)
+                        return (
+                            f"ERR roadmap_issue_skipped={int(issue_number)}: "
+                            f"skipped: label {skipped[0][1]}"
+                        )
+                    return f"ERR roadmap_issue_not_open={int(issue_number)}"
+                candidates = [issue]
+            else:
+                if not issues:
+                    if label_skipped:
+                        _record_roadmap_issue_skipped(conn, label_skipped)
+                        return ("no_roadmap_issue " + _format_label_skip(label_skipped)
+                                + _format_approval_diagnostics(diagnostics))
+                    return "no_roadmap_issue" + _format_approval_diagnostics(diagnostics)
+                candidates = issues
 
-        guard = _git_worktree_precondition(conn, repo_root, "roadmap_issue")
-        if guard:
-            return guard
-        if label_skipped:
-            _record_roadmap_issue_skipped(conn, label_skipped)
+            guard = _git_worktree_precondition(conn, repo_root, "roadmap_issue")
+            if guard:
+                return guard
+            if label_skipped:
+                _record_roadmap_issue_skipped(conn, label_skipped)
 
-        failures: list[str] = []
-        for issue in candidates:
-            started, status = _start_roadmap_issue_child(
-                conn, issue, repo_root
-            )
-            if started:
-                if failures:
-                    return f"{status} after_skipping={len(failures)}"
-                if label_skipped:
-                    return f"{status} skipped_labels={len(label_skipped)}"
-                return status
-            failures.append(status)
-            if exact or not _roadmap_dispatch_can_try_next(status):
-                return status
+            failures: list[str] = []
+            for issue in candidates:
+                started, status = _start_roadmap_issue_child(
+                    conn, issue, repo_root
+                )
+                if started:
+                    if failures:
+                        return f"{status} after_skipping={len(failures)}"
+                    if label_skipped:
+                        return f"{status} skipped_labels={len(label_skipped)}"
+                    return status
+                failures.append(status)
+                if exact or not _roadmap_dispatch_can_try_next(status):
+                    return status
 
-        return "no_roadmap_issue_startable " + " | ".join(failures)[:240]
+            return "no_roadmap_issue_startable " + " | ".join(failures)[:240]
 
 
 def apply_curator_report(report_path: str = "") -> str:
@@ -4466,88 +4471,88 @@ def apply_curator_report(report_path: str = "") -> str:
         if not locked:
             return "applier_running n=1 (single-flight lock)"
 
-        conn = get_db()
-        if report_path.strip():
-            path = _resolve_curator_report_path(report_path)
-            if path is None:
-                return "ERR invalid_report_path"
-            if not path.exists():
-                return f"ERR report_not_found={path}"
-            if not _is_complete_curator_report(path):
-                return f"ERR report_incomplete={path.name}"
+        with closing(get_db()) as conn:
+            if report_path.strip():
+                path = _resolve_curator_report_path(report_path)
+                if path is None:
+                    return "ERR invalid_report_path"
+                if not path.exists():
+                    return f"ERR report_not_found={path}"
+                if not _is_complete_curator_report(path):
+                    return f"ERR report_incomplete={path.name}"
+                report_text = _read_curator_report(path)
+                if not _curator_report_provenanced(conn, path, report_text):
+                    return f"ERR report_unprovenanced={path.name}"
+                if _curator_report_applied(conn, path):
+                    return f"ERR report_already_applied={path.name}"
+                manifest_eligible = _manifest_report_is_eligible(conn, path)
+                if manifest_eligible is False:
+                    return f"ERR report_pass_incomplete={path.name}"
+            else:
+                pending = _pending_curator_reports(conn)
+                if not pending:
+                    return "no_curator_report"
+                path = pending[0]
+
+            running = _running_applier_children(conn)
+            if running:
+                return f"applier_running n={len(running)} (single-flight)"
+
             report_text = _read_curator_report(path)
+            if not report_text:
+                return f"ERR report_empty={path.name}"
             if not _curator_report_provenanced(conn, path, report_text):
                 return f"ERR report_unprovenanced={path.name}"
-            if _curator_report_applied(conn, path):
-                return f"ERR report_already_applied={path.name}"
-            manifest_eligible = _manifest_report_is_eligible(conn, path)
-            if manifest_eligible is False:
-                return f"ERR report_pass_incomplete={path.name}"
-        else:
-            pending = _pending_curator_reports(conn)
-            if not pending:
-                return "no_curator_report"
-            path = pending[0]
+            # Curator apply is memory-only — no git tree required. Use the resolved
+            # repo root when it exists, else fall back to the DB dir so the child's
+            # cwd is always valid even before a managed checkout is cloned.
+            repo_root = _repo_root()
+            if not repo_root.exists():
+                repo_root = DB_PATH.parent
+            prompt = build_curator_report_apply_prompt(path, report_text,
+                                                       repo_root)
 
-        running = _running_applier_children(conn)
-        if running:
-            return f"applier_running n={len(running)} (single-flight)"
-
-        report_text = _read_curator_report(path)
-        if not report_text:
-            return f"ERR report_empty={path.name}"
-        if not _curator_report_provenanced(conn, path, report_text):
-            return f"ERR report_unprovenanced={path.name}"
-        # Curator apply is memory-only — no git tree required. Use the resolved
-        # repo root when it exists, else fall back to the DB dir so the child's
-        # cwd is always valid even before a managed checkout is cloned.
-        repo_root = _repo_root()
-        if not repo_root.exists():
-            repo_root = DB_PATH.parent
-        prompt = build_curator_report_apply_prompt(path, report_text,
-                                                   repo_root)
-
-        from .spawn_result import parse_spawn_result
-        from .tools.spawn import _spawn_evolve_applier_maintenance  # late import — avoids import cycle
-        try:
-            result = _spawn_evolve_applier_maintenance(
-                prompt=prompt,
-                cwd=str(repo_root),
-                visible=False,
-                capture_output=True,
-                append_system=(
-                    "Curator-report apply is a pre-authorized Evolve applier "
-                    "maintenance task. Do not open a thread or call "
-                    "brief/context/note/session_end/search tools; use only "
-                    "the explicit report cross-check and mutation tools named "
-                    "in the user prompt."
-                ),
-                slim=True,
-                required_tools=(
-                    "lesson_list", "lesson_get", "lesson_patch", "skill_list",
-                    "skill_manage", "list_concepts", "expand_concept",
-                    "concept_manage", "evolve_mark_curator_report_applied", "broadcast",
-                ),
-                extra_allowed_tools=(
-                    "Read,"
-                    "mcp__thread-keeper__lesson_list,"
-                    "mcp__thread-keeper__lesson_get,"
-                    "mcp__thread-keeper__lesson_patch,"
-                    "mcp__thread-keeper__skill_list,"
-                    "mcp__thread-keeper__skill_manage,"
-                    "mcp__thread-keeper__list_concepts,"
-                    "mcp__thread-keeper__expand_concept,"
-                    "mcp__thread-keeper__concept_manage,"
-                    "mcp__thread-keeper__evolve_mark_curator_report_applied,"
-                    "mcp__thread-keeper__broadcast"
-                ),
-            )
-        except Exception as e:  # noqa: BLE001 — never crash the daemon/tool
-            return f"spawn_error: {e}"
-        spawn_result = parse_spawn_result(result)
-        if not spawn_result.ok:
-            return f"spawn_error: {spawn_result.reason}"
-        return f"spawned curator_report={path.name} {spawn_result.text[:140]}"
+            from .spawn_result import parse_spawn_result
+            from .tools.spawn import _spawn_evolve_applier_maintenance  # late import — avoids import cycle
+            try:
+                result = _spawn_evolve_applier_maintenance(
+                    prompt=prompt,
+                    cwd=str(repo_root),
+                    visible=False,
+                    capture_output=True,
+                    append_system=(
+                        "Curator-report apply is a pre-authorized Evolve applier "
+                        "maintenance task. Do not open a thread or call "
+                        "brief/context/note/session_end/search tools; use only "
+                        "the explicit report cross-check and mutation tools named "
+                        "in the user prompt."
+                    ),
+                    slim=True,
+                    required_tools=(
+                        "lesson_list", "lesson_get", "lesson_patch", "skill_list",
+                        "skill_manage", "list_concepts", "expand_concept",
+                        "concept_manage", "evolve_mark_curator_report_applied", "broadcast",
+                    ),
+                    extra_allowed_tools=(
+                        "Read,"
+                        "mcp__thread-keeper__lesson_list,"
+                        "mcp__thread-keeper__lesson_get,"
+                        "mcp__thread-keeper__lesson_patch,"
+                        "mcp__thread-keeper__skill_list,"
+                        "mcp__thread-keeper__skill_manage,"
+                        "mcp__thread-keeper__list_concepts,"
+                        "mcp__thread-keeper__expand_concept,"
+                        "mcp__thread-keeper__concept_manage,"
+                        "mcp__thread-keeper__evolve_mark_curator_report_applied,"
+                        "mcp__thread-keeper__broadcast"
+                    ),
+                )
+            except Exception as e:  # noqa: BLE001 — never crash the daemon/tool
+                return f"spawn_error: {e}"
+            spawn_result = parse_spawn_result(result)
+            if not spawn_result.ok:
+                return f"spawn_error: {spawn_result.reason}"
+            return f"spawned curator_report={path.name} {spawn_result.text[:140]}"
 
 
 def apply_evolve(evolve_id: int) -> str:
@@ -4567,57 +4572,57 @@ def apply_evolve(evolve_id: int) -> str:
         if not locked:
             return "applier_running n=1 (single-flight lock)"
 
-        conn = get_db()
-        repo_root, repo_err = _ensure_repo_ready()
-        if repo_err:
-            return repo_err
-        if not _row_exists(conn, evolve_id):
-            return f"ERR evolve_not_found={evolve_id}"
-        row = _get_promoted_unapplied(conn, evolve_id)
-        if not row:
-            cur = conn.execute(
-                "SELECT applied, COALESCE(status,'pending') AS st FROM evolve "
-                "WHERE id=?", (int(evolve_id),),
-            ).fetchone()
-            return (
-                f"ERR not_actionable={evolve_id} applied={cur['applied']} "
-                f"status={cur['st']} (need promoted + applied=0)"
+        with closing(get_db()) as conn:
+            repo_root, repo_err = _ensure_repo_ready()
+            if repo_err:
+                return repo_err
+            if not _row_exists(conn, evolve_id):
+                return f"ERR evolve_not_found={evolve_id}"
+            row = _get_promoted_unapplied(conn, evolve_id)
+            if not row:
+                cur = conn.execute(
+                    "SELECT applied, COALESCE(status,'pending') AS st FROM evolve "
+                    "WHERE id=?", (int(evolve_id),),
+                ).fetchone()
+                return (
+                    f"ERR not_actionable={evolve_id} applied={cur['applied']} "
+                    f"status={cur['st']} (need promoted + applied=0)"
+                )
+
+            running = _running_applier_children(conn)
+            if running:
+                return f"applier_running n={len(running)} (single-flight)"
+            guard = _git_worktree_precondition(conn, repo_root, "legacy_evolve")
+            if guard:
+                return guard
+
+            prompt = build_apply_prompt(
+                row["id"], row["suggestion"], row["rationale"], repo_root
             )
 
-        running = _running_applier_children(conn)
-        if running:
-            return f"applier_running n={len(running)} (single-flight)"
-        guard = _git_worktree_precondition(conn, repo_root, "legacy_evolve")
-        if guard:
-            return guard
-
-        prompt = build_apply_prompt(
-            row["id"], row["suggestion"], row["rationale"], repo_root
-        )
-
-        from .spawn_result import parse_spawn_result
-        from .tools.spawn import _spawn_evolve_applier  # late import — avoids import cycle
-        try:
-            result = _spawn_evolve_applier(
-                prompt=prompt,
-                cwd=str(repo_root),
-                visible=False,
-                capture_output=True,
-                slim=True,
-                required_tools=("evolve_mark_applied", "evolve_review", "broadcast"),
-                extra_allowed_tools=(
-                    "Bash,Edit,Write,Read,Glob,Grep,"
-                    "mcp__thread-keeper__evolve_mark_applied,"
-                    "mcp__thread-keeper__evolve_review,"
-                    "mcp__thread-keeper__broadcast"
-                ),
-            )
-        except Exception as e:  # noqa: BLE001 — never crash the daemon/tool
-            return f"spawn_error: {e}"
-        spawn_result = parse_spawn_result(result)
-        if not spawn_result.ok:
-            return f"spawn_error: {spawn_result.reason}"
-        return f"spawned evolve_id={evolve_id} {spawn_result.text[:140]}"
+            from .spawn_result import parse_spawn_result
+            from .tools.spawn import _spawn_evolve_applier  # late import — avoids import cycle
+            try:
+                result = _spawn_evolve_applier(
+                    prompt=prompt,
+                    cwd=str(repo_root),
+                    visible=False,
+                    capture_output=True,
+                    slim=True,
+                    required_tools=("evolve_mark_applied", "evolve_review", "broadcast"),
+                    extra_allowed_tools=(
+                        "Bash,Edit,Write,Read,Glob,Grep,"
+                        "mcp__thread-keeper__evolve_mark_applied,"
+                        "mcp__thread-keeper__evolve_review,"
+                        "mcp__thread-keeper__broadcast"
+                    ),
+                )
+            except Exception as e:  # noqa: BLE001 — never crash the daemon/tool
+                return f"spawn_error: {e}"
+            spawn_result = parse_spawn_result(result)
+            if not spawn_result.ok:
+                return f"spawn_error: {spawn_result.reason}"
+            return f"spawned evolve_id={evolve_id} {spawn_result.text[:140]}"
 
 
 # ── Optional daemon ───────────────────────────────────────────────────────────
@@ -4944,113 +4949,114 @@ def run_evolve_apply_pass(force: bool = False) -> str:
     """
     if EVOLVE_APPLY_INTERVAL_S <= 0 and not force:
         return "disabled"
-    conn = get_db()
-    now_t = int(time.time())
+    with closing(get_db()) as conn:
+        now_t = int(time.time())
 
-    running = _running_applier_children(conn)
-    if running:
-        out = f"applier_running n={len(running)}"
-        _record_apply_outcome(conn, now_t, out)
-        return out
-    if not force and not _pass_due(conn, now_t):
-        return "not_due"
-
-    # Provision the checkout before gh-dependent PR/roadmap peeks so the
-    # managed clone exists on PyPI installs. The PR sweep is the first gate:
-    # if we cannot inspect open PR merge states, do not take fresh work.
-    repo_root, repo_err = _ensure_repo_ready()
-    if repo_err:
-        _record_apply_outcome(conn, now_t, repo_err)
-        return repo_err
-
-    pr_queue, pr_err = _applier_pr_queue(repo_root)
-    if pr_err:
-        out = f"conflicted_pr_fetch_error: {pr_err}"
-        _record_apply_outcome(conn, now_t, out)
-        return out
-    # Landing needs no child; a PR merged here is already in the base the
-    # next child fetches.
-    merged = _merged_pr_numbers(_land_applier_prs(conn, pr_queue, repo_root))
-    # One open applier PR at a time: while any is open it is repaired,
-    # fixed, or waited on, and no new work starts.
-    if _open_applier_prs(pr_queue, merged):
-        out, outcome = _advance_open_applier_prs(
-            conn, pr_queue, merged, repo_root
-        )
-        _record_apply_outcome(conn, now_t, outcome)
-        return out
-
-    # flag_dead_letter=True so a poison issue is flagged (label + one comment)
-    # and dropped even on a pass where it is the only open issue left.
-    label_skipped: list[tuple[int, str]] = []
-    diagnostics: dict[str, list[int]] = {}
-    issues, issue_err, label_skipped = _open_roadmap_issue_candidates(
-        conn, flag_dead_letter=True, diagnostics=diagnostics
-    )
-    if label_skipped and not issues:
-        _record_roadmap_issue_skipped(conn, label_skipped)
-    if issues:
-        out = apply_roadmap_issue(
-            queued_issues=issues,
-            queued_label_skipped=label_skipped,
-        )
-        if out.startswith("spawned roadmap_issue=") or out.startswith(
-            "applier_running"
-        ):
-            _record_apply_outcome(conn, now_t, f"roadmap_issue {out}")
-            return out
-        issue_err = out
-
-    reports = _pending_curator_reports(conn)
-    _return_unlandable_suggestions(conn)
-    pending = _promoted_unapplied(conn)
-    if _report_takes_this_turn(conn, reports, pending):
-        report = reports[0]
-        out = apply_curator_report(str(report))
-        _record_apply_outcome(
-            conn, now_t, f"{_CURATOR_REPORT_PASS_PREFIX}{report.name} {out}"
-        )
-        return out
-
-    if not pending:
-        if label_skipped and not issue_err:
-            out = (_format_label_skip(label_skipped)
-                   + _format_approval_diagnostics(diagnostics))
-            _record_apply_outcome(conn, now_t, out)
-            return out
-        if issue_err:
-            if issue_err.startswith("roadmap_issue_skipped_label"):
-                out = issue_err
-            else:
-                out = f"roadmap_issue_fetch_error: {issue_err}"
+        running = _running_applier_children(conn)
+        if running:
+            out = f"applier_running n={len(running)}"
             _record_apply_outcome(conn, now_t, out)
             return out
         if not force and not _pass_due(conn, now_t):
             return "not_due"
-        out = "no_apply_work" + _format_approval_diagnostics(diagnostics)
-        _record_apply_outcome(conn, now_t, out)
-        return out
 
-    top = pending[0]
-    out = apply_evolve(top["id"])
-    _record_apply_outcome(
-        conn, now_t, f"{_SUGGESTION_PASS_PREFIX}{top['id']} {out}"
-    )
-    return out
+        # Provision the checkout before gh-dependent PR/roadmap peeks so the
+        # managed clone exists on PyPI installs. The PR sweep is the first gate:
+        # if we cannot inspect open PR merge states, do not take fresh work.
+        repo_root, repo_err = _ensure_repo_ready()
+        if repo_err:
+            _record_apply_outcome(conn, now_t, repo_err)
+            return repo_err
+
+        pr_queue, pr_err = _applier_pr_queue(repo_root)
+        if pr_err:
+            out = f"conflicted_pr_fetch_error: {pr_err}"
+            _record_apply_outcome(conn, now_t, out)
+            return out
+        # Landing needs no child; a PR merged here is already in the base the
+        # next child fetches.
+        merged = _merged_pr_numbers(_land_applier_prs(conn, pr_queue, repo_root))
+        # One open applier PR at a time: while any is open it is repaired,
+        # fixed, or waited on, and no new work starts.
+        if _open_applier_prs(pr_queue, merged):
+            out, outcome = _advance_open_applier_prs(
+                conn, pr_queue, merged, repo_root
+            )
+            _record_apply_outcome(conn, now_t, outcome)
+            return out
+
+        # flag_dead_letter=True so a poison issue is flagged (label + one comment)
+        # and dropped even on a pass where it is the only open issue left.
+        label_skipped: list[tuple[int, str]] = []
+        diagnostics: dict[str, list[int]] = {}
+        issues, issue_err, label_skipped = _open_roadmap_issue_candidates(
+            conn, flag_dead_letter=True, diagnostics=diagnostics
+        )
+        if label_skipped and not issues:
+            _record_roadmap_issue_skipped(conn, label_skipped)
+        if issues:
+            out = apply_roadmap_issue(
+                queued_issues=issues,
+                queued_label_skipped=label_skipped,
+            )
+            if out.startswith("spawned roadmap_issue=") or out.startswith(
+                "applier_running"
+            ):
+                _record_apply_outcome(conn, now_t, f"roadmap_issue {out}")
+                return out
+            issue_err = out
+
+        reports = _pending_curator_reports(conn)
+        _return_unlandable_suggestions(conn)
+        pending = _promoted_unapplied(conn)
+        if _report_takes_this_turn(conn, reports, pending):
+            report = reports[0]
+            out = apply_curator_report(str(report))
+            _record_apply_outcome(
+                conn, now_t, f"{_CURATOR_REPORT_PASS_PREFIX}{report.name} {out}"
+            )
+            return out
+
+        if not pending:
+            if label_skipped and not issue_err:
+                out = (_format_label_skip(label_skipped)
+                       + _format_approval_diagnostics(diagnostics))
+                _record_apply_outcome(conn, now_t, out)
+                return out
+            if issue_err:
+                if issue_err.startswith("roadmap_issue_skipped_label"):
+                    out = issue_err
+                else:
+                    out = f"roadmap_issue_fetch_error: {issue_err}"
+                _record_apply_outcome(conn, now_t, out)
+                return out
+            if not force and not _pass_due(conn, now_t):
+                return "not_due"
+            out = "no_apply_work" + _format_approval_diagnostics(diagnostics)
+            _record_apply_outcome(conn, now_t, out)
+            return out
+
+        top = pending[0]
+        out = apply_evolve(top["id"])
+        _record_apply_outcome(
+            conn, now_t, f"{_SUGGESTION_PASS_PREFIX}{top['id']} {out}"
+        )
+        return out
 
 
 def _serve_tick() -> str:
     """One daemon wake: a full apply pass when due, else only the landing
     sweep. Checking due-ness first keeps the short landing wakes from
     recording `applier_running` pass rows that would push the pass cursor."""
-    conn = get_db()
-    now_t = int(time.time())
-    retry_at = apply_retry_at(conn)
-    if (
-        EVOLVE_APPLY_INTERVAL_S <= 0
-        or _pass_due(conn, now_t)
-        or retry_at and now_t >= retry_at
-    ):
+    with closing(get_db()) as conn:
+        now_t = int(time.time())
+        retry_at = apply_retry_at(conn)
+        full_pass = (
+            EVOLVE_APPLY_INTERVAL_S <= 0
+            or _pass_due(conn, now_t)
+            or retry_at and now_t >= retry_at
+        )
+    if full_pass:
         return run_evolve_apply_pass()
     return run_evolve_landing_pass()
 
@@ -5058,14 +5064,14 @@ def _serve_tick() -> str:
 def _serve_loop() -> None:
     while True:
         try:
-            conn = get_db()
-            now_t = int(time.time())
-            retry_at = apply_retry_at(conn)
-            full_pass = (
-                EVOLVE_APPLY_INTERVAL_S <= 0
-                or _pass_due(conn, now_t)
-                or retry_at and now_t >= retry_at
-            )
+            with closing(get_db()) as conn:
+                now_t = int(time.time())
+                retry_at = apply_retry_at(conn)
+                full_pass = (
+                    EVOLVE_APPLY_INTERVAL_S <= 0
+                    or _pass_due(conn, now_t)
+                    or retry_at and now_t >= retry_at
+                )
             out = run_evolve_apply_pass() if full_pass else run_evolve_landing_pass()
         except Exception:
             logger.debug("evolve_applier tick failed", exc_info=True)

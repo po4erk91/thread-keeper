@@ -15,9 +15,10 @@ layer that scopes that egress:
 """
 from __future__ import annotations
 
-import re
-
 import os
+from contextlib import closing
+from datetime import datetime, timezone
+from unittest.mock import Mock
 
 import pytest
 
@@ -120,26 +121,27 @@ def test_personal_allowed_matrix(policy, consumer, expected):
 
 # ── render_brief gating ───────────────────────────────────────────────────────
 
-def _without_ages(text: str) -> str:
-    return re.sub(r"\blast=\d+[smhd]\b", "last=<age>", text)
-
-
-def test_default_all_renders_personal_for_every_consumer(mp_with_cid):
+def test_default_all_renders_personal_for_every_consumer(mp_with_cid, monkeypatch):
     """Default policy = no gating: personal sections present regardless of the
     consuming CLI, and output is identical across consumers (byte-parity)."""
     pkg = mp_with_cid("aaaaaaaa-0000-0000-0000-000000000001")
     _seed_personal(pkg)
-    conn = pkg["db"].get_db()
+    brief = pkg["brief"]
+    monkeypatch.setenv("THREADKEEPER_BRIEF_NO_THREAD_NUDGE", "1")
+    now = datetime.now(timezone.utc)
+    clock = Mock(wraps=datetime)
+    clock.now.return_value = now
+    monkeypatch.setattr(brief, "datetime", clock)
+    monkeypatch.setattr(brief, "time", Mock(time=now.timestamp))
 
-    base = _without_ages(render_brief(conn))  # no consumer override
-    for consumer in ("claude", "codex", "gemini", "copilot"):
-        txt = render_brief(conn, consumer_cli=consumer)
-        assert "verbatim" in txt
-        assert "user_model" in txt
-        assert "withheld" not in txt
-        # default 'all' ignores the consumer entirely → byte-identical apart
-        # from relative ages, which tick when a render crosses a second.
-        assert _without_ages(txt) == base
+    with closing(pkg["db"].get_db()) as conn:
+        base = brief.render_brief(conn)
+        for consumer in ("claude", "codex", "gemini", "copilot"):
+            txt = brief.render_brief(conn, consumer_cli=consumer)
+            assert "verbatim" in txt
+            assert "user_model" in txt
+            assert "withheld" not in txt
+            assert txt == base
 
 
 def test_same_vendor_omits_personal_for_third_party(mp_with_cid):

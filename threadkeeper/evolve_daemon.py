@@ -25,6 +25,8 @@ issues one at a time.
 
 from __future__ import annotations
 
+from contextlib import closing
+
 import hashlib
 import json
 import logging
@@ -1377,45 +1379,45 @@ def _latest_research(now_t: int) -> tuple[Optional[Path], str]:
     modified, malformed, or stale handoff is made terminal in telemetry and is
     treated exactly like absent research.
     """
-    conn = get_db()
-    cutoff = int(now_t) - _research_fresh_window_s()
-    rows = conn.execute(
-        "SELECT * FROM evolve_research_handoffs WHERE status='accepted' "
-        "ORDER BY completed_at DESC"
-    ).fetchall()
-    for row in rows:
-        pass_id = row["pass_id"]
-        if int(row["completed_at"] or 0) < cutoff or int(row["expires_at"]) < int(now_t):
-            conn.execute(
-                "UPDATE evolve_research_handoffs SET status='expired', "
-                "failure='stale' WHERE pass_id=? AND status='accepted'",
-                (pass_id,),
-            )
-            _record_research_handoff_event(conn, pass_id, "expired", "reason=stale")
-            conn.commit()
-            continue
-        try:
-            target = Path(row["target_path"])
-            if target.resolve(strict=False) != _research_target(pass_id).resolve(strict=False):
-                raise ValueError("target_mismatch")
-            text = target.read_text(encoding="utf-8")
-        except (OSError, UnicodeError, ValueError):
-            text = ""
-        persisted, error = _valid_research_content(text)
-        actual_hash = hashlib.sha256(persisted.encode("utf-8")).hexdigest() if not error else ""
-        if error or actual_hash != row["content_sha256"] or len(persisted) != row["content_chars"]:
-            conn.execute(
-                "UPDATE evolve_research_handoffs SET status='tampered', "
-                "failure=? WHERE pass_id=? AND status='accepted'",
-                (error or "sha256_mismatch", pass_id),
-            )
-            _record_research_handoff_event(
-                conn, pass_id, "tampered", f"reason={error or 'sha256_mismatch'}"
-            )
-            conn.commit()
-            continue
-        return target, persisted
-    return None, ""
+    with closing(get_db()) as conn:
+        cutoff = int(now_t) - _research_fresh_window_s()
+        rows = conn.execute(
+            "SELECT * FROM evolve_research_handoffs WHERE status='accepted' "
+            "ORDER BY completed_at DESC"
+        ).fetchall()
+        for row in rows:
+            pass_id = row["pass_id"]
+            if int(row["completed_at"] or 0) < cutoff or int(row["expires_at"]) < int(now_t):
+                conn.execute(
+                    "UPDATE evolve_research_handoffs SET status='expired', "
+                    "failure='stale' WHERE pass_id=? AND status='accepted'",
+                    (pass_id,),
+                )
+                _record_research_handoff_event(conn, pass_id, "expired", "reason=stale")
+                conn.commit()
+                continue
+            try:
+                target = Path(row["target_path"])
+                if target.resolve(strict=False) != _research_target(pass_id).resolve(strict=False):
+                    raise ValueError("target_mismatch")
+                text = target.read_text(encoding="utf-8")
+            except (OSError, UnicodeError, ValueError):
+                text = ""
+            persisted, error = _valid_research_content(text)
+            actual_hash = hashlib.sha256(persisted.encode("utf-8")).hexdigest() if not error else ""
+            if error or actual_hash != row["content_sha256"] or len(persisted) != row["content_chars"]:
+                conn.execute(
+                    "UPDATE evolve_research_handoffs SET status='tampered', "
+                    "failure=? WHERE pass_id=? AND status='accepted'",
+                    (error or "sha256_mismatch", pass_id),
+                )
+                _record_research_handoff_event(
+                    conn, pass_id, "tampered", f"reason={error or 'sha256_mismatch'}"
+                )
+                conn.commit()
+                continue
+            return target, persisted
+        return None, ""
 
 
 def _last_spawn_phase(conn: sqlite3.Connection) -> str:
@@ -1464,54 +1466,54 @@ def _spawn_research(repo_root: Path, now_t: int) -> str:
     if not overview or len(overview) > EVOLVE_PUBLIC_RESEARCH_OVERVIEW_MAX_CHARS:
         return "research_safe_context_unavailable"
     child_cid = str(uuid.uuid4())
-    conn = get_db()
-    pass_id = ""
-    try:
-        pass_id, research_file = _authorize_research_handoff(
-            conn, now_t, child_cid
-        )
-        prompt = EVOLVE_RESEARCH_PROMPT.format(
-            research_pass_id=pass_id, public_overview=overview,
-        )
-        from .tools.spawn import _spawn_impl  # late import — avoids import cycle
-        result = _spawn_impl(
-            prompt=prompt,
-            cwd=str(repo_root),
-            visible=False,
-            capture_output=True,
-            permission_mode="auto",
-            role="evolve_researcher",
-            write_origin="evolve",
-            memory_access="read_only",
-            slim=True,
-            child_cid_override=child_cid,
-            # Unlike normal children, the researcher does not inherit spawn's
-            # broad MCP default. Keep the handoff and existing reporting grant.
-            allowed_tools_override=("mcp__thread-keeper__broadcast",),
-            extra_allowed_tools=(
-                "WebSearch,WebFetch,"
-                "mcp__thread-keeper__evolve_research_handoff,"
-                "mcp__thread-keeper__broadcast"
-            ),
-        )
-    except Exception:
-        if pass_id:
-            _fail_research_handoff(conn, pass_id, "spawn_exception")
-        raise
+    with closing(get_db()) as conn:
+        pass_id = ""
+        try:
+            pass_id, research_file = _authorize_research_handoff(
+                conn, now_t, child_cid
+            )
+            prompt = EVOLVE_RESEARCH_PROMPT.format(
+                research_pass_id=pass_id, public_overview=overview,
+            )
+            from .tools.spawn import _spawn_impl  # late import — avoids import cycle
+            result = _spawn_impl(
+                prompt=prompt,
+                cwd=str(repo_root),
+                visible=False,
+                capture_output=True,
+                permission_mode="auto",
+                role="evolve_researcher",
+                write_origin="evolve",
+                memory_access="read_only",
+                slim=True,
+                child_cid_override=child_cid,
+                # Unlike normal children, the researcher does not inherit spawn's
+                # broad MCP default. Keep the handoff and existing reporting grant.
+                allowed_tools_override=("mcp__thread-keeper__broadcast",),
+                extra_allowed_tools=(
+                    "WebSearch,WebFetch,"
+                    "mcp__thread-keeper__evolve_research_handoff,"
+                    "mcp__thread-keeper__broadcast"
+                ),
+            )
+        except Exception:
+            if pass_id:
+                _fail_research_handoff(conn, pass_id, "spawn_exception")
+            raise
 
-    from .spawn_result import parse_spawn_result
+        from .spawn_result import parse_spawn_result
 
-    spawn_result = parse_spawn_result(result)
-    if not spawn_result.ok:
-        _fail_research_handoff(conn, pass_id, spawn_result.reason)
+        spawn_result = parse_spawn_result(result)
+        if not spawn_result.ok:
+            _fail_research_handoff(conn, pass_id, spawn_result.reason)
+            return (
+                f"research_handoff_failed pass={pass_id} "
+                f"{spawn_result.text[:120]}"
+            )
         return (
-            f"research_handoff_failed pass={pass_id} "
+            f"spawned research pass={pass_id} file={research_file.name} "
             f"{spawn_result.text[:120]}"
         )
-    return (
-        f"spawned research pass={pass_id} file={research_file.name} "
-        f"{spawn_result.text[:120]}"
-    )
 
 
 def _legacy_queue_entry(row: sqlite3.Row) -> str:
@@ -1627,77 +1629,77 @@ def run_evolve_pass(force: bool = False) -> str:
     """
     if EVOLVE_REVIEW_INTERVAL_S <= 0 and not force:
         return "disabled"
-    conn = get_db()
-    now_t = int(time.time())
-    pending = _pending(conn)
-    if not force and not _pass_due(conn, now_t):
-        return "not_due"
+    with closing(get_db()) as conn:
+        now_t = int(time.time())
+        pending = _pending(conn)
+        if not force and not _pass_due(conn, now_t):
+            return "not_due"
 
-    with single_flight_lock("evolve-reviewer") as locked:
-        if not locked:
-            out = "reviewer_running n=1 (single-flight lock)"
-            _record_transient_evolve_pass(conn, out)
-            return out
-
-        running = _running_evolve_children(conn)
-        if running:
-            out = f"reviewer_running n={len(running)}"
-            _record_transient_evolve_pass(conn, out)
-            return out
-
-        repo_root, repo_err = _ensure_repo_ready()
-        if repo_err:
-            out = _reviewer_repo_outcome(repo_err)
-            _record_transient_evolve_pass(conn, out)
-            return out
-
-        # Alternate: audit follows a research pass; otherwise (re)research.
-        # The audit runs even when the digest is empty — auditing the repo is
-        # the valuable half and must not depend on web research succeeding.
-        do_audit = _last_spawn_phase(conn) == "research"
-        if do_audit and EVOLVE_REVIEW_BACKLOG_MAX > 0:
-            open_backlog, backlog_err = _open_roadmap_backlog_count(
-                conn, repo_root
-            )
-            if backlog_err:
-                out = f"backlog_check_error {backlog_err}"
+        with single_flight_lock("evolve-reviewer") as locked:
+            if not locked:
+                out = "reviewer_running n=1 (single-flight lock)"
                 _record_transient_evolve_pass(conn, out)
                 return out
-            if open_backlog >= EVOLVE_REVIEW_BACKLOG_MAX:
-                out = (
-                    "backlog_saturated "
-                    f"open={open_backlog} cap={EVOLVE_REVIEW_BACKLOG_MAX}"
-                )
+
+            running = _running_evolve_children(conn)
+            if running:
+                out = f"reviewer_running n={len(running)}"
                 _record_transient_evolve_pass(conn, out)
                 return out
-        try:
-            if do_audit:
-                guard = _git_worktree_precondition(
-                    conn, repo_root, "evolve_reviewer_audit"
+
+            repo_root, repo_err = _ensure_repo_ready()
+            if repo_err:
+                out = _reviewer_repo_outcome(repo_err)
+                _record_transient_evolve_pass(conn, out)
+                return out
+
+            # Alternate: audit follows a research pass; otherwise (re)research.
+            # The audit runs even when the digest is empty — auditing the repo is
+            # the valuable half and must not depend on web research succeeding.
+            do_audit = _last_spawn_phase(conn) == "research"
+            if do_audit and EVOLVE_REVIEW_BACKLOG_MAX > 0:
+                open_backlog, backlog_err = _open_roadmap_backlog_count(
+                    conn, repo_root
                 )
-                if guard:
-                    _record_transient_evolve_pass(conn, guard)
-                    return guard
-                research_path, research_text = _latest_research(now_t)
-                out = _spawn_audit(
-                    repo_root,
-                    pending,
-                    research_text,
-                    research_path.name if research_path else "",
-                )
-                if out.startswith("spawned audit") and research_path is not None:
-                    record_research_consumed(
-                        conn,
-                        research_path=research_path,
-                        research_body=research_text,
-                        now=now_t,
+                if backlog_err:
+                    out = f"backlog_check_error {backlog_err}"
+                    _record_transient_evolve_pass(conn, out)
+                    return out
+                if open_backlog >= EVOLVE_REVIEW_BACKLOG_MAX:
+                    out = (
+                        "backlog_saturated "
+                        f"open={open_backlog} cap={EVOLVE_REVIEW_BACKLOG_MAX}"
                     )
-            else:
-                out = _spawn_research(repo_root, now_t)
-        except Exception as e:  # noqa: BLE001 — never crash the daemon
-            out = f"spawn_error: {e}"
+                    _record_transient_evolve_pass(conn, out)
+                    return out
+            try:
+                if do_audit:
+                    guard = _git_worktree_precondition(
+                        conn, repo_root, "evolve_reviewer_audit"
+                    )
+                    if guard:
+                        _record_transient_evolve_pass(conn, guard)
+                        return guard
+                    research_path, research_text = _latest_research(now_t)
+                    out = _spawn_audit(
+                        repo_root,
+                        pending,
+                        research_text,
+                        research_path.name if research_path else "",
+                    )
+                    if out.startswith("spawned audit") and research_path is not None:
+                        record_research_consumed(
+                            conn,
+                            research_path=research_path,
+                            research_body=research_text,
+                            now=now_t,
+                        )
+                else:
+                    out = _spawn_research(repo_root, now_t)
+            except Exception as e:  # noqa: BLE001 — never crash the daemon
+                out = f"spawn_error: {e}"
+                return _finish_evolve_spawn(conn, now_t, out)
             return _finish_evolve_spawn(conn, now_t, out)
-        return _finish_evolve_spawn(conn, now_t, out)
 
 
 def _wait_after_pass(out: str) -> float:

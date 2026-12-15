@@ -56,6 +56,8 @@ duplicate, or stale content.
 
 from __future__ import annotations
 
+from contextlib import closing
+
 import hashlib
 import json
 import logging
@@ -3218,151 +3220,151 @@ def run_curator_pass(force: bool = False, *, scheduled: bool = False) -> str:
     """
     if CURATOR_INTERVAL_S <= 0 and not force:
         return "disabled"
-    conn = get_db()
-    now = int(time.time())
-    active = _active_pass(conn, now)
-    if not force and active is None and not _pass_due(conn, now):
-        _record_curator_pass(conn, _last_curator_ts(conn), "not_due")
-        return "not_due"
-    if not daemon_state.claim_pass(
-        "curator", 0 if active is not None else CURATOR_INTERVAL_S,
-        scheduled=scheduled, conn=conn, now=now,
-    ):
-        _record_curator_pass(conn, _last_curator_ts(conn), "not_due")
-        return "not_due"
-
-    # Single-flight: the flock makes the running-children check + spawn atomic
-    # across every MCP server process, so two ticks (or a tick racing a manual
-    # curator_run) can't both spawn against the same shared store. force=True
-    # bypasses the interval, never the lock.
-    with _curator_spawn_lock() as locked:
-        if not locked:
-            return "curator_running n=1 (single-flight lock)"
+    with closing(get_db()) as conn:
+        now = int(time.time())
         active = _active_pass(conn, now)
-        if active is not None:
-            # Resuming never re-reads the inventory: the pass reviews the
-            # batches it froze, and the fast poll stays cheap.
-            return _advance_pass(conn, active, now)
+        if not force and active is None and not _pass_due(conn, now):
+            _record_curator_pass(conn, _last_curator_ts(conn), "not_due")
+            return "not_due"
+        if not daemon_state.claim_pass(
+            "curator", 0 if active is not None else CURATOR_INTERVAL_S,
+            scheduled=scheduled, conn=conn, now=now,
+        ):
+            _record_curator_pass(conn, _last_curator_ts(conn), "not_due")
+            return "not_due"
 
-        # A pre-manifest child can exist while an upgraded server starts. It
-        # has no batch ownership row, so keep the machine-wide guard rather
-        # than launching a new pass beside it.
-        running = _running_curator_children(conn)
-        if running:
-            out = f"curator_running n={len(running)} (single-flight)"
-            _record_curator_pass(conn, now, out)
-            return out
+        # Single-flight: the flock makes the running-children check + spawn atomic
+        # across every MCP server process, so two ticks (or a tick racing a manual
+        # curator_run) can't both spawn against the same shared store. force=True
+        # bypasses the interval, never the lock.
+        with _curator_spawn_lock() as locked:
+            if not locked:
+                return "curator_running n=1 (single-flight lock)"
+            active = _active_pass(conn, now)
+            if active is not None:
+                # Resuming never re-reads the inventory: the pass reviews the
+                # batches it froze, and the fast poll stays cheap.
+                return _advance_pass(conn, active, now)
 
-        _backfill_lesson_origins(conn)
-        _age_learning_loop_skills()
-        collection, fingerprint, n_lessons, n_skills, n_concepts = (
-            _current_inventory_fingerprint(conn)
-        )
-        if not collection.completeness.complete:
-            out = collection.completeness.failure_outcome()
-            _record_curator_pass(conn, now, out)
-            return out
-        assert fingerprint is not None
-        assert collection.skill_audit is not None
-        skill_audit = collection.skill_audit
-        if n_lessons < CURATOR_MIN_LESSONS and n_skills == 0:
-            _record_curator_pass(
-                conn, now,
-                f"below_threshold lessons={n_lessons} skills={n_skills}",
-            )
-            return f"below_threshold lessons={n_lessons}"
+            # A pre-manifest child can exist while an upgraded server starts. It
+            # has no batch ownership row, so keep the machine-wide guard rather
+            # than launching a new pass beside it.
+            running = _running_curator_children(conn)
+            if running:
+                out = f"curator_running n={len(running)} (single-flight)"
+                _record_curator_pass(conn, now, out)
+                return out
 
-        last_fingerprint, last_fingerprint_ts = _last_inventory_fingerprint(conn)
-        # Scheduled passes deliberately re-run unchanged content: relevance,
-        # CLI behavior, and external alternatives can change even when local
-        # bytes do not. Manual duplicate calls still debounce for safety/cost.
-        if last_fingerprint == fingerprint and not scheduled:
-            ts_part = (
-                f" endorsed_ts={last_fingerprint_ts}"
-                if last_fingerprint_ts else ""
+            _backfill_lesson_origins(conn)
+            _age_learning_loop_skills()
+            collection, fingerprint, n_lessons, n_skills, n_concepts = (
+                _current_inventory_fingerprint(conn)
             )
-            outcome = (
-                f"unchanged_inventory {INVENTORY_FINGERPRINT_KEY}="
-                f"{fingerprint}{ts_part} lessons={n_lessons} "
-                f"skills={n_skills} concepts={n_concepts}"
-            )
-            _record_curator_pass(conn, now, outcome)
-            return (
-                "unchanged_inventory "
-                f"fingerprint={fingerprint[:12]}{ts_part}"
-            )
-
-        # Concepts enrich the review but do NOT lower the lesson threshold —
-        # a curator pass is only worth a child spawn when there's a real
-        # lesson/skill inventory to audit; concepts ride along in the bounded
-        # batches.
-        try:
-            batches, _n_lessons, _n_skills, _n_concepts = (
-                _collect_inventory_batches(
-                    conn, skill_audit=skill_audit,
-                    lesson_snapshot=collection.snapshot["lessons"],
+            if not collection.completeness.complete:
+                out = collection.completeness.failure_outcome()
+                _record_curator_pass(conn, now, out)
+                return out
+            assert fingerprint is not None
+            assert collection.skill_audit is not None
+            skill_audit = collection.skill_audit
+            if n_lessons < CURATOR_MIN_LESSONS and n_skills == 0:
+                _record_curator_pass(
+                    conn, now,
+                    f"below_threshold lessons={n_lessons} skills={n_skills}",
                 )
-            )
-        except _InventoryCollectionError as exc:
-            out = exc.outcome()
-            _record_curator_pass(conn, now, out)
-            return out
+                return f"below_threshold lessons={n_lessons}"
 
-        # Ensure reports dir exists before the child tries to write into it.
-        CURATOR_REPORTS_DIR.mkdir(parents=True, exist_ok=True)
-        pass_id = _unique_pass_id(conn, time.strftime("%Y%m%dT%H%M%S"))
-        audit_manifest = build_curator_audit(skill_audit, collection.snapshot["lessons"])
-        manifest_path = write_skill_audit_manifest(
-            audit_manifest,
-            CURATOR_REPORTS_DIR / (
-                f"AUDIT-{time.strftime('%Y%m%d')}-{secrets.token_hex(4)}.json"
-            ),
-        )
-        manifest_sha256 = curator_report_sha256(
-            Path(manifest_path).read_text(encoding="utf-8"),
-        )
-        binding = batch_manifest_binding(audit_manifest["schema_version"], manifest_sha256)
-        batches = [
-            replace(batch, text=batch.text + binding, char_count=len(batch.text + binding))
-            for batch in batches
-        ]
-        audit_slices = _write_batch_audit_slices(
-            audit_manifest,
-            pass_id=pass_id,
-            fingerprint=fingerprint,
-            manifest_sha256=manifest_sha256,
-            batches=batches,
-        )
-        # The recovery snapshot is taken right before the pass's first
-        # mutating child (_ensure_pass_snapshot), not here.
-        _create_pass_manifest(
-            conn, pass_id=pass_id, fingerprint=fingerprint, batches=batches,
-            audit_manifest_path=str(manifest_path),
-            audit_manifest_sha256=manifest_sha256,
-            audit_slices=audit_slices,
-            snapshot_path=None,
-            now=now,
-        )
-        for batch in batches:
-            if CURATOR_WEB_RESEARCH:
-                _authorize_curator_research(
-                    conn, pass_id=pass_id, fingerprint=fingerprint,
-                    batch=batch, manifest_sha256=manifest_sha256,
+            last_fingerprint, last_fingerprint_ts = _last_inventory_fingerprint(conn)
+            # Scheduled passes deliberately re-run unchanged content: relevance,
+            # CLI behavior, and external alternatives can change even when local
+            # bytes do not. Manual duplicate calls still debounce for safety/cost.
+            if last_fingerprint == fingerprint and not scheduled:
+                ts_part = (
+                    f" endorsed_ts={last_fingerprint_ts}"
+                    if last_fingerprint_ts else ""
                 )
-        active = conn.execute(
-            "SELECT * FROM curator_passes WHERE pass_id=?", (pass_id,),
-        ).fetchone()
-        detail = (
-            f"{INVENTORY_FINGERPRINT_KEY}={fingerprint} "
-            f"entries={sum(b.entry_count for b in batches)} "
-            f"batches={len(batches)} "
-            f"batch_entries={_summarize_batch_entries(batches)} "
-            f"max_batch_chars={max((b.char_count for b in batches), default=0)} "
-            f"lessons={n_lessons} skills={n_skills} concepts={n_concepts} "
-            f"manifest={Path(manifest_path).name} "
-            f"research={'on' if CURATOR_WEB_RESEARCH else 'off'}"
-        )
-        return _advance_pass(conn, active, now, detail=detail)
+                outcome = (
+                    f"unchanged_inventory {INVENTORY_FINGERPRINT_KEY}="
+                    f"{fingerprint}{ts_part} lessons={n_lessons} "
+                    f"skills={n_skills} concepts={n_concepts}"
+                )
+                _record_curator_pass(conn, now, outcome)
+                return (
+                    "unchanged_inventory "
+                    f"fingerprint={fingerprint[:12]}{ts_part}"
+                )
+
+            # Concepts enrich the review but do NOT lower the lesson threshold —
+            # a curator pass is only worth a child spawn when there's a real
+            # lesson/skill inventory to audit; concepts ride along in the bounded
+            # batches.
+            try:
+                batches, _n_lessons, _n_skills, _n_concepts = (
+                    _collect_inventory_batches(
+                        conn, skill_audit=skill_audit,
+                        lesson_snapshot=collection.snapshot["lessons"],
+                    )
+                )
+            except _InventoryCollectionError as exc:
+                out = exc.outcome()
+                _record_curator_pass(conn, now, out)
+                return out
+
+            # Ensure reports dir exists before the child tries to write into it.
+            CURATOR_REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+            pass_id = _unique_pass_id(conn, time.strftime("%Y%m%dT%H%M%S"))
+            audit_manifest = build_curator_audit(skill_audit, collection.snapshot["lessons"])
+            manifest_path = write_skill_audit_manifest(
+                audit_manifest,
+                CURATOR_REPORTS_DIR / (
+                    f"AUDIT-{time.strftime('%Y%m%d')}-{secrets.token_hex(4)}.json"
+                ),
+            )
+            manifest_sha256 = curator_report_sha256(
+                Path(manifest_path).read_text(encoding="utf-8"),
+            )
+            binding = batch_manifest_binding(audit_manifest["schema_version"], manifest_sha256)
+            batches = [
+                replace(batch, text=batch.text + binding, char_count=len(batch.text + binding))
+                for batch in batches
+            ]
+            audit_slices = _write_batch_audit_slices(
+                audit_manifest,
+                pass_id=pass_id,
+                fingerprint=fingerprint,
+                manifest_sha256=manifest_sha256,
+                batches=batches,
+            )
+            # The recovery snapshot is taken right before the pass's first
+            # mutating child (_ensure_pass_snapshot), not here.
+            _create_pass_manifest(
+                conn, pass_id=pass_id, fingerprint=fingerprint, batches=batches,
+                audit_manifest_path=str(manifest_path),
+                audit_manifest_sha256=manifest_sha256,
+                audit_slices=audit_slices,
+                snapshot_path=None,
+                now=now,
+            )
+            for batch in batches:
+                if CURATOR_WEB_RESEARCH:
+                    _authorize_curator_research(
+                        conn, pass_id=pass_id, fingerprint=fingerprint,
+                        batch=batch, manifest_sha256=manifest_sha256,
+                    )
+            active = conn.execute(
+                "SELECT * FROM curator_passes WHERE pass_id=?", (pass_id,),
+            ).fetchone()
+            detail = (
+                f"{INVENTORY_FINGERPRINT_KEY}={fingerprint} "
+                f"entries={sum(b.entry_count for b in batches)} "
+                f"batches={len(batches)} "
+                f"batch_entries={_summarize_batch_entries(batches)} "
+                f"max_batch_chars={max((b.char_count for b in batches), default=0)} "
+                f"lessons={n_lessons} skills={n_skills} concepts={n_concepts} "
+                f"manifest={Path(manifest_path).name} "
+                f"research={'on' if CURATOR_WEB_RESEARCH else 'off'}"
+            )
+            return _advance_pass(conn, active, now, detail=detail)
 
 
 def _evaluation_contract(mode: str, snapshot_dir) -> tuple[str, str]:
@@ -4309,12 +4311,11 @@ def _serve_loop() -> None:
         except Exception:
             logger.debug("curator tick failed", exc_info=True)
         try:
-            conn = get_db()
-            active = bool(conn.execute(
-                "SELECT 1 FROM curator_passes WHERE endorsed_at IS NULL "
-                "AND abandoned_at IS NULL LIMIT 1"
-            ).fetchone())
-            conn.close()
+            with closing(get_db()) as conn:
+                active = bool(conn.execute(
+                    "SELECT 1 FROM curator_passes WHERE endorsed_at IS NULL "
+                    "AND abandoned_at IS NULL LIMIT 1"
+                ).fetchone())
         except Exception:
             active = False
         daemon_sleep(
