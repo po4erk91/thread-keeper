@@ -1688,7 +1688,7 @@ Scope: ongoing.
 old telemetry-only archive heuristic. A deterministic parent phase inventories
 every tracked/materialized skill and validates CLI compatibility, resources,
 links, mirrors, exact duplicates, and semantic candidates. The evaluator reads
-every full skill but has no web tools. External lookup requires explicit
+each assigned skill in full and has no web tools. External lookup requires explicit
 `THREADKEEPER_CURATOR_WEB_RESEARCH=1` consent and runs in a separate Claude-only
 researcher with fixed public compatibility queries, no local-memory or
 repository reads, and one parent-authorized handoff writer. Foreground, private,
@@ -1750,8 +1750,8 @@ guard.
 ✅ DONE (#35): Curator hashes the stable lessons / lesson_usage / skills /
 concepts inventory before spawning. Manual repeat requests record an
 `unchanged_inventory` no-op when the hash matches the last endorsed pass.
-Scheduled reviews still assess unchanged content when due because external
-relevance and CLI behavior can change without local edits. The dispatch lock
+Scheduled reviews compare lesson and skill contents with the last endorsed
+audit and skip model calls when nothing needs review. The dispatch lock
 and running-child guard coalesce concurrent foreground wake-ups before they
 re-read the inventory. `curator_review_status()` surfaces the last endorsed
 `inventory_sha256` plus the current hash for quiescence checks.

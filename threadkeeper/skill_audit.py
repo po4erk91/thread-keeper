@@ -758,6 +758,10 @@ def _record_for(
     if any(str(value).startswith("FAIL:") for value in record["validators"].values()):
         record["findings"].append("consumer_validation_failed")
 
+    canonical_tree_hash = _tree_hash(skill_dir)
+    record["tree_sha256"] = canonical_tree_hash
+    if canonical_tree_hash is None:
+        record["findings"].append("source_integrity_incomplete")
     if source_kind == "external_plugin":
         record["mirrors"] = [{
             "root": _root_label(skill_dir),
@@ -767,9 +771,6 @@ def _record_for(
         _apply_availability_contract(record)
         return record
 
-    canonical_tree_hash = _tree_hash(skill_dir)
-    if canonical_tree_hash is None:
-        record["findings"].append("source_integrity_incomplete")
     from .skill_lifecycle import skill_directory
 
     for root in roots:

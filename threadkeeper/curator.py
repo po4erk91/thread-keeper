@@ -6,8 +6,8 @@ minutes, the Curator REVIEWS THE STORE every few days:
   1. Daemon thread wakes every CURATOR_INTERVAL_S seconds (0 = off).
   2. Fingerprints lessons, concepts, every tracked/materialized skill body,
      support-file tree, validator result, and mirror state.
-  3. Manual duplicate invocations debounce an unchanged inventory; scheduled
-     passes still run so web-backed freshness is re-checked every interval.
+  3. Scheduled passes assign only new or changed lessons and eligible skills
+     since the last endorsement. Manual passes retain full inventory review.
   4. Writes a versioned AUDIT-<isodate>.json with skill validation and lesson
      revision hashes, safe provenance, links, and duplicate-review evidence.
   5. Spawns a read-only research child with fixed public queries, web access,
@@ -2372,6 +2372,7 @@ def _curator_inventory_snapshot(
                 "state": record["state"],
                 "source_path": record["source_path"],
                 "content_sha256": record["content_sha256"],
+                "tree_sha256": record.get("tree_sha256"),
                 "normalized_body_sha256": record["normalized_body_sha256"],
                 "mirrors": record["mirrors"],
                 "findings": record["findings"],
@@ -2460,20 +2461,26 @@ def _current_inventory_fingerprint(
     )
 
 
-def _last_inventory_fingerprint(
-    conn: sqlite3.Connection,
-) -> tuple[str | None, int | None]:
+def _last_endorsed_inventory(conn: sqlite3.Connection) -> sqlite3.Row | None:
     """Latest manifest-backed inventory endorsement.
 
     Dispatch events are intentionally not a fallback: pre-manifest events
     cannot prove every batch later completed, so treating one as an endorsement
     would recreate the unchanged-inventory loss this ledger prevents.
     """
+    return conn.execute(
+        "SELECT inventory_fingerprint, endorsed_at, created_at, "
+        "audit_manifest_path, audit_manifest_sha256 FROM curator_passes "
+        "WHERE endorsed_at IS NOT NULL AND abandoned_at IS NULL "
+        "ORDER BY endorsed_at DESC, created_at DESC, rowid DESC LIMIT 1"
+    ).fetchone()
+
+
+def _last_inventory_fingerprint(
+    conn: sqlite3.Connection,
+) -> tuple[str | None, int | None]:
     try:
-        row = conn.execute(
-            "SELECT inventory_fingerprint, endorsed_at FROM curator_passes "
-            "WHERE endorsed_at IS NOT NULL ORDER BY endorsed_at DESC LIMIT 1"
-        ).fetchone()
+        row = _last_endorsed_inventory(conn)
     except sqlite3.OperationalError:
         return None, None
     if row is None:
@@ -2668,7 +2675,9 @@ def _format_stale_lesson_row(row: dict) -> str:
     )
 
 
-def _collect_stale_lessons(conn: sqlite3.Connection) -> tuple[str, int]:
+def _collect_stale_lessons(
+    conn: sqlite3.Connection, scope: set[str] | None = None,
+) -> tuple[str, int]:
     """Build the advisory stale-lessons decay section.
 
     This is intentionally a dry-run list. It gives the curator a ranked
@@ -2676,6 +2685,8 @@ def _collect_stale_lessons(conn: sqlite3.Connection) -> tuple[str, int]:
     """
     try:
         rows = lessons.rank_stale_lessons(conn)
+        if scope is not None:
+            rows = [row for row in rows if row["slug"] in scope]
     except Exception as exc:
         logger.debug("curator: rank_stale_lessons failed", exc_info=True)
         raise _InventoryCollectionError("lessons", exc) from exc
@@ -2716,6 +2727,55 @@ def _skipped_by_review(record: dict) -> bool:
         telemetry.get("use_count") or telemetry.get("foreground_use_count")
     )
     return bool(record["protected"]) and never_used
+
+
+def _skill_changed(record: dict, previous: dict | None, since: int) -> bool:
+    if previous is None or _skipped_by_review(previous):
+        return True
+    if record["content_sha256"] != previous["content_sha256"]:
+        return True
+    if "tree_sha256" in previous:
+        return record.get("tree_sha256") != previous["tree_sha256"]
+
+    # Older audits recorded resource names but only hashed SKILL.md.
+    resources = record["support_files"]
+    if resources != previous["support_files"]:
+        return True
+    if not resources:
+        return False
+    root = Path(record["source_path"]).parent
+    return any((root / name).stat().st_mtime >= since for name in resources)
+
+
+def _scheduled_review_inputs(
+    previous: sqlite3.Row | None, skill_audit: dict, lesson_snapshot: list[dict],
+) -> tuple[dict, list[dict]]:
+    """Compare frozen inputs. The full current manifest stays intact for the next pass."""
+    eligible = [row for row in skill_audit["skills"] if not _skipped_by_review(row)]
+    if any("source_integrity_incomplete" in row["findings"] for row in eligible):
+        raise _InventoryCollectionError("skill_files", ValueError("incomplete_tree"))
+    if previous is None or not previous["audit_manifest_sha256"]:
+        return {**skill_audit, "skills": eligible}, lesson_snapshot
+    raw = Path(previous["audit_manifest_path"]).read_text(encoding="utf-8")
+    if curator_report_sha256(raw) != previous["audit_manifest_sha256"]:
+        raise ValueError("canonical_manifest_mismatch")
+    manifest = json.loads(raw)
+    validate_manifest_version(manifest)
+    lesson_audit = manifest.get("lesson_audit", {"lessons": []})
+    prior_lessons = {
+        row["slug"]: row["body_sha256"]
+        for row in lesson_audit["lessons"]
+    }
+    prior_skills = {row["name"]: row for row in manifest["skills"]}
+    changed_lessons = [
+        item for item in lesson_snapshot
+        if prior_lessons.get(item["slug"]) != curator_report_sha256(item["body"])
+    ]
+    changed_skills = [
+        record for record in eligible
+        if _skill_changed(record, prior_skills.get(record["name"]), previous["created_at"])
+    ]
+    return {**skill_audit, "skills": changed_skills}, changed_lessons
 
 
 def _collect_inventory_entry_groups(
@@ -2810,10 +2870,9 @@ def _collect_inventory_entry_groups(
         logger.debug("curator: skill inventory render failed", exc_info=True)
         raise _InventoryCollectionError("skill_files", exc) from exc
 
-    stale_text, _n_stale = _collect_stale_lessons(conn)
-    merge_verdicts = _collect_merge_verdicts(
-        conn, {entry.key for entry in lesson_entries},
-    )
+    lesson_scope = set(lesson_review_bytes)
+    stale_text, _n_stale = _collect_stale_lessons(conn, lesson_scope)
+    merge_verdicts = _collect_merge_verdicts(conn, lesson_scope)
     return (
         lesson_entries,
         skill_entries,
@@ -3123,6 +3182,8 @@ def _collect_inventory_batches(
     conn: sqlite3.Connection,
     skill_audit: dict | None = None,
     lesson_snapshot: list[dict] | None = None,
+    *,
+    include_concepts: bool = True,
 ) -> tuple[list[_InventoryBatch], int, int, int]:
     (
         lesson_entries,
@@ -3137,7 +3198,7 @@ def _collect_inventory_batches(
             conn, skill_audit=skill_audit, lesson_snapshot=lesson_snapshot,
         )
     )
-    concept_entries, n_concepts = _collect_concept_entries(conn)
+    concept_entries, n_concepts = _collect_concept_entries(conn) if include_concepts else ([], 0)
     entries = promotion_entries + lesson_entries + skill_entries + concept_entries
     chunks = _chunk_inventory_entries(entries)
     total = len(chunks)
@@ -3159,6 +3220,27 @@ def _collect_inventory_batches(
         batches.append(batch)
         cursor += len(chunk)
     return batches, n_lessons, n_skills, n_concepts
+
+
+def _plan_review(
+    conn: sqlite3.Connection, skill_audit: dict, lesson_snapshot: list[dict],
+    fingerprint: str, *, scheduled: bool,
+) -> tuple[list[_InventoryBatch], int, int, int]:
+    try:
+        prior = _last_endorsed_inventory(conn)
+        if scheduled:
+            skill_audit, lesson_snapshot = _scheduled_review_inputs(
+                prior, skill_audit, lesson_snapshot,
+            )
+            if not lesson_snapshot and not skill_audit["skills"]:
+                return [], 0, 0, 0
+        elif prior and prior["inventory_fingerprint"] == fingerprint:
+            return [], 0, 0, 0
+    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, AttributeError) as exc:
+        raise _InventoryCollectionError("previous_audit", exc) from exc
+    return _collect_inventory_batches(
+        conn, skill_audit, lesson_snapshot, include_concepts=not scheduled,
+    )
 
 
 def _summarize_batch_entries(batches: list[_InventoryBatch]) -> str:
@@ -3358,41 +3440,24 @@ def run_curator_pass(force: bool = False, *, scheduled: bool = False) -> str:
                 )
                 return f"below_threshold lessons={n_lessons}"
 
-            last_fingerprint, last_fingerprint_ts = _last_inventory_fingerprint(conn)
-            # Scheduled passes deliberately re-run unchanged content: relevance,
-            # CLI behavior, and external alternatives can change even when local
-            # bytes do not. Manual duplicate calls still debounce for safety/cost.
-            if last_fingerprint == fingerprint and not scheduled:
-                ts_part = (
-                    f" endorsed_ts={last_fingerprint_ts}"
-                    if last_fingerprint_ts else ""
-                )
-                outcome = (
-                    f"unchanged_inventory {INVENTORY_FINGERPRINT_KEY}="
-                    f"{fingerprint}{ts_part} lessons={n_lessons} "
-                    f"skills={n_skills} concepts={n_concepts}"
-                )
-                _record_curator_pass(conn, now, outcome)
-                return (
-                    "unchanged_inventory "
-                    f"fingerprint={fingerprint[:12]}{ts_part}"
-                )
-
-            # Concepts enrich the review but do NOT lower the lesson threshold —
-            # a curator pass is only worth a child spawn when there's a real
-            # lesson/skill inventory to audit; concepts ride along in the bounded
-            # batches.
             try:
-                batches, _n_lessons, _n_skills, _n_concepts = (
-                    _collect_inventory_batches(
-                        conn, skill_audit=skill_audit,
-                        lesson_snapshot=collection.snapshot["lessons"],
-                    )
+                batches, checked_lessons, checked_skills, checked_concepts = _plan_review(
+                    conn, skill_audit, collection.snapshot["lessons"], fingerprint,
+                    scheduled=scheduled,
                 )
             except _InventoryCollectionError as exc:
                 out = exc.outcome()
                 _record_curator_pass(conn, now, out)
                 return out
+            if not batches:
+                _, endorsed_at = _last_inventory_fingerprint(conn)
+                ts_part = f" endorsed_ts={endorsed_at}" if endorsed_at else ""
+                out = (
+                    f"unchanged_inventory {INVENTORY_FINGERPRINT_KEY}={fingerprint}{ts_part} "
+                    f"lessons={n_lessons} skills={n_skills} concepts={n_concepts}"
+                )
+                _record_curator_pass(conn, now, out)
+                return f"unchanged_inventory fingerprint={fingerprint[:12]}{ts_part}"
 
             # Ensure reports dir exists before the child tries to write into it.
             CURATOR_REPORTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -3444,7 +3509,7 @@ def run_curator_pass(force: bool = False, *, scheduled: bool = False) -> str:
                 f"batches={len(batches)} "
                 f"batch_entries={_summarize_batch_entries(batches)} "
                 f"max_batch_chars={max((b.char_count for b in batches), default=0)} "
-                f"lessons={n_lessons} skills={n_skills} concepts={n_concepts} "
+                f"lessons={checked_lessons} skills={checked_skills} concepts={checked_concepts} "
                 f"manifest={Path(manifest_path).name} "
                 f"research={'on' if CURATOR_WEB_RESEARCH else 'off'}"
             )
