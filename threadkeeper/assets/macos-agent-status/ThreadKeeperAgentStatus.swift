@@ -413,31 +413,13 @@ private func choiceOptions(_ values: [String], preserving preserved: [String] = 
     }
 }
 
-private let hourScheduleChoices = [
-    ChoiceOption("0", label: "Off"),
-    ChoiceOption("30", label: "0.008 h"),
-    ChoiceOption("60", label: "0.017 h"),
-    ChoiceOption("300", label: "0.083 h"),
-    ChoiceOption("900", label: "0.25 h"),
-    ChoiceOption("1800", label: "0.5 h"),
-    ChoiceOption("3600", label: "1 h"),
-    ChoiceOption("10800", label: "3 h"),
-    ChoiceOption("21600", label: "6 h"),
-    ChoiceOption("43200", label: "12 h"),
-    ChoiceOption("86400", label: "24 h · 1 day"),
-    ChoiceOption("172800", label: "48 h · 2 days"),
-    ChoiceOption("259200", label: "72 h · 3 days"),
-    ChoiceOption("604800", label: "168 h · 7 days"),
-    ChoiceOption("2592000", label: "720 h · 30 days"),
-]
+private let scheduleChoices = [
+    "0", "3", "5", "10", "15", "30", "60", "120", "300", "600", "900", "1800",
+    "3600", "7200", "10800", "21600", "43200", "86400", "172800", "259200",
+    "302400", "604800", "1209600", "2592000",
+].map { ChoiceOption($0, label: intervalLabel($0)) }
 
-private let notifyPollChoices = [
-    ChoiceOption("0", label: "Off"),
-    ChoiceOption("30", label: "30 s"),
-    ChoiceOption("60", label: "60 s"),
-    ChoiceOption("120", label: "2 min"),
-    ChoiceOption("300", label: "5 min"),
-]
+private let notifyPollChoices = Array(scheduleChoices.prefix(9))
 
 private let notifyChannelChoices = [
     ChoiceOption("macos,log", label: "Banner + log"),
@@ -457,6 +439,9 @@ private let notifyCooldownChoices = [
 
 private let scheduleDefaultValues: [String: String] = [
     "THREADKEEPER_INGEST_INTERVAL_S": "3",
+    "THREADKEEPER_SPAWN_BUDGET_POLL_S": "10",
+    "THREADKEEPER_MEMORY_GUARD_POLL_S": "30",
+    "THREADKEEPER_MODEL_ROUTER_INTERVAL_S": "604800",
     "THREADKEEPER_RETENTION_INTERVAL_S": "0",
     "THREADKEEPER_AUTO_UPDATE_INTERVAL_S": "86400",
     "THREADKEEPER_SKILL_UPDATE_INTERVAL_S": "302400",
@@ -473,13 +458,13 @@ private let scheduleDefaultValues: [String: String] = [
     "THREADKEEPER_DIALECTIC_VALIDATE_INTERVAL_S": "0",
 ]
 
-private let memoryLimitChoices = choiceOptions([
-    "0", "256", "512", "768", "1024", "1536", "2048", "3072",
+private let memoryLimitChoices = [ChoiceOption("0", label: "Off")] + choiceOptions([
+    "256", "512", "768", "1024", "1536", "2048", "3072",
     "4096", "6144", "8192", "12288",
 ])
 
 private let eventCountChoices = choiceOptions([
-    "1", "2", "5", "10", "20", "50", "100",
+    "0", "1", "2", "5", "10", "20", "50", "100",
 ])
 
 private let serverCountChoices = choiceOptions([
@@ -521,14 +506,6 @@ private let baseEnvSettingDefinitions: [EnvSettingDefinition] = [
     ),
     EnvSettingDefinition(
         group: "Core",
-        key: "THREADKEEPER_AUTO_UPDATE_INTERVAL_S",
-        title: "Auto-update interval (hours)",
-        detail: "Choose the cadence in hours; Off disables package checks.",
-        defaultValue: "86400",
-        kind: .choice(hourScheduleChoices)
-    ),
-    EnvSettingDefinition(
-        group: "Core",
         key: "THREADKEEPER_AUTO_UPDATE_RESTART",
         title: "Restart after update",
         detail: "Exits the MCP server after an update so the host reloads it.",
@@ -545,86 +522,45 @@ private let baseEnvSettingDefinitions: [EnvSettingDefinition] = [
     ),
 
     EnvSettingDefinition(
-        group: "Learning Loops",
-        key: "THREADKEEPER_SHADOW_REVIEW_INTERVAL_S",
-        title: "Shadow review interval",
-        detail: "Reviews closed work for memory or skill candidates.",
-        defaultValue: "0",
-        kind: .choice(hourScheduleChoices)
+        group: "Learning",
+        key: "THREADKEEPER_AUTO_REVIEW",
+        title: "Review on close",
+        detail: "Let the Archivist review substantial threads when they close.",
+        defaultValue: "false",
+        kind: .toggle
     ),
     EnvSettingDefinition(
-        group: "Learning Loops",
-        key: "THREADKEEPER_CURATOR_INTERVAL_S",
-        title: "Curator interval",
-        detail: "Audits and consolidates materialized lessons.",
-        defaultValue: "259200",
-        kind: .choice(hourScheduleChoices)
+        group: "Learning",
+        key: "THREADKEEPER_CURATOR_WEB_RESEARCH",
+        title: "Web research",
+        detail: "Allow the Curator to request external research during a pass.",
+        defaultValue: "false",
+        kind: .toggle
     ),
     EnvSettingDefinition(
-        group: "Learning Loops",
-        key: "THREADKEEPER_EXTRACT_INTERVAL_S",
-        title: "Extract interval",
-        detail: "Mines recent dialog for structured memory candidates.",
-        defaultValue: "0",
-        kind: .choice(hourScheduleChoices)
+        group: "Learning",
+        key: "THREADKEEPER_CURATOR_DESTRUCTIVE",
+        title: "Apply edits",
+        detail: "Allow changes and removals. Turn off for reports only.",
+        defaultValue: "true",
+        kind: .toggle
     ),
     EnvSettingDefinition(
-        group: "Learning Loops",
-        key: "THREADKEEPER_CANDIDATE_REVIEW_INTERVAL_S",
-        title: "Candidate review interval",
-        detail: "Promotes or rejects extracted candidates.",
-        defaultValue: "0",
-        kind: .choice(hourScheduleChoices)
+        group: "Learning",
+        key: "THREADKEEPER_EVOLVE_AUTOLAND",
+        title: "Auto-merge",
+        detail: "Allow eligible Evolve pull requests to merge after checks pass.",
+        defaultValue: "true",
+        kind: .toggle
     ),
     EnvSettingDefinition(
-        group: "Learning Loops",
-        key: "THREADKEEPER_EVOLVE_REVIEW_INTERVAL_S",
-        title: "Evolve review interval",
-        detail: "Reviews proposed code or docs evolution work.",
-        defaultValue: "0",
-        kind: .choice(hourScheduleChoices)
+        group: "Core",
+        key: "THREADKEEPER_SKILL_HISTORY_GATE",
+        title: "Check skills against past requests",
+        detail: "Send selected examples and skill text to the model before publishing. Uses account quota.",
+        defaultValue: "true",
+        kind: .toggle
     ),
-    EnvSettingDefinition(
-        group: "Learning Loops",
-        key: "THREADKEEPER_EVOLVE_APPLY_INTERVAL_S",
-        title: "Evolve apply interval",
-        detail: "Applies promoted evolve work; keep deliberate.",
-        defaultValue: "0",
-        kind: .choice(hourScheduleChoices)
-    ),
-    EnvSettingDefinition(
-        group: "Learning Loops",
-        key: "THREADKEEPER_THREAD_JANITOR_INTERVAL_S",
-        title: "Thread janitor interval",
-        detail: "Closes idle working-memory threads.",
-        defaultValue: "0",
-        kind: .choice(hourScheduleChoices)
-    ),
-    EnvSettingDefinition(
-        group: "Learning Loops",
-        key: "THREADKEEPER_PROBE_INTERVAL_S",
-        title: "Probe interval",
-        detail: "Runs reliability probes at the selected hourly cadence.",
-        defaultValue: "0",
-        kind: .choice(hourScheduleChoices)
-    ),
-    EnvSettingDefinition(
-        group: "Learning Loops",
-        key: "THREADKEEPER_DIALECTIC_MINE_INTERVAL_S",
-        title: "Dialectic mine interval",
-        detail: "Finds candidate claims from dialog.",
-        defaultValue: "0",
-        kind: .choice(hourScheduleChoices)
-    ),
-    EnvSettingDefinition(
-        group: "Learning Loops",
-        key: "THREADKEEPER_DIALECTIC_VALIDATE_INTERVAL_S",
-        title: "Dialectic validate interval",
-        detail: "Validates queued dialectic claims.",
-        defaultValue: "0",
-        kind: .choice(hourScheduleChoices)
-    ),
-
     EnvSettingDefinition(
         group: "Memory And Budgets",
         key: "THREADKEEPER_MEMORY_NUDGE_INTERVAL",
@@ -642,7 +578,35 @@ private let baseEnvSettingDefinitions: [EnvSettingDefinition] = [
         kind: .choice(eventCountChoices)
     ),
     EnvSettingDefinition(
-        group: "Memory And Budgets",
+        group: "Agent limits",
+        key: "THREADKEEPER_SPAWN_TOKEN_BUDGET",
+        title: "Token limit",
+        detail: "Pause new agents after this many recorded tokens in 24 hours.",
+        defaultValue: "0",
+        kind: .choice([ChoiceOption("0", label: "No limit")] + [10000, 50000, 100000, 250000, 500000, 1000000, 5000000].map {
+            ChoiceOption(String($0), label: $0.formatted())
+        })
+    ),
+    EnvSettingDefinition(
+        group: "Agent limits",
+        key: "THREADKEEPER_SPAWN_COST_BUDGET_USD",
+        title: "Spending limit",
+        detail: "Pause new agents after this much recorded spend in 24 hours.",
+        defaultValue: "0",
+        kind: .choice([ChoiceOption("0", label: "No limit")] + [1, 5, 10, 25, 50, 100, 250, 500].map {
+            ChoiceOption(String($0), label: "$\($0)")
+        })
+    ),
+    EnvSettingDefinition(
+        group: "Agent limits",
+        key: "THREADKEEPER_SPAWN_MAX_RUNTIME_S",
+        title: "Time limit",
+        detail: "Maximum runtime for an agent. Off removes the time limit.",
+        defaultValue: "3600",
+        kind: .choice(scheduleChoices)
+    ),
+    EnvSettingDefinition(
+        group: "Agent limits",
         key: "THREADKEEPER_SPAWN_BUDGET_MB",
         title: "Spawn budget",
         detail: "Aggregate child-agent RSS budget in MB; 0 disables.",
@@ -652,16 +616,32 @@ private let baseEnvSettingDefinitions: [EnvSettingDefinition] = [
     EnvSettingDefinition(
         group: "Memory And Budgets",
         key: "THREADKEEPER_MEMORY_GUARD_WARN_MB",
-        title: "Memory guard warn",
-        detail: "Warn threshold per server process, in MB.",
+        title: "Warn per server",
+        detail: "Warn when one server reaches this many MB.",
         defaultValue: "1536",
         kind: .choice(memoryLimitChoices)
     ),
     EnvSettingDefinition(
         group: "Memory And Budgets",
         key: "THREADKEEPER_MEMORY_GUARD_KILL_MB",
-        title: "Memory guard kill",
-        detail: "Kill threshold per server process, in MB.",
+        title: "Stop one server",
+        detail: "Stop a server when it reaches this many MB.",
+        defaultValue: "3072",
+        kind: .choice(memoryLimitChoices)
+    ),
+    EnvSettingDefinition(
+        group: "Memory And Budgets",
+        key: "THREADKEEPER_MEMORY_GUARD_AGG_WARN_MB",
+        title: "Warn for all servers",
+        detail: "Warn when combined memory reaches this many MB.",
+        defaultValue: "2048",
+        kind: .choice(memoryLimitChoices)
+    ),
+    EnvSettingDefinition(
+        group: "Memory And Budgets",
+        key: "THREADKEEPER_MEMORY_GUARD_AGG_KILL_MB",
+        title: "Free memory",
+        detail: "Retire idle servers above this combined limit in MB.",
         defaultValue: "3072",
         kind: .choice(memoryLimitChoices)
     ),
@@ -751,6 +731,7 @@ final class EnvSettingsStore: ObservableObject {
     @Published var catalogError = ""
     @Published var configurationWarnings: [String] = []
     @Published var isDraftDirty = false
+    private var previousIntervals: [String: String] = [:]
     @Published var updatingCLIID = ""
     @Published var cliUpdateMessage = ""
 
@@ -759,7 +740,7 @@ final class EnvSettingsStore: ObservableObject {
     let envFileURL: URL
 
     var canSave: Bool {
-        validationMessages.isEmpty && !isSaving
+        isLoaded && validationMessages.isEmpty && !isSaving
     }
 
     var envPath: String {
@@ -770,30 +751,64 @@ final class EnvSettingsStore: ObservableObject {
         Self.boolValue(values[disableBackgroundDaemonsKey] ?? "") ?? false
     }
 
+    func intervalEnabled(_ setting: EnvSettingDefinition) -> Bool {
+        let value = values[setting.key] ?? setting.defaultValue
+        return (Double(value) ?? 0) > 0
+    }
+
+    private func limit(_ key: String) -> Double {
+        let fallback = baseEnvSettingDefinitions.first { $0.key == key }?.defaultValue
+        return Double(values[key] ?? fallback ?? "") ?? 0
+    }
+
+    func needsLimit(_ intervalKey: String) -> Bool {
+        switch intervalKey {
+        case "THREADKEEPER_SPAWN_BUDGET_POLL_S":
+            return limit("THREADKEEPER_SPAWN_BUDGET_MB") <= 0
+                && limit("THREADKEEPER_SPAWN_MAX_RUNTIME_S") <= 0
+        case "THREADKEEPER_MEMORY_GUARD_POLL_S":
+            return ["WARN", "KILL", "AGG_WARN", "AGG_KILL"].allSatisfy {
+                limit("THREADKEEPER_MEMORY_GUARD_\($0)_MB") <= 0
+            }
+        default:
+            return false
+        }
+    }
+
+    func setIntervalEnabled(_ enabled: Bool, for setting: EnvSettingDefinition) {
+        let key = setting.key
+        let current = values[key] ?? setting.defaultValue
+        if !enabled {
+            if intervalEnabled(setting) { previousIntervals[key] = current }
+            setValue("0", for: key)
+            return
+        }
+        let fallback = (Double(setting.defaultValue) ?? 0) > 0 ? setting.defaultValue : "3600"
+        setValue(previousIntervals[key] ?? fallback, for: key)
+    }
+
     var cliChoices: [ChoiceOption] {
         (catalog?.clis ?? []).map { ChoiceOption($0.id, label: $0.name) }
     }
 
     func roleCLIChoices(for role: LearningAgentDefinition) -> [ChoiceOption] {
         guard role.role != "model_router" else { return cliChoices }
-        return [ChoiceOption("auto", label: "Auto (model router)")] + cliChoices
+        return [ChoiceOption("auto", label: "Auto")] + cliChoices
     }
 
     var allDefinitions: [EnvSettingDefinition] {
         var definitions = baseEnvSettingDefinitions
         let clis = catalog?.clis ?? []
         let choices = cliChoices
-        let activeCLI = catalog?.activeCLI
-            ?? clis.first(where: \.installed)?.id
-            ?? "claude"
+        let activeCLI = catalog?.activeCLI ?? "Active host CLI (fallback Claude)"
         if !choices.isEmpty {
             definitions.append(EnvSettingDefinition(
                 group: "CLI Agents",
                 key: "THREADKEEPER_SPAWN__DEFAULT",
                 title: "Default CLI",
-                detail: "Inherited by every Learning Loop agent without an override.",
+                detail: "Used when a role has no specific CLI or built-in default.",
                 defaultValue: activeCLI,
-                kind: .choice(choices)
+                kind: .choice([ChoiceOption("auto", label: "Active host CLI")] + choices)
             ))
         }
         for cli in clis {
@@ -835,8 +850,10 @@ final class EnvSettingsStore: ObservableObject {
                 group: "Learning Loop Agents",
                 key: "THREADKEEPER_SPAWN__LOOP__\(token)",
                 title: "\(role.name) CLI",
-                detail: "Default inherits the global CLI. Auto lets the model router choose.",
-                defaultValue: role.cli.isEmpty ? activeCLI : role.cli,
+                detail: role.role == "model_router"
+                    ? "The router uses Claude by default. Choose a CLI to change it."
+                    : "Default inherits the global CLI. Auto lets the model router choose.",
+                defaultValue: inheritedCLI(for: role) ?? activeCLI,
                 kind: .choice(roleCLIChoices(for: role))
             ))
             let roleCLI = draftCLI(for: role)
@@ -846,8 +863,10 @@ final class EnvSettingsStore: ObservableObject {
                 group: "Learning Loop Agents",
                 key: roleModelKey,
                 title: "\(role.name) model",
-                detail: "Default inherits the selected CLI model.",
-                defaultValue: role.model.isEmpty ? "CLI managed" : role.model,
+                detail: role.role == "model_router" && roleCLI == "claude"
+                    ? "The router uses Opus by default on Claude."
+                    : "Default inherits the selected CLI model.",
+                defaultValue: inheritedModel(for: role),
                 kind: .model(choiceOptions(
                     models,
                     preserving: [values[roleModelKey] ?? ""]
@@ -879,29 +898,22 @@ final class EnvSettingsStore: ObservableObject {
                 group: "Learning Loop Agents",
                 key: effortKey,
                 title: "\(role.name) effort",
-                detail: "Default inherits the selected CLI effort.",
-                defaultValue: role.effort.isEmpty ? "CLI managed" : role.effort,
+                detail: role.role == "model_router" && roleCLI == "claude"
+                    ? "The router uses maximum effort by default on Claude."
+                    : "Default inherits the selected CLI effort.",
+                defaultValue: inheritedEffort(for: role),
                 kind: effortKind
             ))
-            if !role.intervalKey.isEmpty {
-                definitions.append(EnvSettingDefinition(
-                    group: "Learning Loop Agents",
-                    key: role.intervalKey,
-                    title: "\(role.name) schedule (hours)",
-                    detail: "Choose the cadence in hours; Off disables this schedule.",
-                    defaultValue: scheduleDefaultValues[role.intervalKey] ?? "0",
-                    kind: .choice(hourScheduleChoices)
-                ))
-            }
         }
-        for job in catalog?.mechanicalJobs ?? [] {
+        var schedules = Set<String>()
+        let agents = catalog?.agentRoles.map { ($0.intervalKey, $0.name) } ?? []
+        let jobs = catalog?.mechanicalJobs.map { ($0.intervalKey, $0.name) } ?? []
+        for (key, name) in agents + jobs where !key.isEmpty && schedules.insert(key).inserted {
             definitions.append(EnvSettingDefinition(
-                group: "System Automation",
-                key: job.intervalKey,
-                title: "\(job.name) schedule (hours)",
-                detail: "Choose the cadence in hours; Off disables this job.",
-                defaultValue: scheduleDefaultValues[job.intervalKey] ?? "0",
-                kind: .choice(hourScheduleChoices)
+                group: "Schedule", key: key, title: "\(name) schedule",
+                detail: "Choose how often to run.",
+                defaultValue: scheduleDefaultValues[key] ?? "0",
+                kind: .choice(scheduleChoices)
             ))
         }
         var seen: Set<String> = []
@@ -943,31 +955,35 @@ final class EnvSettingsStore: ObservableObject {
         return cli.effortOptions
     }
 
+    func inheritedCLI(for role: LearningAgentDefinition) -> String? {
+        if role.role == "model_router" { return "claude" }
+        let fallback = values["THREADKEEPER_SPAWN__DEFAULT"]
+        if let fallback, !fallback.isEmpty, fallback != "auto" { return fallback }
+        return catalog?.activeCLI
+    }
+
     func draftCLI(for role: LearningAgentDefinition) -> String {
-        let roleKey = "THREADKEEPER_SPAWN__LOOP__\(role.role.uppercased())"
-        if let explicit = values[roleKey], !explicit.isEmpty { return explicit }
-        if let fallback = values["THREADKEEPER_SPAWN__DEFAULT"], !fallback.isEmpty {
-            return fallback
-        }
-        return ""
+        values["THREADKEEPER_SPAWN__LOOP__\(role.role.uppercased())"] ?? inheritedCLI(for: role) ?? ""
+    }
+
+    func inheritedModel(for role: LearningAgentDefinition) -> String {
+        let cli = draftCLI(for: role)
+        if role.role == "model_router" && cli == "claude" { return "opus" }
+        return values["THREADKEEPER_SPAWN__MODEL__\(cli.uppercased())"] ?? "CLI default"
+    }
+
+    func inheritedEffort(for role: LearningAgentDefinition) -> String {
+        let cli = draftCLI(for: role)
+        if role.role == "model_router" && cli == "claude" { return "max" }
+        return values["THREADKEEPER_SPAWN__EFFORT__\(cli.uppercased())"] ?? "CLI default"
     }
 
     func draftModel(for role: LearningAgentDefinition) -> String {
-        let roleKey = "THREADKEEPER_SPAWN__MODEL__\(role.role.uppercased())"
-        if let explicit = values[roleKey], !explicit.isEmpty { return explicit }
-        let cli = draftCLI(for: role)
-        let cliKey = "THREADKEEPER_SPAWN__MODEL__\(cli.uppercased())"
-        if let inherited = values[cliKey], !inherited.isEmpty { return inherited }
-        return "CLI default"
+        values["THREADKEEPER_SPAWN__MODEL__\(role.role.uppercased())"] ?? inheritedModel(for: role)
     }
 
     func draftEffort(for role: LearningAgentDefinition) -> String {
-        let roleKey = "THREADKEEPER_SPAWN__EFFORT__\(role.role.uppercased())"
-        if let explicit = values[roleKey], !explicit.isEmpty { return explicit }
-        let cli = draftCLI(for: role)
-        let cliKey = "THREADKEEPER_SPAWN__EFFORT__\(cli.uppercased())"
-        if let inherited = values[cliKey], !inherited.isEmpty { return inherited }
-        return "CLI default"
+        values["THREADKEEPER_SPAWN__EFFORT__\(role.role.uppercased())"] ?? inheritedEffort(for: role)
     }
 
     func binding(for key: String) -> Binding<String> {
@@ -1011,6 +1027,7 @@ final class EnvSettingsStore: ObservableObject {
     }
 
     func loadEnv() {
+        previousIntervals.removeAll()
         do {
             if FileManager.default.fileExists(atPath: envFileURL.path) {
                 rawEnvText = try String(contentsOf: envFileURL, encoding: .utf8)
@@ -1022,7 +1039,9 @@ final class EnvSettingsStore: ObservableObject {
                 statusMessage = "A new .env will be created at \(envFileURL.path)"
             }
         } catch {
+            isLoaded = false
             statusMessage = "Could not read .env: \(error.localizedDescription)"
+            return
         }
         isLoaded = true
         isDraftDirty = false
@@ -1208,6 +1227,7 @@ final class EnvSettingsStore: ObservableObject {
             }
             agentStore?.refreshThreadKeeperToggleState()
             agentStore?.refresh()
+            refreshCatalog()
             return true
         } catch {
             statusMessage = "Save failed: \(error.localizedDescription)"
@@ -1301,11 +1321,20 @@ final class EnvSettingsStore: ObservableObject {
                     messages.append("\(definition.title) must be true or false.")
                 }
             case .choice(let choices):
-                if !choices.contains(where: { $0.value == value }) {
-                    warnings.append(
-                        "\(definition.title) keeps custom .env value \"\(value)\"; "
-                        + "choose a dropdown option to replace it."
-                    )
+                if definition.group == "Schedule" || definition.key == "THREADKEEPER_NOTIFY_POLL_S" {
+                    guard let seconds = Double(value), seconds.isFinite, seconds >= 0 else {
+                        messages.append("\(definition.title) needs a non-negative number of seconds.")
+                        continue
+                    }
+                } else if definition.group == "Agent limits" || definition.group == "Memory And Budgets"
+                            || definition.key == "THREADKEEPER_MENUBAR_RESTART_RSS_MB" {
+                    let permitsFraction = ["THREADKEEPER_SPAWN_COST_BUDGET_USD", "THREADKEEPER_SPAWN_MAX_RUNTIME_S"].contains(definition.key)
+                    let validType = permitsFraction || Int(value) != nil
+                    if !validType || Double(value).map({ $0.isFinite && $0 >= 0 }) != true {
+                        messages.append("\(definition.title) needs a valid, non-negative limit.")
+                    }
+                } else if !choices.isEmpty && !choices.contains(where: { $0.value == value }) {
+                    warnings.append("\(definition.title) uses a custom value. Review it in Advanced .env.")
                 }
             case .model:
                 break
@@ -1326,7 +1355,13 @@ final class EnvSettingsStore: ObservableObject {
             to: &messages,
             warnKey: "THREADKEEPER_MEMORY_GUARD_WARN_MB",
             killKey: "THREADKEEPER_MEMORY_GUARD_KILL_MB",
-            label: "Memory guard kill"
+            label: "Stop one server"
+        )
+        appendThresholdWarning(
+            to: &messages,
+            warnKey: "THREADKEEPER_MEMORY_GUARD_AGG_WARN_MB",
+            killKey: "THREADKEEPER_MEMORY_GUARD_AGG_KILL_MB",
+            label: "Free memory"
         )
         validationMessages = messages
         configurationWarnings = Array(Set(warnings)).sorted()
@@ -1338,45 +1373,13 @@ final class EnvSettingsStore: ObservableObject {
         killKey: String,
         label: String
     ) {
-        guard let warnRaw = values[warnKey],
-              let killRaw = values[killKey],
-              let warn = Double(warnRaw),
-              let kill = Double(killRaw),
-              kill < warn else {
-            return
-        }
+        let kill = limit(killKey)
+        guard kill > 0, kill < limit(warnKey) else { return }
         messages.append("\(label) should be greater than or equal to the warn threshold.")
     }
 
     private func requestThreadKeeperRestart() throws {
-        _ = try? agentStore?.runStatusCommand(arguments: ["--cleanup-memory"])
-
-        let process = Process()
-        let errPipe = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
-        process.arguments = ["-TERM", "-f", "threadkeeper.server"]
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = errPipe
-        defer {
-            errPipe.fileHandleForReading.closeFile()
-        }
-
-        try process.run()
-        process.waitUntilExit()
-        if process.terminationStatus == 0 || process.terminationStatus == 1 {
-            return
-        }
-
-        let err = String(
-            data: errPipe.fileHandleForReading.readDataToEndOfFile(),
-            encoding: .utf8
-        ) ?? "pkill failed"
-        throw NSError(
-            domain: "ThreadKeeperEnvSettings",
-            code: Int(process.terminationStatus),
-            userInfo: [NSLocalizedDescriptionKey: err.trimmingCharacters(in: .whitespacesAndNewlines)]
-        )
+        try AgentStatusStore.requestThreadKeeperRestart(timeout: 5.0)
     }
 
     private func loadPresetSlots() {
@@ -1452,6 +1455,7 @@ final class EnvSettingsStore: ObservableObject {
         definitions: [EnvSettingDefinition]
     ) -> String {
         let knownKeys = Set(definitions.map(\.key))
+        let existing = extractKnownValues(from: raw, definitions: definitions)
         let rawLines = raw.components(separatedBy: .newlines)
         let activeCanonicalKeys = Set(rawLines.compactMap { line -> String? in
             guard let parsed = parseEnvLine(line), !parsed.isCommented,
@@ -1483,6 +1487,10 @@ final class EnvSettingsStore: ObservableObject {
                 continue
             }
             seen.insert(canonicalKey)
+            if canonicalKey == parsed.key, existing[canonicalKey] == values[canonicalKey] {
+                output.append(line)
+                continue
+            }
 
             let value = values[canonicalKey]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let comment = inlineComment(in: line)
@@ -1980,7 +1988,7 @@ final class AgentStatusStore: ObservableObject {
         guard let text = try? String(contentsOf: envFileURL, encoding: .utf8) else {
             return false
         }
-        for line in text.components(separatedBy: .newlines) {
+        for line in text.components(separatedBy: .newlines).reversed() {
             guard let parsed = parseEnvAssignment(line),
                   !parsed.isCommented,
                   parsed.key == disableBackgroundDaemonsKey else {
@@ -2008,7 +2016,7 @@ final class AgentStatusStore: ObservableObject {
         try requestThreadKeeperRestart(timeout: 5.0)
     }
 
-    nonisolated private static func requestThreadKeeperRestart(timeout: TimeInterval) throws {
+    nonisolated static func requestThreadKeeperRestart(timeout: TimeInterval) throws {
         let process = Process()
         let errPipe = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
@@ -2462,6 +2470,16 @@ struct EnvSettingsView: View {
                     .truncationMode(.middle)
             }
             Spacer()
+            Toggle(isOn: Binding(
+                get: { !envStore.isThreadKeeperDisabled },
+                set: { envStore.setValue($0 ? "false" : "true", for: disableBackgroundDaemonsKey) }
+            )) {
+                Text(envStore.isThreadKeeperDisabled ? "Background paused" : "Background enabled")
+            }
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .help("Pause all background schedules without changing their individual settings. Save & Restart to apply.")
+            Divider().frame(height: 22)
             PresetMenu(envStore: envStore)
             Button {
                 envStore.reloadEnvWithConfirmation()
@@ -2519,7 +2537,9 @@ struct EnvSettingsView: View {
     private var learningAgentsSection: some View {
         SettingsScroll(
             title: "Learning Loop Agents",
-            subtitle: "Each card is an actual LLM-backed role. Model and effort inherit from its selected CLI unless overridden."
+            subtitle: envStore.isThreadKeeperDisabled
+                ? "Background schedules are paused. Your individual settings are saved."
+                : "Set when each agent works. Auto lets the model router choose the CLI, model and effort."
         ) {
             if !runtimeOverrideWarnings.isEmpty {
                 SettingsWarningBox(messages: runtimeOverrideWarnings)
@@ -2536,7 +2556,9 @@ struct EnvSettingsView: View {
     private var automationSection: some View {
         SettingsScroll(
             title: "System Automation",
-            subtitle: "Deterministic background jobs. These jobs do not use an LLM model or reasoning effort."
+            subtitle: envStore.isThreadKeeperDisabled
+                ? "Background schedules are paused. Enable Background to resume them."
+                : "Local jobs handle imports, updates and resource limits without calling a model."
         ) {
             catalogState
             LazyVGrid(columns: automationColumns, alignment: .leading, spacing: 14) {
@@ -2544,13 +2566,8 @@ struct EnvSettingsView: View {
                     AutomationJobCard(job: job, envStore: envStore)
                 }
             }
-            let mechanicalKeys = Set(
-                (envStore.catalog?.mechanicalJobs ?? []).map(\.intervalKey)
-            )
             let core = baseEnvSettingDefinitions.filter {
-                $0.group == "Core"
-                    && !mechanicalKeys.contains($0.key)
-                    && $0.key != "THREADKEEPER_NO_EMBEDDINGS"
+                $0.group == "Core" && $0.key != disableBackgroundDaemonsKey && $0.key != "THREADKEEPER_NO_EMBEDDINGS"
             }
             if !core.isEmpty {
                 EnvSettingSection(title: "Runtime", definitions: core, envStore: envStore)
@@ -2565,9 +2582,9 @@ struct EnvSettingsView: View {
         ) {
             LazyVGrid(columns: automationColumns, alignment: .leading, spacing: 14) {
                 EnvSettingSection(
-                    title: "Search",
+                    title: "Search and agent limits",
                     definitions: baseEnvSettingDefinitions.filter {
-                        $0.key == "THREADKEEPER_NO_EMBEDDINGS"
+                        $0.key == "THREADKEEPER_NO_EMBEDDINGS" || $0.group == "Agent limits"
                     },
                     envStore: envStore
                 )
@@ -2626,8 +2643,9 @@ struct EnvSettingsView: View {
                 Button("Import into form") { envStore.importRawIntoForm() }
                 Button("Preview form changes") { envStore.syncFormToRaw() }
             }
-            if !envStore.configurationWarnings.isEmpty {
-                SettingsWarningBox(messages: envStore.configurationWarnings)
+            let diagnostics = envStore.validationMessages + envStore.configurationWarnings
+            if !diagnostics.isEmpty {
+                SettingsWarningBox(messages: diagnostics)
             }
             TextEditor(text: envStore.rawDraftBinding())
                 .font(.system(size: 12, weight: .regular, design: .monospaced))
@@ -2708,21 +2726,23 @@ struct EnvSettingsView: View {
             let remaining = envStore.validationMessages.count - 1
             return remaining > 0 ? "\(first) +\(remaining) more" : first
         }
-        if let first = envStore.configurationWarnings.first {
-            let remaining = envStore.configurationWarnings.count - 1
-            return remaining > 0 ? "\(first) +\(remaining) more" : first
+        if envStore.isDraftDirty { return "Unsaved changes" }
+        if !envStore.configurationWarnings.isEmpty {
+            return "Review \(envStore.configurationWarnings.count) settings in Advanced .env"
         }
         return envStore.statusMessage
     }
 
     private var footerIcon: String {
         if !envStore.validationMessages.isEmpty { return "xmark.octagon.fill" }
+        if envStore.isDraftDirty { return "pencil.circle" }
         if !envStore.configurationWarnings.isEmpty { return "exclamationmark.triangle.fill" }
         return "checkmark.circle"
     }
 
     private var footerColor: Color {
         if !envStore.validationMessages.isEmpty { return .red }
+        if envStore.isDraftDirty { return .accentColor }
         if !envStore.configurationWarnings.isEmpty { return .orange }
         return .green
     }
@@ -2862,11 +2882,11 @@ struct CLISettingsCard: View {
             }
             Divider()
             if let model = envStore.definition(for: modelKey) {
-                EnvSettingRow(definition: model, envStore: envStore, showKey: false)
+                EnvSettingRow(definition: model, envStore: envStore)
             }
             if cli.effortMode == "independent",
                let effort = envStore.definition(for: effortKey) {
-                EnvSettingRow(definition: effort, envStore: envStore, showKey: false)
+                EnvSettingRow(definition: effort, envStore: envStore)
             } else if !cli.effortNote.isEmpty {
                 Label(cli.effortNote, systemImage: "info.circle")
                     .font(.system(size: 11))
@@ -2915,6 +2935,46 @@ struct CLISettingsCard: View {
     }
 }
 
+struct AgentSchedule: View {
+    let role: LearningAgentDefinition
+    @ObservedObject var envStore: EnvSettingsStore
+
+    var body: some View {
+        switch role.role {
+        case "archivist":
+            setting("THREADKEEPER_AUTO_REVIEW")
+        case "curator_researcher":
+            setting("THREADKEEPER_CURATOR_WEB_RESEARCH")
+            sharedInfo("Curator")
+        case "evolve_researcher":
+            sharedInfo("Evolve reviewer")
+        default:
+            if let schedule = envStore.definition(for: role.intervalKey) {
+                AutomationScheduleRow(definition: schedule, envStore: envStore)
+            }
+            if role.role == "curator" { setting("THREADKEEPER_CURATOR_DESTRUCTIVE") }
+            if role.role == "evolve_applier" { setting("THREADKEEPER_EVOLVE_AUTOLAND") }
+            if role.role == "evolve_reviewer" {
+                Text("This schedule also controls Evolve researcher.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func sharedInfo(_ owner: String) -> some View {
+        let current = envStore.values[role.intervalKey] ?? scheduleDefaultValues[role.intervalKey] ?? "0"
+        return Label("Runs with \(owner) · \(humanSchedule(current))", systemImage: "link")
+            .font(.caption).foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder
+    private func setting(_ key: String) -> some View {
+        if let definition = envStore.definition(for: key) {
+            EnvSettingRow(definition: definition, envStore: envStore)
+        }
+    }
+}
+
 struct LearningAgentCard: View {
     let role: LearningAgentDefinition
     @ObservedObject var envStore: EnvSettingsStore
@@ -2935,7 +2995,12 @@ struct LearningAgentCard: View {
     private var draftCLIText: String {
         draftCLI.isEmpty ? "Active host CLI (fallback Claude)" : draftCLI
     }
+    private var runtimeSummary: String {
+        [runtimeCLIText, runtimeModelText, runtimeCLI?.effortMode == "independent" ? runtimeEffortText : ""]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+    }
     private var hasPendingPreview: Bool {
+        guard !isRouted else { return false }
         let differs = draftCLIText != runtimeCLIText
             || envStore.draftModel(for: role) != runtimeModelText
             || (cli?.effortMode == "independent"
@@ -2963,50 +3028,39 @@ struct LearningAgentCard: View {
                 ImpactLine(icon: "square.and.pencil", label: "Writes", value: role.writes)
             }
             Divider()
+            AgentSchedule(role: role, envStore: envStore)
+            Divider()
             if let definition = envStore.definition(for: "THREADKEEPER_SPAWN__LOOP__\(token)") {
-                EnvSettingRow(definition: definition, envStore: envStore, showKey: false)
+                EnvSettingRow(definition: definition, envStore: envStore)
             }
             if isRouted {
                 RouterAssignmentLine(role: role)
+                if envStore.values[roleModelKey] != nil || envStore.values["THREADKEEPER_SPAWN__EFFORT__\(token)"] != nil {
+                    Text(role.routed == true
+                        ? "Manual choices are saved. Select a CLI to use them again."
+                        : "Until the router assigns a model, current defaults and manual choices apply.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             } else {
                 if let definition = envStore.definition(for: "THREADKEEPER_SPAWN__MODEL__\(token)") {
-                    EnvSettingRow(definition: definition, envStore: envStore, showKey: false)
+                    EnvSettingRow(definition: definition, envStore: envStore)
                 }
                 if cli?.effortMode == "independent",
                    let definition = envStore.definition(for: "THREADKEEPER_SPAWN__EFFORT__\(token)") {
-                    EnvSettingRow(definition: definition, envStore: envStore, showKey: false)
+                    EnvSettingRow(definition: definition, envStore: envStore)
                 } else if let cli, !cli.effortNote.isEmpty {
                     Label(cli.effortNote, systemImage: "slider.horizontal.below.square.filled.and.square")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
             }
-            if !role.intervalKey.isEmpty,
-               let schedule = envStore.definition(for: role.intervalKey) {
-                EnvSettingRow(definition: schedule, envStore: envStore, showKey: false)
-                ScheduleHint(
-                    value: envStore.values[role.intervalKey] ?? "",
-                    defaultValue: schedule.defaultValue
-                )
-            } else {
-                Label("Runs on demand; no autonomous schedule.", systemImage: "hand.tap")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+            if !isRouted {
+                Text("Current runtime: \(runtimeSummary)")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .help([role.cliSource, role.modelSource, role.effortSource].joined(separator: " · "))
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            HStack(spacing: 6) {
-                Text("Current runtime:").foregroundStyle(.secondary)
-                Text(runtimeCLIText).fontWeight(.semibold)
-                Text("→").foregroundStyle(.tertiary)
-                Text(runtimeModelText).fontWeight(.semibold)
-                if runtimeCLI?.effortMode == "independent" {
-                    Text("→").foregroundStyle(.tertiary)
-                    Text(runtimeEffortText).fontWeight(.semibold)
-                }
-                Spacer()
-                Text("\(role.cliSource) · \(role.modelSource) · \(role.effortSource)")
-                    .foregroundStyle(.tertiary)
-            }
-            .font(.system(size: 10))
             if hasProcessOverride {
                 Label(
                     "Overridden by process environment; saving .env will not take precedence until that override is removed.",
@@ -3015,7 +3069,7 @@ struct LearningAgentCard: View {
                 .font(.system(size: 10))
                 .foregroundStyle(.orange)
             }
-            if let runtimeCLI,
+            if !isRouted, let runtimeCLI, runtimeCLI.effortMode == "independent",
                !role.effort.isEmpty,
                !envStore.effortOptions(
                     for: runtimeCLI,
@@ -3029,19 +3083,9 @@ struct LearningAgentCard: View {
                 .foregroundStyle(.orange)
             }
             if hasPendingPreview {
-                HStack(spacing: 6) {
-                    Text(envStore.isDraftDirty ? "Pending draft preview:" : "File configuration:")
-                        .foregroundStyle(.secondary)
-                    Text(draftCLIText).fontWeight(.semibold)
-                    Text("→").foregroundStyle(.tertiary)
-                    Text(envStore.draftModel(for: role)).fontWeight(.semibold)
-                    if cli?.effortMode == "independent" {
-                        Text("→").foregroundStyle(.tertiary)
-                        Text(envStore.draftEffort(for: role)).fontWeight(.semibold)
-                    }
-                }
-                .font(.system(size: 10))
-                .foregroundStyle(.blue)
+                Text("Pending draft preview: \(draftCLIText) · \(envStore.draftModel(for: role)) · \(envStore.draftEffort(for: role))")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let cli,
                let selectedModel = envStore.values[roleModelKey],
@@ -3054,7 +3098,7 @@ struct LearningAgentCard: View {
                 .font(.system(size: 10))
                 .foregroundStyle(.orange)
             }
-            if let cli,
+            if let cli, cli.effortMode == "independent",
                let effort = envStore.values["THREADKEEPER_SPAWN__EFFORT__\(token)"],
                !effort.isEmpty,
                !envStore.effortOptions(
@@ -3085,7 +3129,7 @@ struct RouterAssignmentLine: View {
     }
 
     private var text: String {
-        guard role.routed == true else { return "No decision yet — follows active CLI" }
+        guard role.routed == true else { return "Auto · waiting for a model assignment" }
         let effort = role.effort.isEmpty ? "" : " · \(role.effort)"
         return "Model router: \(role.cli) · \(role.model)\(effort)\(sinceText)"
     }
@@ -3109,15 +3153,14 @@ struct AutomationJobCard: View {
                     Text(job.description).font(.system(size: 11)).foregroundStyle(.secondary)
                 }
                 Spacer()
-                StatusBadge(text: "Mechanical", color: .secondary)
             }
             if let definition = envStore.definition(for: job.intervalKey) {
                 Divider()
                 AutomationScheduleRow(definition: definition, envStore: envStore)
-                ScheduleHint(
-                    value: envStore.values[job.intervalKey] ?? "",
-                    defaultValue: definition.defaultValue
-                )
+                if envStore.intervalEnabled(definition) && envStore.needsLimit(job.intervalKey) {
+                    Label("Waiting for a limit. Set one in Memory & Budgets.", systemImage: "info.circle")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
         }
         .settingsCardSurface()
@@ -3129,52 +3172,46 @@ struct AutomationScheduleRow: View {
     @ObservedObject var envStore: EnvSettingsStore
 
     var body: some View {
+        let enabled = envStore.intervalEnabled(definition)
         HStack(spacing: 8) {
-            Text("Schedule (hours)")
-                .font(.system(size: 11, weight: .semibold))
-                .lineLimit(1)
-                .layoutPriority(1)
-            Spacer(minLength: 8)
-            Picker("Schedule (hours)", selection: envStore.binding(for: definition.key)) {
+            Toggle(enabled ? "On" : "Off", isOn: Binding(
+                get: { envStore.intervalEnabled(definition) },
+                set: { envStore.setIntervalEnabled($0, for: definition) }
+            ))
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .foregroundStyle(enabled ? Color.accentColor : Color.secondary)
+            .accessibilityLabel(definition.title)
+            Spacer(minLength: 4)
+            Picker("Schedule", selection: envStore.binding(for: definition.key)) {
                 Text(inheritedDefaultLabel(for: definition)).tag("")
-                ForEach(choicesIncludingCurrent, id: \.value) { choice in
+                ForEach(choices, id: \.value) { choice in
                     Text(choice.label).tag(choice.value)
                 }
             }
             .labelsHidden()
+            .accessibilityLabel("Frequency for \(definition.title)")
             .pickerStyle(.menu)
-            .frame(minWidth: 135, idealWidth: 170, maxWidth: 190)
+            .frame(maxWidth: 180)
             Button {
                 envStore.setValue("", for: definition.key)
             } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .foregroundStyle(.tertiary)
+                Image(systemName: "arrow.counterclockwise")
             }
             .buttonStyle(.plain)
-            .disabled((envStore.values[definition.key] ?? "").isEmpty)
-            .accessibilityLabel(
-                "Use inherited \(concreteDefaultLabel(for: definition)) for \(jobLabel)"
-            )
-            .help("Use inherited value: \(concreteDefaultLabel(for: definition))")
+            .disabled(envStore.values[definition.key] == nil)
+            .accessibilityLabel("Reset \(definition.title)")
+            .help("Reset to \(concreteDefaultLabel(for: definition))")
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var choicesIncludingCurrent: [ChoiceOption] {
-        guard case .choice(let choices) = definition.kind,
-              let current = envStore.values[definition.key],
-              !current.isEmpty,
-              !choices.contains(where: { $0.value == current }) else {
-            if case .choice(let choices) = definition.kind { return choices }
-            return []
+    private var choices: [ChoiceOption] {
+        guard case .choice(let options) = definition.kind else { return [] }
+        let current = envStore.values[definition.key] ?? ""
+        guard !current.isEmpty, !options.contains(where: { $0.value == current }) else {
+            return options
         }
-        return choices + [
-            ChoiceOption(current, label: "From .env · \(hourChoiceLabel(current))")
-        ]
-    }
-
-    private var jobLabel: String {
-        definition.title.replacingOccurrences(of: " schedule (hours)", with: "")
+        return options + [ChoiceOption(current, label: intervalLabel(current))]
     }
 }
 
@@ -3188,28 +3225,10 @@ struct ImpactLine: View {
             Image(systemName: icon).foregroundStyle(.secondary).frame(width: 14)
             VStack(alignment: .leading, spacing: 1) {
                 Text(label).font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-                Text(value).font(.system(size: 11)).lineLimit(2)
+                Text(value).font(.system(size: 11)).fixedSize(horizontal: false, vertical: true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-struct ScheduleHint: View {
-    let value: String
-    let defaultValue: String
-
-    var body: some View {
-        let explicit = !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let effectiveValue = explicit ? value : defaultValue
-        let label = explicit
-            ? humanSchedule(effectiveValue)
-            : "\(humanSchedule(effectiveValue)) · inherited"
-        Label(label, systemImage: "clock")
-            .font(.system(size: 10, weight: .medium))
-            .foregroundStyle(.secondary)
-            .padding(.leading, 10)
-            .accessibilityLabel("Schedule: \(label)")
     }
 }
 
@@ -3247,15 +3266,27 @@ struct StatusBadge: View {
 
 struct SettingsWarningBox: View {
     let messages: [String]
+    @State private var expanded = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(messages, id: \.self) { message in
-                Label(message, systemImage: "exclamationmark.triangle.fill")
-                    .font(.system(size: 11))
+        DisclosureGroup(isExpanded: $expanded) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(messages.enumerated()), id: \.offset) { _, message in
+                        Text(message)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                    }
+                }
+                .padding(.top, 6)
             }
+            .frame(maxHeight: 125)
+        } label: {
+            Label("Review settings (\(messages.count))", systemImage: "exclamationmark.triangle")
+                .fontWeight(.medium)
         }
-        .foregroundStyle(.orange)
+        .font(.callout)
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
@@ -3287,7 +3318,6 @@ struct EnvSettingSection: View {
 struct EnvSettingRow: View {
     let definition: EnvSettingDefinition
     @ObservedObject var envStore: EnvSettingsStore
-    var showKey = true
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
@@ -3297,17 +3327,13 @@ struct EnvSettingRow: View {
                 Text(definition.detail)
                     .font(.system(size: 11, weight: .regular))
                     .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                if showKey {
-                    Text(definition.key)
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                }
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 12)
             control
-                .frame(width: showKey ? 240 : 190)
+                .frame(minWidth: 105, idealWidth: 150, maxWidth: 185)
+                .accessibilityLabel(definition.title)
+                .help(definition.key)
             Button {
                 envStore.setValue("", for: definition.key)
             } label: {
@@ -3380,7 +3406,7 @@ struct EnvSettingRow: View {
             return choices
         }
         let label = definition.key.hasSuffix("_S")
-            ? "From .env · \(hourChoiceLabel(current))"
+            ? "From .env · \(intervalLabel(current))"
             : "From .env · \(current)"
         return choices + [ChoiceOption(current, label: label)]
     }
@@ -3406,7 +3432,7 @@ private func concreteDefaultLabel(for definition: EnvSettingDefinition) -> Strin
             return option.label
         }
         if definition.key.hasSuffix("_S") {
-            return hourChoiceLabel(raw)
+            return intervalLabel(raw)
         }
         return raw.isEmpty ? "Inherited" : raw
     case .model:
@@ -3415,34 +3441,25 @@ private func concreteDefaultLabel(for definition: EnvSettingDefinition) -> Strin
 }
 
 private func inheritedDefaultLabel(for definition: EnvSettingDefinition) -> String {
-    "\(concreteDefaultLabel(for: definition)) · inherited"
+    let value = concreteDefaultLabel(for: definition)
+    return value.count > 10 ? value : "\(value) · default"
 }
 
-private func formattedHours(_ hours: Double) -> String {
-    var text = String(format: "%.3f", hours)
-    while text.contains(".") && text.last == "0" { text.removeLast() }
-    if text.last == "." { text.removeLast() }
-    return text
-}
-
-private func hourChoiceLabel(_ rawSeconds: String) -> String {
-    guard let seconds = Double(rawSeconds), seconds.isFinite, seconds >= 0 else {
-        return "Custom .env value"
+private func intervalLabel(_ raw: String) -> String {
+    guard let seconds = Double(raw), seconds.isFinite, seconds >= 0 else { return "Invalid interval" }
+    if seconds == 0 { return "Off" }
+    let units: [(Double, String)] = [(86400, "day"), (3600, "h"), (60, "min")]
+    for (unit, label) in units where seconds.truncatingRemainder(dividingBy: unit) == 0 {
+        let count = seconds / unit
+        let suffix = label == "day" && count > 1 ? "days" : label
+        return "\(count.formatted()) \(suffix)"
     }
-    guard seconds > 0 else { return "Off" }
-    let hours = seconds / 3600
-    let hourText = "\(formattedHours(hours)) h"
-    if hours >= 24, hours.truncatingRemainder(dividingBy: 24) == 0 {
-        let days = Int(hours / 24)
-        return "\(hourText) · \(days) \(days == 1 ? "day" : "days")"
-    }
-    return hourText
+    return "\(seconds.formatted()) s"
 }
 
 private func humanInterval(_ seconds: Double) -> String {
-    if seconds <= 0 { return "just now" }
-    if seconds < 3600 { return "<1 h" }
-    return hourChoiceLabel(String(seconds))
+    guard seconds > 0 else { return "just now" }
+    return intervalLabel(String(seconds))
 }
 
 private func humanSchedule(_ rawValue: String) -> String {
@@ -3452,7 +3469,7 @@ private func humanSchedule(_ rawValue: String) -> String {
         return "Custom schedule is managed in Advanced .env"
     }
     guard seconds > 0 else { return "Off" }
-    return "Every \(hourChoiceLabel(raw))"
+    return "Every \(intervalLabel(raw))"
 }
 
 struct AgentStatusMenu: View {

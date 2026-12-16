@@ -23,7 +23,7 @@ It polls `tk-agent-status --json` every two minutes and shows:
 - a Clean memory button that runs `tk-agent-status --cleanup-memory`,
 - a Settings gear that opens a separate `~/.threadkeeper/.env` editor with a
   sidebar for CLI Agents, Learning Loop Agents, System Automation, Memory &
-  Budgets, and Advanced raw editing,
+  Budgets, Notifications and Advanced raw editing,
 - runtime model catalogs from installed CLIs, with installed and latest official
   cloud versions, source, freshness, error/fallback state, a manual refresh
   action, and a confirmed Update button only when the versions differ,
@@ -35,9 +35,8 @@ It polls `tk-agent-status --json` every two minutes and shows:
 - authoritative current-runtime chains separated from pending `.env` previews;
   process-environment overrides are called out because saving the file cannot
   supersede them, and an unpinned role remains dynamic to its active host CLI,
-- dropdown-only guided controls: schedules are labelled in hours, known
-  models/efforts/limits are selectable without free-form fields, and existing
-  custom values are preserved as `.env` entries for Advanced editing,
+- switches for individual schedules, with durations in seconds, minutes,
+  hours or days and preserved custom values,
 - compact presets, raw unknown-key preservation, one primary Save Changes
   action, and secondary Save & Restart,
 - macOS notifications for newly completed autonomous child tasks that produced
@@ -118,10 +117,26 @@ When an agent-specific model is not advertised by its newly selected CLI, the
 value remains editable as custom but the card shows an explicit provider-
 compatibility warning.
 
-Each Learning Loop agent's CLI picker also offers **Auto (model router)**. With
-Auto selected, the model and effort pickers are hidden and the card shows the
-router's current decision and its date, or "No decision yet — follows active
-CLI".
+## Choose what runs
+
+- **Learning Loop Agents** lets you select a CLI for each role. Choose
+  **Auto (model router)** to see the current assignment and date, or a
+  waiting message. A router decision takes priority over saved manual model
+  and effort choices. Select a CLI to edit them again. The router cannot
+  assign itself.
+- Switch schedules off and on without losing a custom interval during editing.
+  Evolve review and research share a schedule. Curator web research depends
+  on Curator. Archivist review runs on thread close when enabled.
+- **System Automation** covers imports, updates, maintenance and monitoring.
+  A watchdog needs at least one active limit. **Memory & Budgets** also lets
+  you limit new workers by token use or cost over the previous 24 hours.
+- Use the global background switch and **Save & Restart** to pause or
+  resume without resetting each schedule. **Save Changes** only writes the
+  file. Running services pick up supported changes on their next check.
+- Expand **Review settings** in **Advanced .env** to see issues. Preserved
+  manual choices under Auto do not need attention.
+
+See [schedules and defaults](../../docs/BACKGROUND.md) for all intervals.
 
 ## Build
 

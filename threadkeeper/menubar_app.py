@@ -185,12 +185,6 @@ def _source_fingerprint_path(app: Path) -> Path:
     return app / "Contents" / "Resources" / SOURCE_FINGERPRINT_FILE
 
 
-def _write_source_fingerprint(src: Path, app: Path) -> None:
-    marker = _source_fingerprint_path(app)
-    marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.write_text(f"{_source_fingerprint(src)}\n", encoding="utf-8")
-
-
 def _app_is_current(src: Path, app: Path) -> bool:
     binary = app / "Contents" / "MacOS" / APP_NAME
     plist = app / "Contents" / "Info.plist"
@@ -244,7 +238,8 @@ def _install_app(src: Path, app: Path) -> bool:
         _log(f"build_source_prepare_failed err={e}")
         return False
     try:
-        r = _run(["/bin/bash", str(build_src / "build.sh")], timeout=120, cwd=build_src)
+        command = ["/bin/bash", str(build_src / "build.sh"), _source_fingerprint(build_src)]
+        r = _run(command, timeout=120, cwd=build_src)
     except (OSError, subprocess.SubprocessError) as e:
         _log(f"build_failed err={e}")
         return False
@@ -253,15 +248,14 @@ def _install_app(src: Path, app: Path) -> bool:
         return False
 
     built = Path((r.stdout or "").strip().splitlines()[-1])
-    if not built.exists():
-        _log(f"built_app_missing output={r.stdout[-1000:]}")
+    if not _app_is_current(src, built):
+        _log(f"built_app_missing_or_stale output={r.stdout[-1000:]}")
         return False
     try:
         app.parent.mkdir(parents=True, exist_ok=True)
         if app.exists():
             shutil.rmtree(app)
         shutil.copytree(built, app)
-        _write_source_fingerprint(src, app)
     except OSError as e:
         _log(f"copy_app_failed err={e}")
         return False

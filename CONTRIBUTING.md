@@ -313,6 +313,9 @@ of the normal PR flow:
 2. **Same PR**: bump `version` in `pyproject.toml` (and both
    `server.json` version fields) per the bump policy below and add a
    `CHANGELOG.md` entry under a new `## vX.Y.Z — YYYY-MM-DD` heading.
+   Open with one short bullet about the change users will notice.
+   Check the quickstart, client support, links and affected guides on every
+   release. Run `python scripts/update_readme.py` and commit the README.
    Update the Dockerfile pin and regenerate the portable plugin as described
    in [release packaging](docs/RELEASING.md#portable-agent-plugins-bundle).
 3. `.github/workflows/test.yml` runs the full pytest matrix on the
@@ -321,18 +324,12 @@ of the normal PR flow:
    annotated tag `vX.Y.Z` on the tested commit and dispatches
    `.github/workflows/publish.yml`. A version bump without a matching
    CHANGELOG section is warned about and left untagged.
-5. `publish.yml` verifies the tag, builds sdist + wheel, and waits at
-   the protected `pypi` environment for maintainer approval; on
-   approval it uploads to PyPI via the Trusted Publisher OIDC flow and
-   creates the GitHub Release from the CHANGELOG section.
+5. `publish.yml` checks the tag and release metadata, including the README,
+   then builds and uploads the packages automatically. The GitHub Release
+   uses the matching changelog section.
 
-The human release gate is the `pypi` environment approval (required
-reviewers — see [docs/RELEASING.md](docs/RELEASING.md)). A
-maintainer-signed annotated `v*` tag pushed by hand still publishes
-directly and is the backfill/override path. CI never pushes commits to
-`main` — it only tags what already merged and passed tests, which is
-what kept `python-semantic-release` (and its protected-branch
-friction) out.
+A maintainer can also push a signed annotated tag for a manual release.
+See [release instructions](docs/RELEASING.md).
 
 ### Bump policy
 
@@ -357,12 +354,13 @@ python -m pip install --no-deps -e .
 python -m threadkeeper.agent_plugin
 python scripts/validate_agent_plugin.py --published
 
-git add pyproject.toml server.json CHANGELOG.md <other files for this change>
+python scripts/update_readme.py
+git add README.md Dockerfile pyproject.toml server.json CHANGELOG.md threadkeeper/assets/agent-plugin <other files for this change>
 git commit -m "feat: <imperative summary>"
 git push   # merge the PR; CI tags the green main build and dispatches publish.yml
 ```
 
-Approve the `pypi` deployment on the publish run; after the PyPI
+After the PyPI
 upload completes, republish the MCP Registry entry so the new version
 shows up there too:
 

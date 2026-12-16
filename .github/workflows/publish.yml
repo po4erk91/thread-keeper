@@ -6,8 +6,7 @@ name: publish
 #    the backfill/override path;
 #  - the unsigned annotated tag release-tag.yml creates on a tested
 #    main commit and hands over via an explicit workflow_dispatch.
-# The human release gate is the pypi environment approval (required
-# reviewers — see docs/RELEASING.md).
+# The pypi environment identifies the Trusted Publisher. Upload is automatic.
 # Uses PyPI's Trusted Publisher OIDC flow — no API token in repo
 # secrets. Configure once on PyPI side: project → Settings → Publishing
 # → "Add a new pending publisher" with repo=po4erk91/thread-keeper,
@@ -123,6 +122,7 @@ jobs:
           fi
 
           grep -q "^## v${version} " CHANGELOG.md
+          python scripts/update_readme.py --check
 
       - name: Validate portable plugin
         run: python scripts/validate_agent_plugin.py --published

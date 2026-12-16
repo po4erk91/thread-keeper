@@ -95,12 +95,16 @@ def test_publish_requires_signed_or_bot_main_tag_and_pypi_environment():
     assert "compare/main..." in text
 
 
-def test_releasing_docs_describe_the_approval_flow():
+def test_automatic_release_checks_readme_before_building():
     docs = (ROOT / "docs" / "RELEASING.md").read_text()
 
     assert "release-tag.yml" in docs
-    assert "Add at least one **Required reviewer**" in docs
-    assert "The output must include a `required_reviewers` rule" in docs
+    assert "leave required reviewers unset" in docs
+    check = "python scripts/update_readme.py --check"
+    assert check in docs
+    steps = _workflow("publish.yml")["jobs"]["build"]["steps"]
+    metadata = next(s for s in steps if "Validate release metadata" in s.get("name", ""))
+    assert check in metadata["run"]
     # The manual signed-tag path stays documented as backfill/override.
     assert "git tag -s" in docs
     assert "Dockerfile Glama-eval pin" in docs

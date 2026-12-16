@@ -78,6 +78,50 @@ adapters; if other hosts keep using a plugin, remove their duplicate manual
 entries afterwards. Existing adapter hooks may be retained deliberately; the
 portable bundle neither installs nor removes them.
 
+**If you only want one client**, load the plugin in that host or use the
+host's MCP settings to register `thread-keeper` with
+`THREADKEEPER_TOOL_PROFILE=core`. The setup command has no client filter.
+
+**If the preview reports missing hook sources**, check the lines for your
+client. Setup can register hooks even if the Python package did not include
+the scripts. For Claude Code or Copilot hooks, use a checkout with
+`scripts/hooks/` and preview setup from that checkout first. The startup
+brief looks for `~/ai-memory/.venv/bin/python` by default. If your checkout
+is elsewhere, set `THREADKEEPER_REPO` to its absolute path in the client
+environment. A portable plugin connects without registering hooks.
+
+## Development checkouts
+
+```sh
+git clone https://github.com/po4erk91/thread-keeper.git
+cd thread-keeper
+python3 -m venv .venv
+.venv/bin/python -m pip install -e '.[semantic,dev]'
+.venv/bin/thread-keeper-setup --dry-run
+```
+
+For a regular, clean installation, review the preview before running
+`.venv/bin/thread-keeper-setup`. Restart the connected clients afterwards.
+For a development test, skip registration and start a disposable server in
+a separate shell instead.
+
+```sh
+export THREADKEEPER_DB="$(mktemp -d)/db.sqlite"
+export THREADKEEPER_ISOLATED_DB=1
+export THREADKEEPER_ENV_FILE=/dev/null
+export THREADKEEPER_DISABLE_BG_DAEMONS=1
+export THREADKEEPER_MENUBAR_AUTO_LAUNCH=0
+.venv/bin/python -m threadkeeper.server
+```
+
+A clean checkout whose HEAD is in the locally known `origin/main` history
+may open the shared database, as may an installed release. The managed Evolve
+checkout cannot open its co-located database. If refused, fetch `origin` and
+check your working tree, or use disposable storage. The guard checks default
+and configured database paths, including symlinks and hard links.
+Use the isolation flag only for data you can discard. A shared path supplied
+only by a client might be invisible to the guard.
+
 ## Upgrades
 
 Upgrade the plugin through its host manager, or replace its directory with

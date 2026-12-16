@@ -127,27 +127,15 @@ _CLI_SETTINGS_FILE: dict[str, str] = {
     "claude": "~/.claude/settings.json",
 }
 
-# Interval constant -> (module, start-fn). After a reload, a daemon whose
-# interval crossed 0 → >0 is (re)started here; the rest self-adjust on their
-# next tick. Kept in sync with identity._ensure_session's daemon wiring.
-_DAEMON_FOR_INTERVAL: dict[str, tuple[str, str]] = {
-    "SHADOW_REVIEW_INTERVAL_S": ("shadow_review", "start_shadow_daemon"),
-    "CURATOR_INTERVAL_S": ("curator", "start_curator_daemon"),
-    "EXTRACT_INTERVAL_S": ("extract_daemon", "start_extract_daemon"),
-    "CANDIDATE_REVIEW_INTERVAL_S": (
-        "candidate_reviewer", "start_candidate_reviewer_daemon"),
-    "PROPOSAL_REVIEW_INTERVAL_S": (
-        "proposal_reviewer", "start_proposal_reviewer_daemon"),
-    "PROBE_INTERVAL_S": ("probe_daemon", "start_probe_daemon"),
-    "EVOLVE_REVIEW_INTERVAL_S": ("evolve_daemon", "start_evolve_daemon"),
-    "EVOLVE_APPLY_INTERVAL_S": ("evolve_applier", "start_evolve_applier_daemon"),
-    "THREAD_JANITOR_INTERVAL_S": ("thread_janitor", "start_thread_janitor"),
-    "DIALECTIC_MINE_INTERVAL_S": (
-        "dialectic_miner", "start_dialectic_miner_daemon"),
-    "DIALECTIC_VALIDATE_INTERVAL_S": (
-        "dialectic_validator", "start_dialectic_validator_daemon"),
-    "RETENTION_INTERVAL_S": ("retention", "start_retention_daemon"),
-}
+def _schedule_starters() -> dict[str, tuple[str, str]]:
+    from .agent_status import _LOOP_DEFS
+
+    starters = {
+        loop["interval"]: (loop["starter_module"], loop["starter_name"])
+        for loop in _LOOP_DEFS
+    }
+    starters["NOTIFY_POLL_S"] = ("notify", "start_notify_daemon")
+    return starters
 
 
 def _env_file_path() -> Path:
@@ -234,7 +222,7 @@ def _restart_changed_daemons(changed: dict) -> list[str]:
     daemons (re)started. Already-running daemons need nothing: their loop
     reads the interval global dynamically each tick."""
     started: list[str] = []
-    for const, (mod_name, fn_name) in _DAEMON_FOR_INTERVAL.items():
+    for const, (mod_name, fn_name) in _schedule_starters().items():
         delta = changed.get(const)
         if not delta:
             continue

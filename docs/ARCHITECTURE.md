@@ -215,8 +215,8 @@ The upstream publish path is gated before that provenance exists: after a
 green test run on `main`, `release-tag.yml` tags the tested commit and
 dispatches `publish.yml`, which accepts only a GitHub-verified signed
 annotated `v*` tag or that workflow's own bot tag on an already-merged
-`main` commit — and always pauses at the protected `pypi` environment for a
-human approval before the Trusted Publisher upload job can run.
+`main` commit. It checks the README against the release notes before building.
+The `pypi` environment uses Trusted Publishing with automatic upload.
 The legacy monolith `server.py` at the repo root was removed in May 2026 — the
 runtime is fully on the package.
 
@@ -620,10 +620,11 @@ created a local None snapshot in 7 files) was closed in May 2026 — all callers
 read via `identity._session_id` attr-access, pinned by the test
 `test_brief_ctx_line_carries_live_session_id`.
 
-## Daemons inside the parent process
+## Background services
 
-`identity._ensure_session()` brings up background threads on first call.
-All daemon threads are cheap (ticks 0.5–30 s), no-op when env-knobs disable them:
+By default the elected host owns the background threads. Legacy deployments
+can run them in the parent server process. See [schedules](BACKGROUND.md)
+for built-in intervals, switches and conditions.
 
 **Thread liveness and supervision.** Every evented daemon is registered with
 its thread name, interval knob, and lazy starter. The starter keeps the live
@@ -2828,7 +2829,7 @@ availability can no longer disable lexical recall for partially embedded data.
 `server.py` registers the complete catalog, then
 `_mcp.configure_tool_profile()` removes tools before the SDK can answer
 `tools/list`. `THREADKEEPER_TOOL_PROFILE` selects `core`, `coordination`,
-`memory-admin`, `learning-loops`, `curator-research`, `model-router`, or
+`memory-admin`, `learning-loops`, `curator-research`, `model-router`, `proposal-review`, or
 compatibility `full`; exact
 `THREADKEEPER_TOOL_INCLUDE` and `THREADKEEPER_TOOL_EXCLUDE` overrides fail
 closed. A child profile is intersected with its parent surface, so a spawned

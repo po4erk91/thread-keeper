@@ -1495,8 +1495,8 @@ registry suggestions share one repair lifecycle and are consolidated in #373.
   so auto-tagging returned with the human gate moved to the protected `pypi`
   environment approval — `release-tag.yml` tags green `main` builds and
   dispatches `publish.yml`, which admits bot tags only on merged `main`
-  commits via that explicit dispatch and still pauses for a required reviewer
-  before upload; signed tags remain the manual override.
+  commits via that explicit dispatch. The environment now uploads automatically
+  after verification. Signed tags remain the manual override.
 - Unified fcntl single-flight for spawning daemons (#53): the local
   check-running-then-spawn mutex now lives in `helpers.single_flight_lock()`.
   Shadow review, evolve reviewer, probe daemon, candidate reviewer, curator,

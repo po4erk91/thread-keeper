@@ -167,7 +167,7 @@ def test_settings_catalog_does_not_claim_helper_fallback_as_current_cli(
     monkeypatch.setattr(identity, "active_cli", lambda: None)
     monkeypatch.setattr(model_catalog, "cli_catalog", lambda refresh=False: [])
     monkeypatch.setattr(model_catalog.spawn_config, "runtime_spawn_overrides", lambda: [])
-    monkeypatch.setattr(model_catalog.spawn_config, "_spawn_warnings", lambda *args: [])
+    monkeypatch.setattr(model_catalog.spawn_config, "_spawn_warnings", lambda *args, **kwargs: [])
     monkeypatch.setattr(
         model_catalog.spawn_config, "agent_cli_is_dynamic", lambda role, active: True
     )

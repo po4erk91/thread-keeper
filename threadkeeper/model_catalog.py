@@ -440,6 +440,8 @@ def settings_catalog(refresh: bool = False) -> dict[str, Any]:
                     ]
                     for item in clis
                 },
+                # The settings card explains saved manual choices next to Auto.
+                include_inactive_pins=False,
             )
         ],
     }

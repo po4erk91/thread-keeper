@@ -487,6 +487,9 @@ the blocker/status so a later agent has enough context.
    `threadkeeper==...` pin, and add the matching
    `## vX.Y.Z — YYYY-MM-DD` heading to CHANGELOG.md in this same PR. Never leave
    implementation notes only under `[Unreleased]`.
+   Start the release notes with one short user-facing bullet. Review README.md
+   and affected guides for accuracy on every release. Run
+   `python scripts/update_readme.py` and include the updated README.md.
 
 5. Test in this order. A full local run takes about 30 minutes and you have
    one hour of wall-clock time, so never run the full suite twice:

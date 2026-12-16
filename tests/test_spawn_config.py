@@ -704,6 +704,12 @@ def test_warns_when_routed_role_has_pins(tmp_path, monkeypatch):
     assert "THREADKEEPER_SPAWN__EFFORT__CURATOR is ignored" in warnings
     assert "is invalid for CLI" not in warnings
     assert "Claude-family model" not in warnings
+    from threadkeeper import model_catalog
+    monkeypatch.setattr(model_catalog, "cli_catalog", lambda refresh: [])
+    catalog = model_catalog.settings_catalog()
+    assert not any("is ignored while" in line for line in catalog["warnings"])
+    curator = next(r for r in catalog["agent_roles"] if r["role"] == "curator")
+    assert curator["routed"] and curator["effort"] == "high"
 
 
 def test_warns_on_stale_route(tmp_path, monkeypatch):
@@ -716,3 +722,5 @@ def test_warns_on_stale_route(tmp_path, monkeypatch):
     warnings = "\n".join(sc._spawn_warnings(None))
     assert ("model router decision for curator (codex gone high) is no longer in "
             "the model catalog") in warnings
+    assert any("no longer in" in line for line in
+               sc._spawn_warnings(None, include_inactive_pins=False))

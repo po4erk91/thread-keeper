@@ -15,10 +15,9 @@ ROUTER_ROLE: Final[str] = "model_router"
 AGENT_ROLES: Final[tuple[dict[str, str], ...]] = (
     {
         "role": "shadow_observer",
-        "name": "Shadow observer",
+        "name": "Shadow review",
         "description": (
-            "Scans recent dialog for durable lessons, workflow corrections, "
-            "and skill materialization opportunities."
+            "Reviews new user messages for corrections and reusable lessons."
         ),
         "reads": "Recent conversation transcripts and closed-thread notes",
         "writes": "Lessons, skills, and review signals",
@@ -29,8 +28,8 @@ AGENT_ROLES: Final[tuple[dict[str, str], ...]] = (
         "role": "archivist",
         "name": "Archivist",
         "description": (
-            "Materializes a closed thread into durable memory or a reusable "
-            "skill when explicitly requested."
+            "Reviews a thread on request or automatically when a substantial "
+            "thread closes."
         ),
         "reads": "One closed thread and its notes",
         "writes": "Lessons and Skill.md files",
@@ -51,7 +50,7 @@ AGENT_ROLES: Final[tuple[dict[str, str], ...]] = (
     },
     {
         "role": "proposal_verifier",
-        "name": "Proposal verifier",
+        "name": "Proposal reviewer",
         "description": (
             "Tries to refute each memory write that background and session "
             "agents proposed, then accepts or rejects it."
@@ -99,7 +98,7 @@ AGENT_ROLES: Final[tuple[dict[str, str], ...]] = (
     },
     {
         "role": "probe_runner",
-        "name": "Probe runner",
+        "name": "Probe",
         "description": (
             "Runs isolated reliability probes and records whether known "
             "failure cases are still handled correctly."
@@ -161,6 +160,18 @@ AGENT_ROLES: Final[tuple[dict[str, str], ...]] = (
 
 
 MECHANICAL_JOBS: Final[tuple[dict[str, str], ...]] = (
+    {
+        "id": "spawn_budget",
+        "name": "Spawn watchdog",
+        "description": "Checks running agents against their memory and time limits.",
+        "interval_key": "THREADKEEPER_SPAWN_BUDGET_POLL_S",
+    },
+    {
+        "id": "memory_guard",
+        "name": "Memory guard",
+        "description": "Checks server memory use against the configured limits.",
+        "interval_key": "THREADKEEPER_MEMORY_GUARD_POLL_S",
+    },
     {
         "id": "ingest",
         "name": "Ingest",

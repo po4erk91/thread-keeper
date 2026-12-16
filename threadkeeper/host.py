@@ -156,7 +156,8 @@ def main() -> int:
             # leaked connection and releases the lock).
             starved_since: float | None = None
             wedge_s = float(getattr(config, "HOST_WEDGE_KILL_AFTER_S", 0.0) or 0.0)
-            while not stop.is_set():
+            # The menu can pause an already elected host through the shared file.
+            while not stop.is_set() and not config.DISABLE_BG_DAEMONS:
                 _check_leaked_writes()
                 if _heartbeat():
                     starved_since = None

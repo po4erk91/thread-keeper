@@ -30,7 +30,6 @@ from .skill_outcomes import classify_pending_outcomes
 _ingest_thread: Optional[threading.Thread] = None
 _initial_ingest_thread: Optional[threading.Thread] = None
 _ingest_lock = threading.Lock()
-_ingest_interval_s = INGEST_INTERVAL_S
 _ingest_recent_window_s = INGEST_RECENT_WINDOW_S
 _last_ingest_event_at = 0
 _INGEST_EVENT_IDLE_THROTTLE_S = 60
@@ -1311,14 +1310,16 @@ def _start_background_ingester() -> None:
     global _ingest_thread
     if _ingest_thread is not None and _ingest_thread.is_alive():
         return
-    if _ingest_interval_s <= 0:
+    if INGEST_INTERVAL_S <= 0:
         return  # disabled via env
     if not BACKGROUND_DAEMONS_ALLOWED:
         return
 
     def _loop() -> None:
-        while True:
-            time.sleep(_ingest_interval_s)
+        while INGEST_INTERVAL_S > 0:
+            time.sleep(INGEST_INTERVAL_S)
+            if INGEST_INTERVAL_S <= 0:
+                return
             try:
                 if not _ingest_lock.acquire(blocking=False):
                     continue  # another tick still running, skip
