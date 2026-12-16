@@ -4,11 +4,8 @@ name: release tag
 # main push whose pyproject.toml version has no tag yet and CHANGELOG.md
 # carries the matching "## vX.Y.Z " section, create the annotated
 # release tag via the REST API (tagger: github-actions[bot]) and
-# dispatch publish.yml on it. This workflow only prepares the release —
-# publish.yml re-verifies the tag and then pauses at the protected
-# `pypi` environment, where a required reviewer must approve the
-# deployment before anything is uploaded. That approval is the human
-# release gate (see docs/RELEASING.md).
+# dispatch publish.yml on it. That workflow verifies the tag and release
+# metadata before automatic upload through the pypi environment.
 #
 # A maintainer-signed annotated tag pushed by hand still publishes
 # directly through publish.yml's push trigger and skips this workflow.

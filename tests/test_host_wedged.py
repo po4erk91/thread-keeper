@@ -250,6 +250,26 @@ def test_crashed_host_stale_pidfile_cleared_and_respawned(monkeypatch, tmp_path)
     assert len(spawns) == 1
 
 
+def test_global_pause_releases_the_running_host(monkeypatch, tmp_path):
+    host = _reimport(monkeypatch, tmp_path)
+    monkeypatch.setattr(host.config, "DISABLE_BG_DAEMONS", False)
+    monkeypatch.setattr(host.config, "reload_settings", lambda: None)
+    monkeypatch.setattr(host, "start_daemons", lambda: [])
+    monkeypatch.setattr(host, "start_embed_server", lambda: None)
+    monkeypatch.setattr(host.signal, "signal", lambda *args: None)
+    beats = []
+
+    def pause_on_wait(self, timeout):
+        assert len(beats) == 1
+        monkeypatch.setattr(host.config, "DISABLE_BG_DAEMONS", True)
+
+    monkeypatch.setattr(host, "_heartbeat", lambda: beats.append(True) or True)
+    monkeypatch.setattr(host.threading.Event, "wait", pause_on_wait)
+    assert host.main() == 0
+    assert beats == [True]
+    assert host._read_host_pidfile() is None
+
+
 def test_main_writes_then_clears_pidfile(monkeypatch, tmp_path):
     import signal as _signal
     host = _reimport(monkeypatch, tmp_path)

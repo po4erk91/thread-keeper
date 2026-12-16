@@ -29,7 +29,7 @@ python -m threadkeeper._setup --dry-run
 - [ ] New / changed behavior has a test
 - [ ] If a new MCP tool — added to `threadkeeper/tools/` AND imported in `server.py`
 - [ ] If a new adapter — registered in `adapters/__init__.py` with a test in `tests/test_adapters.py`
-- [ ] If user-visible behavior changed — README / CONTRIBUTING reflects it
+- [ ] Reviewed the README and affected guides, then ran `python scripts/update_readme.py` for this release
 - [ ] Version is bumped in `pyproject.toml`, `server.json`, and `Dockerfile`
       (fix → patch, feature → minor, replacement/breaking implementation → major),
       with a matching versioned `CHANGELOG.md` heading

@@ -7,6 +7,29 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.36.0 — 2026-12-16
+
+### Added
+
+- On macOS, you can now switch schedules on and off, see which model Auto chose and set daily limits for new agents.
+- Settings now show when two agents share a schedule, when work starts
+  on an event and which limits make a watchdog active.
+
+### Fixed
+
+- The settings editor recognises 10-minute intervals and supported
+  `xhigh` effort. Saved manual choices stay available when Auto takes over.
+  Settings that need attention have a separate, expandable list.
+- You can turn off memory-based stops while keeping warnings enabled.
+- Pausing background work stops the active host. Changes to import and
+  monitoring schedules now reach the running service.
+
+### Documentation
+
+- Start with a short example and follow links to detailed guides. Release
+  checks compare the README with the release notes and the schedule guide
+  with the app defaults.
+
 ## v0.35.1 — 2026-12-16
 
 ### Fixed

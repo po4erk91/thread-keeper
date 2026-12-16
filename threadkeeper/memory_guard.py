@@ -709,7 +709,7 @@ def check_once(*, dry_run: bool = True, notify: bool = True) -> dict:
 
 
 def _daemon_loop() -> None:
-    while True:
+    while MEMORY_GUARD_POLL_S > 0:
         try:
             supervise_host()
         except Exception:

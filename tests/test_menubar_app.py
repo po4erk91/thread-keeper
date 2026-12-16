@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -146,7 +148,16 @@ def test_menubar_env_settings_window_edits_env_and_presets():
     assert "LearningAgentCard" in swift
     assert "AutomationJobCard" in swift
     assert "AutomationScheduleRow" in swift
-    assert 'Text("Schedule (hours)")' in swift
+    assert 'Picker("Schedule"' in swift
+    assert 'Toggle(enabled ? "On" : "Off"' in swift
+    assert 'Text(envStore.isThreadKeeperDisabled ? "Background paused"' in swift
+    assert "AgentSchedule(role: role" in swift
+    assert "DisclosureGroup(isExpanded:" in swift
+    assert "Manual choices are saved" in swift
+    assert "THREADKEEPER_SPAWN_TOKEN_BUDGET" in swift
+    assert "THREADKEEPER_SPAWN_COST_BUDGET_USD" in swift
+    assert "THREADKEEPER_AUTO_REVIEW" in swift
+    assert "THREADKEEPER_CURATOR_WEB_RESEARCH" in swift
     assert swift.count("GridItem(.adaptive(minimum: 340, maximum: .infinity)") == 2
     assert "GridItem(.adaptive(minimum: 340, maximum: 520)" not in swift
     assert 'Text("Default")' not in swift
@@ -163,17 +174,15 @@ def test_menubar_env_settings_window_edits_env_and_presets():
     assert '"THREADKEEPER_INGEST_INTERVAL_S": "3"' in swift
     assert '"THREADKEEPER_CURATOR_INTERVAL_S": "259200"' in swift
     assert '"THREADKEEPER_SKILL_UPDATE_INTERVAL_S": "302400"' in swift
-    assert '"\\(humanSchedule(effectiveValue)) · inherited"' in swift
+    assert "humanSchedule(current)" in swift
     automation_card = swift[
         swift.index("struct AutomationJobCard"):
         swift.index("struct AutomationScheduleRow")
     ]
     assert "EnvSettingRow(" not in automation_card
     assert "ImpactBadge" in swift
-    assert "ScheduleHint" in swift
-    assert "hourScheduleChoices" in swift
-    assert 'ChoiceOption("1800", label: "0.5 h")' in swift
-    assert 'return "Every \\(hourChoiceLabel(raw))"' in swift
+    assert "scheduleChoices" in swift
+    assert 'return "Every \\(intervalLabel(raw))"' in swift
     assert "LazyVGrid(columns: agentColumns" in swift
     assert "LazyVGrid(columns: automationColumns" in swift
     assert "settingsCardSurface()" in swift
@@ -256,14 +265,15 @@ struct SettingsHydrationRegression {
           "agent_roles": [{
             "role": "curator", "name": "Curator", "description": "test",
             "reads": "lessons", "writes": "skills", "impact": "memory_write",
-            "interval_key": "", "cli": "codex", "cli_source": "CLI default",
+            "interval_key": "THREADKEEPER_CURATOR_INTERVAL_S", "cli": "codex", "cli_source": "CLI default",
             "model": "", "model_source": "CLI native default", "effort": "",
             "effort_source": "CLI native default", "cli_source_key": "",
             "model_source_key": "", "effort_source_key": "",
             "cli_dynamic": false, "cli_inherited": true,
             "model_inherited": true, "effort_inherited": true
           }],
-          "mechanical_jobs": [], "runtime_overrides": [], "warnings": []
+          "mechanical_jobs": [{"id":"extract", "name":"Extract", "description":"test",
+            "interval_key": "THREADKEEPER_EXTRACT_INTERVAL_S"}], "runtime_overrides": [], "warnings": []
         }
         """#
         let catalog = try JSONDecoder().decode(
@@ -272,6 +282,11 @@ struct SettingsHydrationRegression {
         )
         let store = EnvSettingsStore(agentStore: nil)
         store.rawEnvText = """
+        # unrelated
+        THREADKEEPER_AUTO_REVIEW=0 # earlier
+        THREADKEEPER_AUTO_REVIEW=1 # effective
+        UNKNOWN=unchanged
+        THREADKEEPER_EXTRACT_INTERVAL_S=600 # test interval
         THREADKEEPER_SPAWN__DEFAULT=codex
         THREADKEEPER_SPAWN__LOOP__CURATOR=codex
         THREADKEEPER_SPAWN__EFFORT__CURATOR=xhigh
@@ -288,6 +303,55 @@ struct SettingsHydrationRegression {
               store.rawEnvText.contains("THREADKEEPER_SPAWN__EFFORT__CURATOR=xhigh") else {
             throw NSError(domain: "SettingsHydrationRegression", code: 2)
         }
+        let role = catalog.agentRoles[0]
+        let cli = "THREADKEEPER_SPAWN__LOOP__CURATOR"
+        let key = "THREADKEEPER_EXTRACT_INTERVAL_S"
+        store.setValue("auto", for: cli)
+        precondition(store.configurationWarnings.isEmpty && store.canSave)
+        precondition(store.draftCLI(for: role) == "auto")
+        let schedule = store.definition(for: key)!
+        guard case .choice(let choices) = schedule.kind else { fatalError() }
+        precondition(choices.first { $0.value == "600" }?.label == "10 min")
+        precondition(choices.first { $0.value == "3" }?.label == "3 s")
+        precondition(store.intervalEnabled(schedule))
+        store.setIntervalEnabled(false, for: schedule)
+        precondition(!store.intervalEnabled(schedule) && store.values[key] == "0")
+        store.setIntervalEnabled(true, for: schedule)
+        precondition(store.values[key] == "600")
+        store.setValue("750", for: key)
+        precondition(store.configurationWarnings.isEmpty && store.canSave)
+        store.setValue("-1", for: key)
+        precondition(!store.canSave)
+        store.setValue("600", for: key)
+        store.setValue("codex", for: cli)
+        precondition(store.draftEffort(for: role) == "xhigh")
+        precondition(store.draftModel(for: role) == "gpt-test")
+        for prefix in ["THREADKEEPER_MEMORY_GUARD_", "THREADKEEPER_MEMORY_GUARD_AGG_"] {
+            store.setValue("2048", for: prefix + "WARN_MB")
+            store.setValue("1024", for: prefix + "KILL_MB")
+            precondition(!store.canSave)
+            store.setValue("0", for: prefix + "KILL_MB")
+            precondition(store.canSave)
+            store.setValue("0", for: prefix + "WARN_MB")
+        }
+        precondition(store.needsLimit("THREADKEEPER_MEMORY_GUARD_POLL_S"))
+        store.setValue("768", for: "THREADKEEPER_MEMORY_GUARD_AGG_WARN_MB")
+        precondition(!store.needsLimit("THREADKEEPER_MEMORY_GUARD_POLL_S"))
+        store.setValue("0", for: "THREADKEEPER_SPAWN_BUDGET_MB")
+        precondition(!store.needsLimit("THREADKEEPER_SPAWN_BUDGET_POLL_S"))
+        store.setValue("0", for: "THREADKEEPER_SPAWN_MAX_RUNTIME_S")
+        precondition(store.needsLimit("THREADKEEPER_SPAWN_BUDGET_POLL_S"))
+        precondition(store.saveDraft(editingAdvanced: false, restart: false))
+        let reopened = EnvSettingsStore(agentStore: nil)
+        reopened.catalog = catalog
+        reopened.loadEnv()
+        precondition(reopened.values[key] == "600")
+        precondition(reopened.draftEffort(for: role) == "xhigh")
+        precondition(reopened.rawEnvText.contains("UNKNOWN=unchanged"))
+        precondition(reopened.rawEnvText.contains("THREADKEEPER_AUTO_REVIEW=0 # earlier"))
+        precondition(reopened.values["THREADKEEPER_AUTO_REVIEW"] == "true")
+        precondition(reopened.rawEnvText.contains("# test interval"))
+        precondition(reopened.configurationWarnings.isEmpty && reopened.canSave)
     }
 }
 ''',
@@ -311,7 +375,9 @@ def _run_swift_harness(harness, binary):
         text=True,
         timeout=60,
     )
-    subprocess.run([str(binary)], check=True, timeout=15)
+    env = dict(os.environ, HOME=str(binary.parent),
+               THREADKEEPER_ENV_FILE=str(binary.parent / "test.env"))
+    subprocess.run([str(binary)], check=True, timeout=15, env=env)
 
 
 @pytest.mark.skipif(
@@ -379,6 +445,24 @@ def test_settings_role_taxonomy_comes_from_shared_python_metadata():
     mechanical = {item["id"] for item in MECHANICAL_JOBS}
     assert {"ingest", "extract", "dialectic_miner", "thread_janitor"} <= mechanical
     assert not mechanical.intersection(AGENT_ROLE_NAMES)
+
+
+def test_settings_cover_every_status_schedule_and_match_runtime_defaults(fresh_mp):
+    from threadkeeper.agent_metadata import AGENT_ROLES, MECHANICAL_JOBS
+    from threadkeeper.agent_status import _LOOP_DEFS
+    from threadkeeper.config import Settings
+
+    keys = {item["interval_key"] for item in (*AGENT_ROLES, *MECHANICAL_JOBS)}
+    keys.discard("")
+    assert keys == {"THREADKEEPER_" + loop["interval"] for loop in _LOOP_DEFS}
+    swift = (Path(__file__).resolve().parents[1] / "apps" / "macos-agent-status"
+             / "ThreadKeeperAgentStatus.swift").read_text()
+    table = swift.split("private let scheduleDefaultValues:", 1)[1].split("\n]", 1)[0]
+    defaults = dict(re.findall(r'"(THREADKEEPER_\w+)": "([\d.]+)"', table))
+    assert defaults.keys() == keys
+    for key, seconds in defaults.items():
+        field = key.removeprefix("THREADKEEPER_").lower()
+        assert float(seconds) == Settings.model_fields[field].default, key
 
 
 def test_menubar_source_falls_back_to_packaged_assets(fresh_mp, tmp_path, monkeypatch):

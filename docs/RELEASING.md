@@ -1,18 +1,10 @@
 # Releasing thread-keeper
 
-Publishing to PyPI is deliberately split into two steps. A push to `main`
-runs `.github/workflows/test.yml`; when that run succeeds,
-`.github/workflows/release-tag.yml` checks whether the version in
-`pyproject.toml` is untagged and has matching changelog notes, creates the
-annotated `vX.Y.Z` tag on the tested commit (tagger: `github-actions[bot]`),
-and dispatches `.github/workflows/publish.yml` on it. `publish.yml` verifies
-the tag — a GitHub-verified maintainer signature, or the bot tag on a commit
-already merged to `main` arriving via that explicit dispatch — checks that it
-matches `pyproject.toml` and `CHANGELOG.md`, then **pauses at the protected
-`pypi` GitHub Environment** before uploading. That environment approval is
-the human release gate: nothing reaches PyPI until a required reviewer
-approves the deployment, so the required-reviewer rule on the `pypi`
-environment must stay enabled (setup below).
+After tests pass on `main`, `release-tag.yml` tags the tested commit and
+starts `publish.yml`. The workflow checks the tag, version, changelog and
+README before building the packages. It accepts a verified maintainer
+signature or an annotated workflow tag on a merged commit sent by the
+release workflow. Upload through the `pypi` environment is automatic.
 
 PyPI upload uses Trusted Publisher OIDC — no PyPI API token is stored in the
 repository. The publish job explicitly uploads PyPI digital attestations
@@ -36,30 +28,17 @@ You need to do this **once**, before the first release.
 4. Save. The first successful publish from GitHub Actions will create
    the project on PyPI and convert the pending publisher to active.
 
-### 2. Protected GitHub environment
+### 2. GitHub environment
 
-In the repo: **Settings → Environments → New environment** → name
-`pypi`.
-
-Configure it as a required approval gate:
-
-- Add at least one **Required reviewer**.
-- Disable admin bypass if the repository policy requires two-person release
-  control.
-- Leave deployment branches/tags unrestricted, or allow the `v*` release tags
-  used by `publish.yml`.
-
-Verify the environment before relying on the release workflow:
+Create the `pypi` environment under Settings → Environments. Allow the
+release tags and leave required reviewers unset for automatic publication.
+You can inspect the live rules with
 
 ```bash
-gh api repos/po4erk91/thread-keeper/environments/pypi \
-  --jq '.protection_rules'
+gh api repos/po4erk91/thread-keeper/environments/pypi --jq '.protection_rules'
 ```
 
-The output must include a `required_reviewers` rule. This setting is
-load-bearing: the release tag itself is created by CI, so the environment
-approval is the only human checkpoint on the automatic path. Without a
-required reviewer, a green `main` build publishes unattended.
+A `required_reviewers` rule would pause every deployment for manual approval.
 
 ### 3. Verify locally before tagging (optional)
 
@@ -88,6 +67,11 @@ $EDITOR server.json
 
 # 4. Add a matching CHANGELOG section: ## v0.4.1 — YYYY-MM-DD
 $EDITOR CHANGELOG.md
+# Start with one short bullet about the change users will notice.
+# Review the quickstart, support table, settings, links and affected guides.
+python scripts/update_readme.py
+python scripts/update_readme.py --check
+# Regenerate the portable plugin as described below.
 
 # 5. Review the draft MCP standards watchlist. Open each upstream tracker link
 #    in docs/ARCHITECTURE.md; if any entry is accepted/final, open a separate
@@ -112,16 +96,10 @@ The workflows then:
    or a verified signed tag), and that it matches `pyproject.toml` and
    `CHANGELOG.md`
 5. Build sdist + wheel (`python -m build`) and run `twine check dist/*`
-6. **Wait for the protected `pypi` environment approval** — the human
-   release gate
-7. On approval: upload artifacts to PyPI via `pypa/gh-action-pypi-publish`
-   (OIDC, no token)
-8. Create a GitHub Release from the matching `CHANGELOG.md` section
+6. Upload the packages automatically through the `pypi` environment.
+7. Create a GitHub Release from the matching changelog section.
 
-Approve or reject the pending deployment at
-<https://github.com/po4erk91/thread-keeper/actions> → the publish run →
-"Review deployments" → `pypi`. Rejecting drops the release; the tag
-stays, so delete it first if the version should be rebuilt and re-tagged.
+Confirm the version and files on PyPI and GitHub Releases after publication.
 
 ### Manual signed-tag path (backfill / override)
 
@@ -135,8 +113,7 @@ git tag -s v0.4.1 origin/main -m "release: v0.4.1"
 git push origin refs/tags/v0.4.1
 ```
 
-The push-triggered run verifies the signature and still waits at the
-`pypi` environment.
+The push-triggered run verifies the signature before upload.
 
 ### Manual re-run
 
@@ -147,8 +124,7 @@ re-run the workflow against the tag ref:
 gh workflow run publish.yml --ref v0.4.1
 ```
 
-The re-run still verifies the signed tag and still waits at the `pypi`
-environment.
+The re-run checks the tag again before upload.
 
 ## Versioning
 

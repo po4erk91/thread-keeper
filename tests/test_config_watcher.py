@@ -12,6 +12,7 @@ Contract:
 """
 from __future__ import annotations
 
+import importlib
 import json
 import logging
 import sys
@@ -60,6 +61,36 @@ def _bootstrap(tmp_path, monkeypatch, *, watch_interval="2", shadow="0"):
         "shadow_tool": shadow_tool,
         "settings_json": settings_json,
     }
+
+
+def test_schedules_start_only_when_enabled(tmp_path, monkeypatch):
+    watcher = _bootstrap(tmp_path, monkeypatch)["watcher"]
+    from threadkeeper.agent_status import _LOOP_DEFS
+
+    starters = watcher._schedule_starters()
+    assert set(starters) == {loop["interval"] for loop in _LOOP_DEFS} | {"NOTIFY_POLL_S"}
+    calls = []
+    for key, (module, function) in starters.items():
+        target = importlib.import_module(f"threadkeeper.{module}")
+        monkeypatch.setattr(target, function, lambda key=key: calls.append(key))
+
+    for old, new in [(10, 0), (10, 60), (0, 0)]:
+        watcher._restart_changed_daemons({key: {"old": old, "new": new} for key in starters})
+    assert not calls
+    watcher._restart_changed_daemons({key: {"old": 0, "new": 60} for key in starters})
+    assert sorted(calls) == sorted(starters)
+
+
+@pytest.mark.parametrize("module,interval,first_action", [
+    ("memory_guard", "MEMORY_GUARD_POLL_S", "supervise_host"),
+    ("spawn_budget", "SPAWN_BUDGET_POLL_S", "get_db"),
+])
+def test_guard_stops_when_paused(tmp_path, monkeypatch, module, interval, first_action):
+    _bootstrap(tmp_path, monkeypatch)
+    guard = importlib.import_module(f"threadkeeper.{module}")
+    monkeypatch.setattr(guard, interval, 0)
+    monkeypatch.setattr(guard, first_action, lambda: pytest.fail("guard still active"))
+    guard._daemon_loop()
 
 
 def _write_env(path: Path, env: dict) -> None:

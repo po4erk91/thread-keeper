@@ -719,7 +719,7 @@ def _refresh_all_running(conn, *, enforce: bool = True) -> int:
 
 
 def _daemon_loop() -> None:
-    while True:
+    while SPAWN_BUDGET_POLL_S > 0:
         try:
             conn = get_db()
             try:

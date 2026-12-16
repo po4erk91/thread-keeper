@@ -443,7 +443,7 @@ def _stale_route_warning(role: str) -> list[str]:
     ]
 
 
-def _routed_role_warnings(sp) -> tuple[list[str], set[str]]:
+def _routed_role_warnings(sp, *, include_inactive_pins: bool) -> tuple[list[str], set[str]]:
     """Warnings for pins a route overrides, plus the set of routed roles."""
     warnings: list[str] = []
     routed: set[str] = set()
@@ -452,6 +452,8 @@ def _routed_role_warnings(sp) -> tuple[list[str], set[str]]:
             warnings.extend(_stale_route_warning(role))
             continue
         routed.add(role)
+        if not include_inactive_pins:
+            continue
         warnings.extend(
             "  warning: "
             f"{_env_suffix(f'THREADKEEPER_SPAWN__{section}__', role)} is ignored "
@@ -464,11 +466,15 @@ def _routed_role_warnings(sp) -> tuple[list[str], set[str]]:
 def _spawn_warnings(
     active_cli: Optional[str],
     advertised_models: Optional[dict[str, list[str]]] = None,
+    *,
+    include_inactive_pins: bool = True,
 ) -> list[str]:
     """Warnings for configured spawn values that summary_table would ignore."""
     sp = _spawn()
     warnings = []
-    routed_warnings, routed_roles = _routed_role_warnings(sp)
+    routed_warnings, routed_roles = _routed_role_warnings(
+        sp, include_inactive_pins=include_inactive_pins,
+    )
     warnings.extend(routed_warnings)
     default_raw = _norm(sp.default)
     default = _norm_cli(sp.default)
