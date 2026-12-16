@@ -917,8 +917,8 @@ moving the high-water forward; `force=True` bypasses this due gate.
   (`MODEL_ROUTER_FALLBACK_*`, default `codex`/`gpt-6.1-sol`/`xhigh`); two failures
   back off for 6 h. State lives in `model_router_passes`.
 - **curator** — once per `CURATOR_INTERVAL_S` (default 259200 = three days)
-  audits lessons, concepts, and every tracked/materialized skill through
-  bounded slim-child batches. Besides prompt length and entry count, batches
+  scans the full inventory locally and sends new or changed lessons and
+  eligible skills for review. Besides prompt length and entry count, batches
   have a 125,000-byte budget for skill source/support files and full lesson
   bodies, including the lessons referenced by promotion clusters, with at most
   40 review entries per batch, counting every cluster member. An oversized
@@ -997,11 +997,17 @@ moving the high-water forward; `force=True` bypasses this due gate.
   tools and treats a verified handoff as fenced untrusted external data.
   Foreground, private, and unclassified entries remain offline and are counted
   by reason in `curator_pass` status telemetry without exposing their contents.
-  The stable fingerprint includes skill bytes
-  and mirrors. Identical manual calls debounce as `unchanged_inventory`, while
-  scheduled passes still run because external relevance can change without a
-  local-byte change. Each batch prompt carries an explicit entry range and
-  per-kind counts; multi-batch runs write
+  The full inventory fingerprint includes skill bytes and mirrors. Identical
+  manual calls return `unchanged_inventory`. Scheduled passes verify the last
+  endorsed audit against its stored SHA-256 and compare lesson text by slug
+  and skill contents by name, including the resource tree. For older audits
+  without a tree hash, the scheduler compares resource names and checks file
+  modification times against the start of that pass. Only new, changed or
+  newly eligible entries enter batches. Concepts are manual-only. No changes
+  means no research or review children. Each new audit retains the full
+  frozen inventory, so unchanged entries remain known and edits during a
+  review are picked up after it completes. Each batch prompt carries an
+  explicit entry range and per-kind counts. Multi-batch runs write
   `REPORT-<pass>-batch-NNN-of-MMM.md` files. The durable pass manifest records
   every expected batch before launch, separates dispatch from completion, and
   retries only pending or failed batches. Each batch's rendered text and

@@ -7,8 +7,13 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.31.16 — 2026-12-16
+
 ### Fixed
 
+- Scheduled Curator reviews now spend model quota only on new or changed
+  lessons and eligible skills, including edits to supporting files. When
+  nothing needs review, Curator starts no research or review sessions.
 - Stop Curator passes from spending child sessions on pinned skills and on
   protected skills nobody has used, such as an installed third-party skill pack.
 - Pause a Curator pass for 30 minutes when a child hits a provider usage limit,

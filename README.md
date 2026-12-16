@@ -834,7 +834,7 @@ shows agents focused on their primary task rarely do).
 | 2 | shadow_review daemon | every 15 min (env knob) | recent `dialog_messages` window | SKILL.md, lessons.md |
 | 3 | extract daemon | every 10 min (env knob) | recent `dialog_messages` window | `extract_candidates` pending queue |
 | 4 | candidate-reviewer daemon | every 1 h (env knob) | pending candidates queue | SKILL.md (create/patch) / notes / verbatim / reject |
-| 5 | Curator daemon | every 7 days (env knob) | every existing lesson + recently-touched skill | pass-scoped research handoffs and `REPORT-<date>.md`; Evolve applier applies reports after roadmap issues |
+| 5 | Curator daemon | every 3 days by default | new or changed lessons and eligible skills | pass-scoped research handoffs and `REPORT-<date>.md`; Evolve applier applies reports after roadmap issues |
 | 6 | evolve_reviewer daemon | configurable (env knob; 0=off) | code/docs/issues; web research in a separate read-only phase (#79) | roadmap updates + GitHub issues |
 | 7 | evolve_applier daemon | configurable (env knob; 0=off) | approved GitHub issues, Curator reports, legacy promoted evolve suggestions | PRs + applied markers |
 | 8 | dialectic_miner daemon | configurable (env knob; 0=off) | recent `dialog_messages` — user replies + preceding-assistant context | `dialectic_observations` buffer |
@@ -1171,10 +1171,18 @@ decides one proposal with `memory_proposal_decide(id, accept=True)`.
 
 #### 5. Autonomous Curator
 
-Every `THREADKEEPER_CURATOR_INTERVAL_S` seconds (default `259200`, three days)
-reviews the existing lessons, concepts, and **every skill tracked or
-materialized by ThreadKeeper** through bounded slim-child batches. Skill source
-and support-file sizes, full lesson bodies, and the bodies referenced by lesson
+Every `THREADKEEPER_CURATOR_INTERVAL_S` seconds (default `259200`, three days),
+Curator scans the library locally. It sends **only new or changed lessons and
+eligible skills** for scheduled review. It compares lesson text, `SKILL.md`
+and supporting files with the last successfully completed review. Views,
+routine usage and elapsed time alone do not trigger another review. A skill
+that becomes eligible for the first time is included. When nothing qualifies,
+Curator starts no research, evaluation or verification sessions.
+
+The first review without a previous audit covers all eligible lessons and
+skills. Manual reviews still cover the full inventory, including concepts.
+
+Skill source and support-file sizes, full lesson bodies, and the bodies referenced by lesson
 clusters limit each batch to 125,000 bytes of review material and 40 review
 entries, counting every cluster member.
 A larger individual entry stays in its own batch; its content is never cut off
@@ -1316,10 +1324,11 @@ slice hashes, and rendered text before launching any child. A dispatch is not
 completion: every batch must exit successfully and have a final, matching
 provenance record before the inventory is endorsed.
 Repeated manual calls over identical bytes return `unchanged_inventory` only
-after that endorsement; scheduled passes still run because CLI behavior,
-official guidance, and external alternatives can change without local file
-changes. Every required inventory source (lessons, skill telemetry, skill
-files, and concepts) must read successfully before a pass is created; a
+after that endorsement. Scheduled checks verify the saved audit before
+selecting changes. A missing or damaged file for a recorded audit stops the
+check with `inventory_error source=previous_audit`. Every required inventory
+source (lessons, skill telemetry, skill files, and concepts) must read
+successfully before a pass is created. A
 successfully empty source remains valid, while a failed one records
 `inventory_error source=<source> error=<type>` without authorizing a report,
 creating a recovery snapshot, or launching a child.

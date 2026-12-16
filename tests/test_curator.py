@@ -14,6 +14,7 @@ in unit tests. We exercise the pure scaffolding:
 
 from __future__ import annotations
 
+from contextlib import closing
 import json
 import pytest
 import os
@@ -2088,10 +2089,9 @@ def test_curator_budget_refusal_keeps_successful_batch_and_retries_missing_one(
     assert "expected=2 running=1 failed=0 complete=1 unapplied=1" in status
 
 
-def test_scheduled_curator_researches_unchanged_inventory_after_interval(
+def test_scheduled_curator_skips_unchanged_inventory_after_interval(
     tmp_path, monkeypatch,
 ):
-    """Local bytes can stay unchanged while CLI docs and alternatives age."""
     pkg = _bootstrap(
         tmp_path, monkeypatch, interval="3600", min_lessons="2",
     )
@@ -2108,14 +2108,169 @@ def test_scheduled_curator_researches_unchanged_inventory_after_interval(
     first = pkg["curator"].run_curator_pass(force=True)
     _complete_manifest_batch(pkg)
     assert pkg["curator"].run_curator_pass(force=True).startswith("endorsed")
+    with closing(pkg["db"].get_db()) as conn:
+        conn.execute("INSERT INTO lesson_usage (slug, created_at, use_count, view_count) "
+                     "VALUES ('one', 1, 5, 6)")
+        conn.commit()
+        _add_concept(conn, "Cother", "unrelated concept")
+    monkeypatch.setattr(pkg["curator"], "CURATOR_WEB_RESEARCH", True)
     first_ts = int(time.time())
     monkeypatch.setattr(pkg["curator"].time, "time", lambda: first_ts + 4000)
 
     second = pkg["curator"].run_curator_pass(scheduled=True)
 
     assert "scheduled-1" in first
-    assert "scheduled-2" in second
-    assert len(captured) == 2
+    assert second.startswith("unchanged_inventory")
+    assert len(captured) == 1
+    with closing(pkg["db"].get_db()) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM curator_passes").fetchone()[0] == 1
+    assert pkg["curator"].run_curator_pass(scheduled=True) == "not_due"
+
+
+def _endorse_only_batch(pkg, pass_id):
+    _complete_manifest_batch(pkg, pass_id=pass_id)
+    assert pkg["curator"].run_curator_pass(force=True).startswith("endorsed")
+
+
+def _scheduled_batch(pkg):
+    result = pkg["curator"].run_curator_pass(force=True, scheduled=True)
+    assert result.startswith("dispatch pass_id="), result
+    pass_id = result.split()[1].split("=")[1]
+    with closing(pkg["db"].get_db()) as conn:
+        rows = conn.execute(
+            "SELECT * FROM curator_batches WHERE pass_id=?", (pass_id,),
+        ).fetchall()
+    assert len(rows) == 1
+    return rows[0]
+
+
+def test_schedule_only_assigns_changes_and_keeps_a_full_baseline(tmp_path, monkeypatch):
+    pkg = _bootstrap(tmp_path, monkeypatch, min_lessons="2")
+    _write_bulk_lessons(pkg["lessons_path"], 3)
+    _add_skill(pkg, "unchanged")
+    _add_skill(pkg, "edited")
+    _task_id_spawn(monkeypatch)
+    first = _scheduled_batch(pkg)
+    _endorse_only_batch(pkg, first["pass_id"])
+
+    path = pkg["lessons_path"]
+    path.write_text(path.read_text().replace("summary 1", "revised summary"))
+    pkg["lessons"].append_lesson(title="New procedure", body="New instructions", source="shadow")
+    (pkg["skills_dir"] / "edited" / "SKILL.md").write_text("# Changed instructions")
+    _add_skill(pkg, "new-skill")
+    second = _scheduled_batch(pkg)
+    audit = json.loads(Path(second["audit_slice_path"]).read_text())
+    assert audit["assigned_skill_names"] == ["edited", "new-skill"]
+    assert audit["assigned_lesson_slugs"] == ["bulk-lesson-0001", "new-procedure"]
+    assert "bulk-lesson-0000" not in second["batch_text"]
+    assert "bulk-lesson-0002" not in second["batch_text"]
+
+    path.write_text(path.read_text().replace("summary 2", "changed during the pass"))
+    _endorse_only_batch(pkg, second["pass_id"])
+    third = _scheduled_batch(pkg)
+    assert pkg["curator"].batch_lesson_slugs(third["batch_text"]) == ["bulk-lesson-0002"]
+    assert json.loads(third["audit_slice_skill_names"]) == []
+    _endorse_only_batch(pkg, third["pass_id"])
+    assert pkg["curator"].run_curator_pass(force=True, scheduled=True).startswith(
+        "unchanged_inventory"
+    )
+
+
+def test_schedule_detects_support_file_edits_and_first_eligible_use(tmp_path, monkeypatch):
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    _add_skill(pkg, "has-guide")
+    _add_skill(pkg, "never-used", origin="foreground")
+    guide = pkg["skills_dir"] / "has-guide" / "guide.md"
+    guide.write_text("before")
+    _task_id_spawn(monkeypatch)
+    first = _scheduled_batch(pkg)
+    assert json.loads(first["audit_slice_skill_names"]) == ["has-guide"]
+    _endorse_only_batch(pkg, first["pass_id"])
+    with closing(pkg["db"].get_db()) as conn:
+        conn.execute("UPDATE skill_usage SET use_count=1, view_count=3 WHERE name='has-guide'")
+        conn.commit()
+    assert pkg["curator"].run_curator_pass(force=True, scheduled=True).startswith(
+        "unchanged_inventory"
+    )
+    guide.write_text("edited")
+    second = _scheduled_batch(pkg)
+    assert json.loads(second["audit_slice_skill_names"]) == ["has-guide"]
+    _endorse_only_batch(pkg, second["pass_id"])
+    with closing(pkg["db"].get_db()) as conn:
+        conn.execute("UPDATE skill_usage SET foreground_use_count=1 WHERE name='never-used'")
+        conn.commit()
+    assert json.loads(_scheduled_batch(pkg)["audit_slice_skill_names"]) == ["never-used"]
+
+
+def test_schedule_upgrades_prior_audit_without_reviewing_all_skills(tmp_path, monkeypatch):
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    _add_skill(pkg, "unchanged")
+    _add_skill(pkg, "has-guide")
+    guide = pkg["skills_dir"] / "has-guide" / "guide.md"
+    guide.write_text("before")
+    os.utime(guide, (1, 1))
+    _task_id_spawn(monkeypatch)
+    first = _scheduled_batch(pkg)
+    _endorse_only_batch(pkg, first["pass_id"])
+    with closing(pkg["db"].get_db()) as conn:
+        row = conn.execute("SELECT audit_manifest_path FROM curator_passes").fetchone()
+        path = Path(row["audit_manifest_path"])
+        audit = json.loads(path.read_text())
+        for record in audit["skills"]:
+            del record["tree_sha256"]
+        path.write_text(json.dumps(audit))
+        digest = pkg["curator"].curator_report_sha256(path.read_text())
+        conn.execute("UPDATE curator_passes SET audit_manifest_sha256=?", (digest,))
+        conn.commit()
+    assert pkg["curator"].run_curator_pass(force=True, scheduled=True).startswith(
+        "unchanged_inventory"
+    )
+    guide.write_text("edited")
+    assert json.loads(_scheduled_batch(pkg)["audit_slice_skill_names"]) == ["has-guide"]
+
+
+def test_schedule_stops_before_spending_when_prior_audit_is_damaged(tmp_path, monkeypatch):
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    _add_skill(pkg, "existing")
+    launches = _task_id_spawn(monkeypatch)
+    first = _scheduled_batch(pkg)
+    _endorse_only_batch(pkg, first["pass_id"])
+    with closing(pkg["db"].get_db()) as conn:
+        path = conn.execute("SELECT audit_manifest_path FROM curator_passes").fetchone()[0]
+    Path(path).write_text("{}")
+    _add_skill(pkg, "new-skill")
+    result = pkg["curator"].run_curator_pass(force=True, scheduled=True)
+    assert result == "inventory_error source=previous_audit error=ValueError"
+    assert len(launches) == 1
+
+
+def test_schedule_retries_abandoned_changes_from_last_success(tmp_path, monkeypatch):
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    _add_skill(pkg, "existing")
+    _task_id_spawn(monkeypatch)
+    first = _scheduled_batch(pkg)
+    _endorse_only_batch(pkg, first["pass_id"])
+    _add_skill(pkg, "new-skill")
+    second = _scheduled_batch(pkg)
+    with closing(pkg["db"].get_db()) as conn:
+        pkg["curator"]._abandon_pass(conn, second["pass_id"], "expired", int(time.time()))
+    retry = _scheduled_batch(pkg)
+    assert retry["pass_id"] != second["pass_id"]
+    assert json.loads(retry["audit_slice_skill_names"]) == ["new-skill"]
+
+
+def test_schedule_does_not_assume_incomplete_tree_is_unchanged(tmp_path, monkeypatch):
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    import threadkeeper.skill_audit as skill_audit
+
+    _add_skill(pkg, "unstable")
+    launches = _task_id_spawn(monkeypatch)
+    first = _scheduled_batch(pkg)
+    _endorse_only_batch(pkg, first["pass_id"])
+    monkeypatch.setattr(skill_audit, "_tree_hash", lambda root: None)
+    result = pkg["curator"].run_curator_pass(force=True, scheduled=True)
+    assert result == "inventory_error source=skill_files error=ValueError"
+    assert len(launches) == 1
 
 
 def _write_audit_skill(root: Path, name: str, body: str, description: str = "test"):
