@@ -1087,7 +1087,8 @@ moving the high-water forward; `force=True` bypasses this due gate.
   Evolve and Curator polling and dispatch release owned database connections
   on return or error, and eligibility checks close before daemon sleep.
   GitHub issue creation goes through `evolve_issue_create(...)`: it fetches a
-  paginated oldest-first REST issue listing with `state=all`, includes closed
+  paginated oldest-first REST issue listing with `state=all`, checks all fetched
+  non-PR records without a 1,000-issue cutoff, includes closed
   `not_planned` issues in the duplicate/rejected set, compares candidates
   against the local `evolve_issues` fingerprint ledger, and records duplicate
   skips as telemetry before any `gh issue create` call. Nonempty titles are

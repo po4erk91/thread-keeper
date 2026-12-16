@@ -1475,6 +1475,73 @@ def test_issue_create_skips_normalized_title_with_changed_evidence(
         assert "state_reason=not_planned" in row["summary"]
 
 
+@pytest.mark.parametrize("state, state_reason", [
+    ("open", ""), ("closed", "completed"), ("closed", "not_planned"),
+])
+def test_issue_create_checks_complete_paginated_history_after_1000(
+    tmp_path, monkeypatch, state, state_reason,
+):
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    conn = pkg["db"].get_db()
+    issues = [
+        {"number": n, "title": f"Archive item {n}", "body": ""}
+        for n in range(1, 1001)
+    ]
+    issues.append({
+        "number": 1001, "title": "Fix: Cache Stalls!",
+        "body": "Original database cursor diagnostics.",
+        "state": state, "state_reason": state_reason,
+    })
+    issues.append({"number": 1002, "title": "Unrelated fresh request",
+                   "pull_request": {"url": "https://example.com/pr"}})
+    pages = [issues[i:i + 100] for i in range(0, len(issues), 100)]
+    history = "\n".join(
+        "HTTP/2.0 200 OK\nX-RateLimit-Remaining: 42\n\n" + json.dumps(page)
+        for page in pages
+    )
+    calls = []
+
+    def run_gh(cmd, *, cwd, timeout=30):
+        calls.append(cmd)
+        if cmd[1] == "api":
+            assert "--paginate" in cmd and "--include" in cmd
+            return subprocess.CompletedProcess(cmd, 0, history, "")
+        assert cmd[1:3] == ["issue", "create"]
+        return subprocess.CompletedProcess(
+            cmd, 0, "https://github.com/o/r/issues/1003\n", ""
+        )
+
+    monkeypatch.setattr(pkg["ed"], "_run_gh", run_gh)
+    duplicate = pkg["ed"].create_reviewer_issue(
+        title="fix cache stalls", body="New network evidence", repo_root=tmp_path,
+    )
+    assert "skipped duplicate reason=title match=#1001" in duplicate
+    assert len(calls) == 1
+    assert conn.execute("SELECT COUNT(*) FROM evolve_issues").fetchone()[0] == 0
+    skip = conn.execute(
+        "SELECT summary FROM events WHERE kind=?",
+        (pkg["ed"].EVOLVE_ISSUE_SKIPPED_KIND,),
+    ).fetchone()[0]
+    assert "match=#1001" in skip
+    if state_reason == "not_planned":
+        assert "state_reason=not_planned" in skip
+
+    unrelated = pkg["ed"].create_reviewer_issue(
+        title="Unrelated fresh request", body="Distinct evidence", repo_root=tmp_path,
+    )
+    assert unrelated.startswith("created #1003")
+    assert [cmd[1] for cmd in calls] == ["api", "api", "issue"]
+    assert conn.execute("SELECT COUNT(*) FROM evolve_issues").fetchone()[0] == 1
+    assert conn.execute(
+        "SELECT COUNT(*) FROM events WHERE kind=?",
+        (pkg["ed"].EVOLVE_ISSUE_FILED_KIND,),
+    ).fetchone()[0] == 1
+    assert conn.execute(
+        "SELECT COUNT(*) FROM events WHERE kind=?",
+        (pkg["ed"].EVOLVE_ISSUE_SKIPPED_KIND,),
+    ).fetchone()[0] == 1
+
+
 def test_issue_create_uses_short_normalized_ledger_title_and_allows_other_title(
     tmp_path, monkeypatch,
 ):

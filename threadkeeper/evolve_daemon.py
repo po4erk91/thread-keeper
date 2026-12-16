@@ -87,7 +87,6 @@ EVOLVE_LEGACY_QUEUE_TAG = "evolve_legacy_suggestions_data"
 ROADMAP_DOC_PATH = "docs/ROADMAP.md"
 ROADMAP_DOC_PR_FETCH_LIMIT = 100
 EVOLVE_ISSUE_FETCH_PAGE_SIZE = 100
-EVOLVE_ISSUE_FETCH_LIMIT = 1000
 EVOLVE_ISSUE_SKIPPED_KIND = "evolve_issue_skipped"
 EVOLVE_ISSUE_FILED_KIND = "evolve_issue_filed"
 EVOLVE_ISSUE_SIMILARITY_THRESHOLD = 0.72
@@ -814,17 +813,6 @@ def _fetch_github_issues_for_dedup(
         else:
             items.extend(item for item in page if isinstance(item, dict))
     issues = [item for item in items if not item.get("pull_request")]
-    total = len(issues)
-    if total > EVOLVE_ISSUE_FETCH_LIMIT:
-        skipped = total - EVOLVE_ISSUE_FETCH_LIMIT
-        logger.warning(
-            "evolve_daemon: %d GitHub issues exceeds reviewer dedup window "
-            "%d; %d newest issue(s) not considered",
-            total,
-            EVOLVE_ISSUE_FETCH_LIMIT,
-            skipped,
-        )
-        issues = issues[:EVOLVE_ISSUE_FETCH_LIMIT]
     out: list[dict] = []
     for item in issues:
         out.append({

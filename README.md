@@ -1567,7 +1567,8 @@ suggestions are still included as audit input, but durable implementation work
 should become GitHub issues.
 Before filing new issues, the privileged audit phase routes candidates through
 `evolve_issue_create(...)`, which checks a paginated oldest-first GitHub REST
-view of **open and closed** issues, treats closed `not_planned` issues as
+view of **open and closed** issues and checks every fetched non-PR issue, even
+when the history exceeds 1,000 entries. It treats closed `not_planned` issues as
 duplicate/rejected work, and records reviewer-filed issue fingerprints in the
 local `evolve_issues` ledger. Matching nonempty titles after case, punctuation,
 and whitespace normalization are skipped even when their evidence changes;

@@ -7,6 +7,13 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.31.16 — 2026-12-16
+
+### Fixed
+
+- Check the complete fetched issue history before the reviewer files work,
+  preventing repeated requests even after the repository passes 1,000 issues.
+
 ## v0.31.15 — 2026-12-16
 
 ### Fixed
