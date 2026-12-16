@@ -76,6 +76,11 @@ longer matches the bundled/source Swift files, registers the LaunchAgent, and
 restarts the app when a rebuild or stale running process means the menu-bar
 process is still using older code.
 
+For package tests, set `THREADKEEPER_DB` to a disposable database and
+`THREADKEEPER_ISOLATED_DB=1`. The server skips menu-bar setup even when
+automatic startup is enabled. Changing `HOME` alone still shares the macOS
+login session and its LaunchAgent.
+
 Disable automatic startup with:
 
 ```sh

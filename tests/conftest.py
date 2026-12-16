@@ -145,6 +145,7 @@ def _force_clean_env(tmp_root: Path) -> dict[str, str]:
     return {
         "THREADKEEPER_DB": str(tmp_root / "db.sqlite"),
         "THREADKEEPER_ISOLATED_DB": "1",
+        "THREADKEEPER_MENUBAR_AUTO_LAUNCH": "0",
         "THREADKEEPER_SKILL_HISTORY_GATE": "0",
         "CLAUDE_PROJECTS_DIR": str(tmp_root / "fake_claude_projects"),
         # A suite run from a host-spawned child inherits THREADKEEPER_ROLE=host;
