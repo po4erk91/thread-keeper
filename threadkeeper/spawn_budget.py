@@ -242,7 +242,17 @@ def _daily_spawn_usage(conn, now: int | None = None) -> tuple[int, float]:
         return 0, 0.0
     if not row:
         return 0, 0.0
-    return int(row[0] or 0), float(row[1] or 0.0)
+    tokens, cost = int(row[0] or 0), float(row[1] or 0.0)
+    try:
+        extra = conn.execute(
+            "SELECT SUM(tokens_total), SUM(cost_usd) FROM caliper_usage WHERE recorded_at>=?",
+            (cut,),
+        ).fetchone()
+    except sqlite3.OperationalError as exc:
+        if "no such table: caliper_usage" not in str(exc):
+            raise
+        return tokens, cost
+    return tokens + int(extra[0] or 0), cost + float(extra[1] or 0.0)
 
 
 def _check_daily_spend_budget(conn) -> Tuple[bool, str]:

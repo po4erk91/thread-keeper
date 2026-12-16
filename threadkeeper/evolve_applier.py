@@ -3,7 +3,7 @@
 Primary path:
 
   apply_roadmap_issue(issue_number=0) — pick the first startable open GitHub
-  issue (`roadmap` label required, FIFO; skip/advance past issues that cannot
+  issue (`roadmap` label required, priority order; skip/advance past issues that cannot
   be claimed), build an implementer prompt, spawn an `evolve_applier` child that
   edits code/docs, runs the full suite, opens a PR with `Closes #N`, then calls
   `evolve_mark_roadmap_issue_applied(issue_number, pr_url)`.
@@ -2106,7 +2106,7 @@ def _fetch_open_issues(repo_root: Optional[Path] = None) -> tuple[list[dict], st
     applier never treats a PR as backlog.
 
     Pagination is explicit and oldest-first (`sort=created&direction=asc`) so
-    the downstream roadmap/FIFO drain sees the oldest open issues even when the
+    the downstream roadmap priority drain sees the oldest open issues even when the
     backlog grows past one GitHub page. A generous local window is retained only
     as a runaway guard; if it truncates, a warning records the exact overflow so
     an operator does not mistake a cap for an empty/startable-free queue.
@@ -3746,9 +3746,9 @@ def _open_roadmap_issue_candidates(
 ) -> tuple[list[dict], str, list[tuple[int, str]]]:
     """Open GitHub issues not already handed off by evolve_applier.
 
-    Automatic pickup requires the `roadmap` label and is FIFO by number.
+    Automatic pickup requires the `roadmap` label and ranks by category, impact and age.
     Claim comments are read lazily at dispatch. The paginated oldest-first
-    fetch keeps FIFO across the visible backlog. Exact selection can bypass
+    fetch keeps ties stable across pages. Exact selection can bypass
     approval separately from author trust; skip labels still apply.
 
     When `enforce_author_trust` is set (the autonomous-drain default), issues
@@ -3811,9 +3811,12 @@ def _open_roadmap_issue_candidates(
             if state == "backoff":
                 continue
         out.append(issue)
+    from .evolve_checks import issue_priority
+
     out.sort(
         key=lambda issue: (
             0 if _is_reviewer_roadmap_backlog_issue(issue) else 1,
+            *issue_priority(issue, _issue_labels(issue)),
             int(issue.get("number") or 0),
         )
     )
@@ -4367,7 +4370,7 @@ def apply_roadmap_issue(
 ) -> str:
     """Spawn an evolve_applier child to implement one open GitHub issue.
 
-    With issue_number=0, this is queue mode: try candidates in roadmap/FIFO
+    With issue_number=0, this is queue mode: try candidates in roadmap priority
     order and advance past issue-local dispatch failures. With a specific
     issue_number, this is exact mode and returns that issue's failure directly.
 

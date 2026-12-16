@@ -80,6 +80,8 @@ class SpawnBudgetStatus(BaseModel):
     token_budget_enabled: bool = False
     token_budget: int | None = None
     tokens_24h: int = 0
+    caliper_tokens_24h: int | None = None
+    audit_checks: dict[str, Any] = Field(default_factory=dict)
     tokens_free: int | None = None
     cost_budget_enabled: bool = False
     cost_budget_usd: float | None = None

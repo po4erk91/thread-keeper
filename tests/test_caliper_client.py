@@ -143,3 +143,56 @@ def test_native_command_timeout_reaps_its_group(native, tmp_path):
 
     with pytest.raises(subprocess.TimeoutExpired):
         native._invoke([sys.executable, "-c", "import time; time.sleep(20)"], tmp_path, 0.1)
+
+
+def test_cli_usage_is_reported_once_and_respects_the_shared_limit(
+    mp_with_cid, monkeypatch, tmp_path,
+):
+    pkg = mp_with_cid("aaaa1111-5555-6666-7777-888899990000")
+    from threadkeeper import caliper_client as cc, spawn_budget, db
+
+    def invoke(command, cwd, timeout, prompt):
+        if command[0] == "codex":
+            return "tokens used\n77777", "model: test\nsandbox: read-only\ntokens used\n1,200\n"
+        return json.dumps({
+            "result": "PRIVATE", "is_error": False, "subtype": "success",
+            "modelUsage": {"sample": {}}, "total_cost_usd": 0.25,
+            "usage": {"input_tokens": 2, "output_tokens": 4,
+                      "cache_read_input_tokens": 10, "cache_creation_input_tokens": 20},
+        }), ""
+
+    monkeypatch.setattr(cc, "_invoke", invoke)
+    monkeypatch.setattr(spawn_budget, "SPAWN_TOKEN_BUDGET", 1236)
+    for cli in ("codex", "claude"):
+        cc.Client(cli, cli).answer(tmp_path, 15, "PRIVATE")
+    with pytest.raises(cc.ClientUnavailable, match="token_budget_exceeded"):
+        cc.Client("codex", "codex").answer(tmp_path, 15, "PRIVATE")
+    with db.read_db() as conn:
+        assert spawn_budget._daily_spawn_usage(conn) == (1236, 0.25)
+        rows = [tuple(r) for r in conn.execute("SELECT * FROM caliper_usage")]
+        assert len(rows) == 2 and "PRIVATE" not in repr(rows)
+    status = pkg["mcp"]._tool_manager._tools["spawn_budget_status"].fn()
+    assert status.structured_content["caliper_tokens_24h"] == 1236
+    assert status.structured_content["tokens_24h"] == 1236
+    assert status.structured_content["audit_checks"]["tokens"]["24h"]["caliper"]["runs"] == 2
+
+
+def test_usage_unknown_and_failed_calls_are_distinct(mp_with_cid, monkeypatch, tmp_path):
+    mp_with_cid("aaaa1111-5555-6666-7777-888899990000")
+    from threadkeeper import caliper_client as cc, db
+
+    client = cc.Client("codex", "codex")
+    monkeypatch.setattr(cc, "_invoke", lambda *args: ("OK", "model: test\nsandbox: read-only"))
+    client.answer(tmp_path, 10, "")
+    monkeypatch.setattr(cc, "_invoke", lambda *args: ("", "tokens used\n100"))
+    with pytest.raises(ValueError, match="unverified"):
+        client.answer(tmp_path, 10, "")
+
+    def interrupted(*args):
+        raise subprocess.TimeoutExpired("codex", 10)
+    monkeypatch.setattr(cc, "_invoke", interrupted)
+    with pytest.raises(subprocess.TimeoutExpired):
+        client.answer(tmp_path, 10, "")
+    with db.read_db() as conn:
+        rows = conn.execute("SELECT tokens_total, succeeded FROM caliper_usage ORDER BY rowid")
+        assert [tuple(row) for row in rows] == [(None, 1), (100, 0), (None, 0)]

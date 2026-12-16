@@ -3,12 +3,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import math
 import os
 from pathlib import Path
 import re
 import signal
 import subprocess
 import tempfile
+import time
 
 from . import config, egress
 from .adapters.base import find_cli_executable
@@ -47,8 +49,48 @@ def _invoke(command, cwd, timeout, prompt=""):
             child.wait()
             raise
         if child.returncode:
-            raise subprocess.CalledProcessError(child.returncode, command)
+            error = subprocess.CalledProcessError(child.returncode, command)
+            error.usage = _usage(command[0], stdout, stderr)
+            raise error
         return stdout, stderr
+
+
+def _claude_usage(reply):
+    usage = reply.get("usage")
+    if not isinstance(usage, dict):
+        return None
+    counts = [usage.get("input_tokens"), usage.get("output_tokens"),
+              usage.get("cache_read_input_tokens", 0), usage.get("cache_creation_input_tokens", 0)]
+    if not all(type(count) is int and 0 <= count <= 10**10 for count in counts):
+        return None
+    return sum(counts)
+
+
+def _usage(executable, stdout, stderr):
+    """Only trust the CLI trailer or top-level result, never the answer text."""
+    if "codex" in Path(executable).name:
+        trailer = re.search(r"(?:^|\n)tokens used\s+([0-9][0-9,]{0,15})\s*\Z", stderr)
+        return (int(trailer[1].replace(",", "")) if trailer else None, None)
+    try:
+        reply = json.loads(stdout)
+    except ValueError:
+        return None, None
+    if not isinstance(reply, dict):
+        return None, None
+    cost = reply.get("total_cost_usd")
+    if type(cost) not in (int, float) or not 0 <= cost < 10**9 or not math.isfinite(cost):
+        cost = None
+    return _claude_usage(reply), cost
+
+
+def _record_usage(cli, usage, succeeded):
+    from .db import run_write
+
+    fields = (int(time.time()), cli, *usage, int(succeeded))
+    run_write("caliper-usage", lambda conn: conn.execute(
+        "INSERT INTO caliper_usage(recorded_at,cli,tokens_total,cost_usd,succeeded) "
+        "VALUES (?,?,?,?,?)", fields,
+    ))
 
 
 def _codex_flags():
@@ -97,27 +139,50 @@ class Client:
             out, _ = _invoke([self.executable, "--version"], work, 10)
         return out.strip().splitlines()[0]
 
-    def answer(self, cwd, timeout, prompt):
+    def _command(self):
         model = ["--model", self.model] if self.model else []
         if self.cli == "codex":
-            command = [self.executable, *_codex_flags(), *model, "-"]
-            out, err = _invoke(command, cwd, timeout, prompt)
-            resolved = re.search(r"^model: (\S+)\s*$", err, re.M)
-            if not resolved or not re.search(r"^sandbox: read-only$", err, re.M):
-                raise ValueError("unverified Codex runtime")
-            return out.removesuffix("\n"), resolved[1]
-        command = [
+            return [self.executable, *_codex_flags(), *model, "-"]
+        return [
             self.executable, "-p", "--safe-mode", "--restricted", "--tools", "",
             "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
             "--no-session-persistence", "--disable-slash-commands", "--output-format", "json",
             "--system-prompt", INSTRUCTIONS, *model,
         ]
-        out, _ = _invoke(command, cwd, timeout, prompt)
+
+    def _answer(self, out, err):
+        if self.cli == "codex":
+            resolved = re.search(r"^model: (\S+)\s*$", err, re.M)
+            if not resolved or not re.search(r"^sandbox: read-only$", err, re.M):
+                raise ValueError("unverified Codex runtime")
+            return out.removesuffix("\n"), resolved[1]
         reply = json.loads(out)
         if reply.get("is_error") is not False or reply.get("subtype") != "success":
             raise ValueError("incomplete Claude response")
         resolved, = reply["modelUsage"]
         return reply["result"], resolved
+
+    def answer(self, cwd, timeout, prompt):
+        from .db import read_db
+        from .spawn_budget import _check_daily_spend_budget
+
+        with read_db() as conn:
+            allowed, reason = _check_daily_spend_budget(conn)
+        if not allowed:
+            raise ClientUnavailable(reason.split(":", 1)[0])
+        usage = (None, None)
+        succeeded = False
+        try:
+            out, err = _invoke(self._command(), cwd, timeout, prompt)
+            usage = _usage(self.executable, out, err)
+            result = self._answer(out, err)
+            succeeded = True
+            return result
+        except subprocess.CalledProcessError as exc:
+            usage = getattr(exc, "usage", usage)
+            raise
+        finally:
+            _record_usage(self.cli, usage, succeeded)
 
 
 def select_client(model: str = "") -> Client:

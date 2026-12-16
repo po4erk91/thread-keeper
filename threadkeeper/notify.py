@@ -61,7 +61,7 @@ _LOOP_PASS_KINDS = (
     "curator_pass",
     "probe_pass", "extract_pass", "dialectic_validate_pass",
     "model_router_pass",
-    "evolve_review_pass", "evolve_apply_pass", "auto_update_pass",
+    "evolve_review_pass", "evolve_audit_incomplete", "evolve_apply_pass", "auto_update_pass",
     "skill_update_pass", "spawn_timeout_retry_failed", "spawn_timeout_retry_stopped",
 )
 # SOURCE 3 — positive materialization event kinds, split by toggle.

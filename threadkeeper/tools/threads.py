@@ -460,16 +460,20 @@ def evolve_decide(evolve_id: int, decision: str, reason: str = "") -> str:
 
 @write_tool()
 def evolve_issue_create(title: str, body: str,
-                        labels: str = "enhancement,roadmap") -> str:
+                        labels: str = "enhancement,roadmap", category: str = "",
+                        impact: str = "normal", checks: str = "") -> str:
     """Create a reviewer roadmap issue through the mechanical dedup gate.
 
     The gate checks open and closed GitHub issues, the local reviewer issue
     ledger, and already-filed fingerprints before calling `gh issue create`.
-    Duplicate skips and successful files are recorded as events.
+    Reviewers must provide checks in system, tokens, memory, security,
+    coordination order as space-separated name=clear|finding|tracked|unknown.
+    The category must name a finding or be other. Impact is critical, high or normal.
     """
     from ..evolve_daemon import create_reviewer_issue
 
-    return create_reviewer_issue(title=title, body=body, labels=labels)
+    return create_reviewer_issue(title=title, body=body, labels=labels,
+                                 category=category, impact=impact, checks=checks)
 
 
 @write_tool()

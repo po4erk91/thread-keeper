@@ -746,6 +746,16 @@ END;
 -- Spawned background sessions. Tracks `claude -p` subprocesses started by an
 -- active conversation. spawned_cid is filled lazily once the child's jsonl
 -- appears in CLAUDE_PROJECTS_DIR.
+-- Local usage only. No prompts, responses, paths, account or session identifiers.
+CREATE TABLE IF NOT EXISTS caliper_usage (
+    recorded_at INTEGER NOT NULL,
+    cli TEXT NOT NULL CHECK(cli IN ('codex', 'claude')),
+    tokens_total INTEGER CHECK(tokens_total >= 0),
+    cost_usd REAL CHECK(cost_usd >= 0),
+    succeeded INTEGER NOT NULL CHECK(succeeded IN (0,1))
+);
+CREATE INDEX IF NOT EXISTS idx_caliper_usage_time ON caliper_usage(recorded_at);
+
 CREATE TABLE IF NOT EXISTS tasks (
     id            TEXT PRIMARY KEY,
     pid           INTEGER NOT NULL,
