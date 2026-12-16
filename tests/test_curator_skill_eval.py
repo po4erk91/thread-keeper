@@ -3,7 +3,6 @@ from __future__ import annotations
 from contextlib import nullcontext
 import json
 import sqlite3
-import subprocess
 
 import pytest
 
@@ -26,18 +25,17 @@ def test_decision_requires_repeated_case_evidence(control, current, candidate, e
     assert evaluation.decide(control, current, candidate) == expected
 
 
-def test_incomplete_or_failed_attempt_is_not_skill_evidence(tmp_path):
-    path = tmp_path / "run.json"
-    path.write_text(json.dumps({
+def test_incomplete_or_failed_attempt_is_not_skill_evidence():
+    record = {
         "run": {"k": 3, "backend": "codex", "user_customizations": False, "ablated": []},
         "task_results": [
             {"task_name": "case", "attempts": [
                 {"outcome": "pass"}, {"outcome": "task_fail"}, {"outcome": "infra_error"},
             ]},
         ],
-    }))
+    }
     with pytest.raises(ValueError, match="incomplete"):
-        evaluation.read_arm(path, ("case",), "sample")
+        evaluation.read_arm(record, ("case",), "sample", backend="codex")
 
 
 CONTEXT = "The user needs to route imported items by status and handle incomplete inputs."
@@ -79,20 +77,11 @@ def test_scenario_compiles_data_into_safe_deterministic_checks(tmp_path):
     tasks, inference = evaluation.compile_scenarios(json.dumps(suite), CONTEXT)
     task = tasks[0]
     assert inference == ""
-    subprocess.run(task["setup"], shell=True, cwd=tmp_path, check=True)
-    assert (tmp_path / "input.txt").read_text() == fixture
-    assert json.loads((tmp_path / "condition.json").read_text()) == {"status": "open"}
-    assert not (tmp_path / "injected").exists()
+    inputs = json.loads(task["prompt"].splitlines()[-1])
+    assert inputs == {"input.txt": fixture, "condition.json": {"status": "open"}}
+    assert set(task) == {"prompt", "name", "expected"}
+    assert task["expected"] == "open"
     assert "route imported items" not in str(task)
-    result = tmp_path / "result.txt"
-    result.write_text("open\n")
-    command = ["python3", "-c", task["assert"]]
-    subprocess.run(command, cwd=tmp_path, check=True)
-    result.write_text("closed")
-    assert subprocess.run(command, cwd=tmp_path, capture_output=True).returncode
-    result.unlink()
-    result.symlink_to("input.txt")
-    assert subprocess.run(command, cwd=tmp_path, capture_output=True).returncode
 
 
 def skill_context_fixture(tmp_path):
@@ -144,10 +133,9 @@ def test_caliper_comparison_authorizes_only_supported_mutation(
     tmp_path, monkeypatch, candidate, activated, retry, inferred, expected,
 ):
     settings = tmp_path / "settings"
-    auth = settings / "auth"
-    auth.mkdir(mode=0o700, parents=True)
-    (auth / "caliper").mkdir(mode=0o700)
-    (auth / "caliper" / "chatgpt.json").write_text("{}")
+    from threadkeeper import caliper_runner
+    client = evaluation.caliper_client.Client("codex", "codex", "test-model")
+    monkeypatch.setattr(evaluation.caliper_client, "select_client", lambda model: client)
     conn, skill = skill_context_fixture(tmp_path)
     source = skill / "SKILL.md"
     if inferred:
@@ -164,18 +152,17 @@ def test_caliper_comparison_authorizes_only_supported_mutation(
     monkeypatch.setattr(evaluation, "single_flight_lock", lambda name: nullcontext(True))
     calls = []
 
-    def run(auth_path, inputs, output, arm, name, model):
+    def run(client, staged, tasks, *, control, repetitions, attempt_timeout):
+        arm = "control" if control else ("candidate" if staged.parent.name == "repaired" else "current")
         calls.append(arm)
-        assert auth_path == auth / "caliper"
+        name, model = staged.name, client.model
         assert model == "test-model"
         assert name == "sample"
-        if arm == "candidate":
-            assert (inputs / "repaired/sample/SKILL.md").read_text() == candidate
-        assert (inputs / "original/sample/SKILL.md").read_text() == original
-        assert INFERRED_USE_CASE not in (inputs / f"{arm}.eval.yaml").read_text()
+        assert (staged / "SKILL.md").read_text() == (candidate if arm == "candidate" else original)
+        assert INFERRED_USE_CASE not in str(tasks)
         passed = arm != "current"
         loaded = arm == "candidate" or (arm == "current" and activated)
-        (output / "run.json").write_text(json.dumps({
+        return {
             "run": {
                 "k": 3, "backend": "codex", "model": model, "cli_version": "codex 1",
                 "user_customizations": False, "ablated": [name] if arm == "control" else [],
@@ -187,9 +174,9 @@ def test_caliper_comparison_authorizes_only_supported_mutation(
                 ] * 3}
                 for case in CASES
             ],
-        }))
+        }
 
-    monkeypatch.setattr(evaluation, "_docker_run", run)
+    monkeypatch.setattr(caliper_runner, "run_arm", run)
     context = evaluation.evaluate(conn, "sample", skill)
     assert context["status"] == "needs_scenarios"
     assert context["context_source"] == ("skill_inferred" if inferred else "metadata")

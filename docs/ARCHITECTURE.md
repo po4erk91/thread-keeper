@@ -2229,6 +2229,13 @@ belongs to the `memory-admin` profile; autonomous aging never touches fixtures.
   row pause the reviewer (`paused_lenient_reviewer`) until a forced pass.
   `candidate_review_status` shows recent verdicts.
 
+- **Skill publication** — `SKILL_HISTORY_GATE` defaults to on. The server
+  selects a permitted signed-in Codex or Claude Code client. Caliper runs
+  three attempts per arm on real user requests and supplies the staged
+  skill text only to the assisted arm. Blind scoring must show a gain
+  and no regression before the server writes the revision. See
+  [Caliper checks](CURATOR_CALIPER.md) for privacy, limits and receipts.
+
 - **Skill value check** — with `SKILL_VALUE_CHECK=1` and Caliper configured,
   new hypothesis-tier learning-loop skills are scheduled first and labelled
   `[CALIPER_VALUE_CHECK]`. A keep verdict with `no_measured_benefit=true`

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "threadkeeper"
-version = "0.32.0"
+version = "0.33.0"
 description = "Multi-agent shared brain across Claude Code/Desktop, Codex, Antigravity CLI, Copilot, and VS Code. Cross-session memory, self-improving skill loops, inter-agent signaling — one local MCP server."
 requires-python = ">=3.11"
 authors = [{ name = "thread-keeper contributors" }]
@@ -36,6 +36,7 @@ dependencies = [
     # env-file's key names directly.
     "python-dotenv>=1.0.0",
     "pyyaml>=6.0.3",
+    "caliper-eval==0.22.0",
 ]
 
 [project.optional-dependencies]

@@ -1,26 +1,21 @@
 """Run isolated Caliper experiments and bind decisions to the tested bytes."""
 from __future__ import annotations
 
+from dataclasses import replace
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
-import shlex
 import shutil
 import sqlite3
 import stat
 import subprocess
 import tempfile
-import uuid
 
-import yaml
-
-from .adapters.base import find_cli_executable
+from . import caliper_client
 from .config import (
     CURATOR_CALIPER_ATTEMPT_TIMEOUT_S,
-    CURATOR_CALIPER_ARM_TIMEOUT_S,
-    CURATOR_CALIPER_CLEANUP_TIMEOUT_S,
     CURATOR_CALIPER_DIR,
     CURATOR_CALIPER_MODEL,
     SKILL_VALUE_CHECK,
@@ -32,8 +27,6 @@ from .ingest import _scrub_dialog_secrets
 from .skill_audit import _frontmatter, _tree_hash
 
 
-IMAGE = "threadkeeper-caliper"
-PRIVATE_ROOT = "/run/caliper-private"
 ATTEMPTS = 3
 MIN_CASES = 5
 MAX_CASES = 6
@@ -147,27 +140,14 @@ def scheduled_suites(names: list[str], priority: frozenset[str] = frozenset()) -
 
 def _scenario_task(case: dict, axis: str) -> dict:
     condition = {axis: case["exclusive_value"]} if "exclusive_value" in case else {}
-    setup = (
-        f"printf '%s' {shlex.quote(case['input'])} > input.txt\n"
-        f"printf '%s' {shlex.quote(json.dumps(condition))} > condition.json"
-    )
-    expected = case["expected"].encode()
-    assertion = (
-        "import os, stat\n"
-        "fd = os.open('result.txt', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)\n"
-        "with os.fdopen(fd, 'rb') as result:\n"
-        "    assert stat.S_ISREG(os.fstat(result.fileno()).st_mode)\n"
-        f"    assert result.read({len(expected) + 2}).removesuffix(b'\\n') == {expected!r}\n"
-    )
+    inputs = json.dumps({"input.txt": case["input"], "condition.json": condition}, ensure_ascii=False)
     return {
         "name": case["name"],
         "prompt": (
-            f"{case['prompt']}\n\n"
-            "Use input.txt and the scenario condition in condition.json. "
-            "Write the requested outcome to result.txt."
+            f"{case['prompt']}\n\nUse the input and condition below. "
+            "Return only the exact requested result as plain text.\n" + inputs
         ),
-        "setup": setup,
-        "assert": assertion,
+        "expected": case["expected"],
     }
 
 
@@ -234,16 +214,14 @@ def _read_result(path: Path) -> dict:
 
 
 def read_arm(
-    path: Path, cases: tuple[str, ...], name: str, *, control: bool = False,
-    repetitions: int = ATTEMPTS, result: dict | None = None,
+    result: dict, cases: tuple[str, ...], name: str, *, backend: str, control: bool = False,
+    repetitions: int = ATTEMPTS,
 ) -> tuple[tuple[int, ...], tuple[int, ...], tuple]:
     try:
-        if result is None:
-            result = _read_result(path)
         run = result["run"]
         tasks = {task["task_name"]: task["attempts"] for task in result["task_results"]}
         if (
-            run["backend"] != "codex" or run["k"] != repetitions
+            run["backend"] != backend or run["k"] != repetitions
             or run.get("interrupted") or run.get("hook_failures")
             or run.get("user_customizations") is not False
             or len(result["task_results"]) != len(cases) or set(tasks) != set(cases)
@@ -262,7 +240,7 @@ def read_arm(
         )
         if control and any(activations):
             raise ValueError("Caliper control unexpectedly loaded the skill")
-        identity = (run["model"], run["cli_version"])
+        identity = (run["model"], run["cli_version"], backend)
         if not all(identity):
             raise ValueError("incomplete Caliper runtime identity")
     except (KeyError, TypeError) as exc:
@@ -378,55 +356,6 @@ def mutation_refusal(
     return f"ERR caliper_evidence_required action={action} name={name}"
 
 
-def _docker_run(
-    auth: Path, inputs: Path, outputs: Path, arm: str, name: str, model: str,
-    *, repetitions: int = ATTEMPTS, attempt_timeout: int = CURATOR_CALIPER_ATTEMPT_TIMEOUT_S,
-) -> None:
-    docker = find_cli_executable("docker")
-    if not docker:
-        raise FileNotFoundError("Docker CLI unavailable")
-    endpoint = subprocess.run(
-        [docker, "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
-        check=True, capture_output=True, text=True, timeout=5,
-    ).stdout.strip()
-    if not endpoint.startswith("unix:///"):
-        raise ValueError("Caliper requires a local Docker socket")
-    docker_command = [docker, "--host", endpoint]
-    docker_env = {key: value for key, value in os.environ.items()
-                  if key not in {"DOCKER_CONTEXT", "DOCKER_HOST"}}
-    container = f"tk-caliper-{uuid.uuid4().hex}"
-    command = [
-        *docker_command, "run", "--rm", "--name", container, "--pull=never", "--init",
-        "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,exec,size=512m",
-        "--memory=2g", "--pids-limit=512", "--security-opt=no-new-privileges",
-        "--env", "CALIPER_TELEMETRY_DISABLED=1", "--env", f"XDG_CONFIG_HOME={PRIVATE_ROOT}",
-        "--mount", f"type=bind,src={auth},dst={PRIVATE_ROOT}/caliper",
-        "--mount", f"type=bind,src={inputs},dst={PRIVATE_ROOT}/input,readonly",
-        "--mount", f"type=bind,src={outputs},dst={PRIVATE_ROOT}/output",
-        IMAGE, "run", f"{PRIVATE_ROOT}/input/{arm}.eval.yaml", "--model", f"codex:{model}",
-        "--no-user-customizations", "--k", str(repetitions), "--workers", "6",
-        "--timeout", str(attempt_timeout),
-        "--fail-fast", "1", "--output", f"{PRIVATE_ROOT}/output/run.json",
-    ]
-    if arm == "control":
-        command.extend(("--ablate", name))
-    try:
-        subprocess.run(
-            command, check=True, timeout=CURATOR_CALIPER_ARM_TIMEOUT_S,
-            env=docker_env, stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
-    finally:
-        try:
-            subprocess.run(
-                [*docker_command, "rm", "-f", container],
-                timeout=CURATOR_CALIPER_CLEANUP_TIMEOUT_S, env=docker_env,
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-
-
 def _copy_skill(source: Path, destination: Path) -> None:
     if source.is_symlink() or not (source / "SKILL.md").is_file():
         raise ValueError("skill has no local source")
@@ -441,27 +370,14 @@ def _copy_skill(source: Path, destination: Path) -> None:
     shutil.copytree(source, destination)
 
 
-def _stage_spec(inputs: Path, arm: str, bundle: str, name: str, tasks: list[dict]) -> None:
-    spec = {"skills": [f"./{bundle}/{name}/SKILL.md"], "tasks": tasks}
-    (inputs / f"{arm}.eval.yaml").write_text(yaml.safe_dump(spec), encoding="utf-8")
-
-
 def evaluate(
     conn: sqlite3.Connection, name: str, skill: Path, candidate: str = "", scenarios: str = "",
 ) -> dict:
     directory = evidence_dir()
     if CURATOR_CALIPER_DIR is None or directory is None:
         return {"decision": "defer", "reason": "caliper_not_configured"}
-    if not CURATOR_CALIPER_MODEL:
-        return {"decision": "defer", "reason": "caliper_model_required"}
-    auth = CURATOR_CALIPER_DIR / "auth" / "caliper"
     try:
-        if (
-            auth.is_symlink() or not auth.is_dir()
-            or auth.stat().st_mode & 0o077
-            or not (auth / "chatgpt.json").is_file()
-        ):
-            return {"decision": "defer", "reason": "private_caliper_subscription_login_required"}
+        client = caliper_client.select_client(CURATOR_CALIPER_MODEL)
         context = skill_context(conn, name, skill)
         if context is None:
             return {"decision": "defer", "reason": "missing_skill_context_and_source"}
@@ -473,16 +389,18 @@ def evaluate(
                 "context_source": context["source"],
             }
         return _evaluate(
-            conn, name, skill, suite, auth, directory, context, candidate, scenarios,
+            conn, name, skill, suite, client, directory, context, candidate, scenarios,
         )
+    except caliper_client.ClientUnavailable as exc:
+        return {"decision": "defer", "reason": str(exc)}
     except subprocess.CalledProcessError as exc:
         return {"decision": "defer", "reason": "caliper_failed", "exit_code": exc.returncode}
-    except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError, subprocess.SubprocessError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, ImportError, RuntimeError, subprocess.SubprocessError) as exc:
         return {"decision": "defer", "reason": type(exc).__name__}
 
 
 def _evaluate(
-    conn: sqlite3.Connection, name: str, skill: Path, suite: Path, auth: Path,
+    conn: sqlite3.Connection, name: str, skill: Path, suite: Path, client: caliper_client.Client,
     directory: Path, context: dict, candidate: str, scenarios: str,
 ) -> dict:
     with single_flight_lock("curator-caliper") as locked:
@@ -502,6 +420,8 @@ def _evaluate(
             if recorded["context_digest"] != context_digest:
                 return {"decision": "defer", "reason": "source_changed"}
             tasks = recorded["tasks"]
+            if not all(isinstance(task.get("expected"), str) for task in tasks):
+                return {"decision": "defer", "reason": "incompatible_suite"}
             inference = recorded.get("inferred_use_case", "")
         else:
             try:
@@ -516,24 +436,23 @@ def _evaluate(
             suite_bytes = json.dumps(recorded).encode()
         cases = tuple(task["name"] for task in tasks)
         suite_digest = _digest(suite_bytes)
-        model = CURATOR_CALIPER_MODEL
+        from .caliper_runner import run_arm, skill_text
+
         with tempfile.TemporaryDirectory(prefix="tk-caliper-") as scratch:
             root = Path(scratch)
             inputs = root / "input"
-            outputs = root / "output"
             inputs.mkdir(mode=0o700)
             original = inputs / "original" / name
             _copy_skill(skill, original)
             original_digest = _tree_hash(original)
             if not original_digest or original_digest != _tree_hash(skill):
                 return {"decision": "defer", "reason": "source_changed"}
-            _stage_spec(inputs, "control", "original", name, tasks)
-            _stage_spec(inputs, "current", "original", name, tasks)
+            skill_text(original)
+            repaired = inputs / "repaired" / name
             if candidate:
-                repaired = inputs / "repaired" / name
                 shutil.copytree(original, repaired)
                 (repaired / "SKILL.md").write_text(candidate, encoding="utf-8")
-                _stage_spec(inputs, "candidate", "repaired", name, tasks)
+                skill_text(repaired)
             if not suite.is_file():
                 _save_private_bytes(suite, suite_bytes)
             with open_private_binary_write(marker):
@@ -543,15 +462,18 @@ def _evaluate(
             activation = {}
             identities = set()
             for arm in ("control", "current", "candidate") if candidate else ("control", "current"):
-                result_dir = outputs / arm
-                result_dir.mkdir(mode=0o700, parents=True)
-                _docker_run(auth, inputs, result_dir, arm, name, model)
+                control = arm == "control"
+                result = run_arm(
+                    client, repaired if arm == "candidate" else original, tasks, control=control,
+                    repetitions=ATTEMPTS, attempt_timeout=CURATOR_CALIPER_ATTEMPT_TIMEOUT_S,
+                )
                 results[arm], activation[arm], identity = read_arm(
-                    result_dir / "run.json", cases, name, control=arm == "control",
+                    result, cases, name, backend=client.backend, control=control,
                 )
                 identities.add(identity)
-            if len(identities) != 1 or next(iter(identities))[0] != model:
-                return {"decision": "defer", "reason": "runtime_changed"}
+                if len(identities) != 1 or (client.model and identity[0] != client.model):
+                    return {"decision": "defer", "reason": "runtime_changed"}
+                client = replace(client, model=identity[0])
             if (
                 original_digest != _tree_hash(skill) or suite_digest != _digest(suite.read_bytes())
                 or context_digest != context_revision(conn, name, skill)

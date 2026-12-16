@@ -1229,7 +1229,7 @@ def skill_manage(action: str,
         used_corrected | contradicted) and a one-line `evidence`.
     Session-agent writes are queued as proposals (SESSION_SKILL_WRITES=propose);
     the proposal reviewer accepts or rejects each one.
-    With SKILL_HISTORY_GATE enabled, publishing requires positive Caliper
+    By default, publishing requires positive Caliper
     results on real dialog tasks. Supply source=dialog:<uuid> or matching
     evidence_sessions when available. Force cannot override this check.
     """

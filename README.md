@@ -113,6 +113,13 @@ The generated MCP entry pins imports to this configured installation, so an
 agent launched inside another thread-keeper checkout cannot load that checkout's
 unmerged code against the live memory database.
 
+**Skill checks are on by default.** Setup reports whether it can reuse an
+existing Codex CLI or Claude Code login. If neither is signed in, run
+`codex login` or `claude auth login`. Other memory features still work.
+Before publishing a skill, ThreadKeeper sends selected past requests and
+skill text to the model and uses your account quota. See
+[what Caliper checks and how to control sharing](docs/CURATOR_CALIPER.md).
+
 Restart your CLI of choice. Hook-capable clients inject a brief on the first
 message; hookless clients such as Codex and Antigravity CLI either follow the
 managed instructions block and call `brief()` / `context()` before answering, or
@@ -738,13 +745,13 @@ marker, or `accept_candidate` on its id), those proposals are rejected; two
 such passes in a row pause it until `candidate_review_run(force=True)`.
 Rejecting a canary is the right answer and never counts.
 
-To require a measured improvement **before publishing a skill**, configure
-[Caliper with historical tasks](docs/CURATOR_CALIPER.md#require-real-tasks-before-publication)
-and set `THREADKEEPER_SKILL_HISTORY_GATE=1`. This applies to every production
-skill writer, including Curator and approved proposals. A tie, missing
-history or a failed check leaves the current library intact. This option is
-off by default because it sends selected user requests to the configured
-model and uses additional quota.
+Before publishing a skill, [Caliper compares answers on real past requests](docs/CURATOR_CALIPER.md#require-real-tasks-before-publication).
+Each new or changed production skill must improve at least one task and
+make none worse. This applies to Curator and approved proposals too.
+A tie, missing history or a failed check leaves the current library intact.
+The check uses the installed Codex CLI or Claude Code. No extra sign-in is
+needed. It is on by default for new and upgraded installations unless
+`THREADKEEPER_SKILL_HISTORY_GATE=0` is set.
 
 Separately, with `THREADKEEPER_SKILL_VALUE_CHECK=1` and Caliper configured (see
 [Test skill behaviour during Curator passes](#test-skill-behaviour-during-curator-passes)),
@@ -1415,8 +1422,8 @@ tested repair, or confirm a standalone removal under the existing snapshot
 and recovery rules. An unavailable or inconclusive result leaves the skill in
 place. [Set up Caliper for Curator](docs/CURATOR_CALIPER.md).
 
-Without that setup (`THREADKEEPER_CURATOR_CALIPER_DIR` unset) no proposal
-waits for a benchmark. The verifier is not given the evaluation tool and
+With `THREADKEEPER_CURATOR_CALIPER_DIR` unset, Curator skips these additional
+scenarios. The publication check still runs by default. The verifier
 decides promotions, merges, splits and skill repairs from the full text of
 the lessons and skills, the cited sources and `skill_validate`.
 
@@ -2227,8 +2234,9 @@ use it as the fallback on hosts that lack native deferred tool discovery.
 | `THREADKEEPER_CURATOR_MIN_LESSONS` | 3 | min lessons before curator engages |
 | `THREADKEEPER_CURATOR_WEB_RESEARCH` | `0` (off) | explicit consent for the isolated Curator web researcher; it receives only fixed public compatibility queries, and decisions that need facts the handoff lacks are marked `DEFER` for a later pass |
 | `THREADKEEPER_CURATOR_DESTRUCTIVE` | `1` (on) | curator child writes its REPORT then applies its own PATCH/PRUNE/CONSOLIDATE directly (incl. `lesson_remove` for prune/consolidate); set `0` for advisory REPORT-only. `[PROTECTED]` entries are refused server-side |
-| `THREADKEEPER_CURATOR_CALIPER_DIR` | unset | Private Caliper login directory. Enables verifier-led skill benchmarks. |
-| `THREADKEEPER_CURATOR_CALIPER_MODEL` | unset | Exact model available to the Caliper Codex subscription login. Used for all comparison arms. |
+| `THREADKEEPER_SKILL_HISTORY_GATE` | 1 (on) | Require better answers on real past tasks before publishing a skill. Uses your existing CLI login and model quota. |
+| `THREADKEEPER_CURATOR_CALIPER_DIR` | unset | Override the private receipt location (normally `<db dir>/caliper`) and enable extra Curator benchmarks. |
+| `THREADKEEPER_CURATOR_CALIPER_MODEL` | unset | Optional exact model ID. A `claude-` prefix selects Claude Code. Other IDs select Codex. The default uses the available client’s model. |
 | `THREADKEEPER_CURATOR_MAX_DESTRUCTIVE_PER_PASS` | 30 | shared server-side ceiling for one destructive Curator pass across `lesson_remove` and `skill_manage(action='delete')`; `0` disables autonomous deletes and foreground deletes bypass it |
 | `THREADKEEPER_CURATOR_SNAPSHOT_RETENTION` | 10 | number of destructive curator pre-mutation snapshots to retain under `<reports_dir>/snapshots`; current pass is always retained |
 | `THREADKEEPER_CURATOR_TRASH_TTL_DAYS` | 30 | days to retain recovery artifacts under `<db dir>/curator/trash` for `lesson_remove` and `skill_manage(action='delete')`; expired artifacts are swept on new trash writes |

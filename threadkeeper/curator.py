@@ -645,7 +645,7 @@ _VERIFY_BEHAVIOUR_TESTED = """  For CHECK skill or a behavioural skill proposal,
   skill should apply. Do not relabel equivalent cases.
   For each case supply name, prompt, input, expected and a context_excerpt
   copied from the supplied context that explains its relevance. Keep the
-  expected result out of the prompt. Check that the result in result.txt
+  expected result out of the prompt. Check that the exact answer
   proves the requested behaviour. Use synthetic input and no private quotes,
   paths or secrets in the task prompt or fixture. Pass the JSON scenarios to
   curator_evaluate_skill. Include the exact complete candidate SKILL.md if a
