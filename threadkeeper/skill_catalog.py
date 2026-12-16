@@ -1,21 +1,23 @@
-"""The complete skill catalog: every local and plugin skill, by meaning.
-
-Loop writers used to see only ~15 recently active skills, so they kept
-creating skills that already existed under another name. This module gives
-them the name and description of every installed skill and finds duplicates
-by embedding similarity instead of shared words.
-"""
+"""Local and plugin skills for review prompts and full duplicate checks."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+import logging
+import re
 import sqlite3
 from pathlib import Path
 
 import yaml
 
 DESCRIPTION_CHARS = 160
+_SHADOW_SKILL_LIMIT = 8
+_SHADOW_QUERY_LIMIT = 16
+_SHADOW_MIN_SCORE = 0.50
+_SHADOW_TERM_BONUS = 0.10
+_SHADOW_MAX_SCORE_GAP = 0.12
 _vector_cache: dict[str, object] = {}
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -126,13 +128,16 @@ def _entry_line(entry: CatalogEntry) -> str:
 
 
 def catalog_prompt_block(conn: sqlite3.Connection) -> str:
-    """The catalog as a prompt block for every learning-loop writer."""
-    entries = load_catalog(conn)
+    """The full catalog for workflows that review all skills."""
+    return _catalog_block(load_catalog(conn), "all")
+
+
+def _catalog_block(entries: list[CatalogEntry], scope: str) -> str:
     if not entries:
         return ""
     local = sum(entry.kind == "local" for entry in entries)
     lines = [
-        f"SKILL CATALOG — all {len(entries)} installed skills ({local} local, "
+        f"SKILL CATALOG — {scope} {len(entries)} installed skills ({local} local, "
         f"{len(entries) - local} plugin). Before any create, check this list: a "
         "new skill must not cover the same task class as one of these. "
         "[PROTECTED] = never patch; [PLUGIN] = read-only, never duplicate.",
@@ -156,6 +161,70 @@ def _vectors(texts: list[str]):
             return None
         _vector_cache.update(zip(missing, encoded))
     return [_vector_cache[text] for text in texts]
+
+
+def _semantic_scores(texts: list[str], queries: list[str]) -> list[list[float]] | None:
+    from .embeddings import _encode
+
+    try:
+        # Cache only the installed catalog. Dialog must never become a cache key.
+        query_vectors = _encode(queries)
+        if query_vectors is None:
+            return None
+        skills = _vectors(texts)
+        if skills is None:
+            return None
+        import numpy as np
+
+        return (np.vstack(query_vectors) @ np.vstack(skills).T).tolist()
+    except Exception as exc:
+        logger.debug("shadow: skill matching unavailable (%s)", type(exc).__name__)
+        return None
+
+
+def _matching_scores(texts: list[str], queries: list[str]) -> list[float]:
+    """Keep strong matches for each request so unrelated turns cannot dilute it."""
+    from .skill_audit import skill_terms
+
+    similarities = _semantic_scores(texts, queries)
+    terms = [set(skill_terms(text)) for text in texts]
+    scores = [0.0] * len(texts)
+    for i, query in enumerate(queries):
+        words = set(skill_terms(query))
+        shared = [len(words & skill) for skill in terms]
+        if similarities is None:
+            matches = [count if count >= 2 else 0 for count in shared]
+        else:
+            matches = [
+                similarity + _SHADOW_TERM_BONUS * min(count, 2)
+                for similarity, count in zip(similarities[i], shared)
+            ]
+        threshold = max(_SHADOW_MIN_SCORE, max(matches) - _SHADOW_MAX_SCORE_GAP)
+        for j, score in enumerate(matches):
+            if score >= threshold:
+                scores[j] = max(score, scores[j])
+    return scores
+
+
+def matching_catalog_prompt_block(conn: sqlite3.Connection, user_turns: list[str]) -> str:
+    """Send only skills matching the user's requests, with exact names first."""
+    queries = list(dict.fromkeys(reversed(user_turns)))[:_SHADOW_QUERY_LIMIT]
+    if not queries:
+        return ""
+    entries = load_catalog(conn)
+    if not entries:
+        return ""
+    names = set(re.findall(r"\w+(?:[.:-]\w+)*", " ".join(user_turns).casefold()))
+    texts = [semantic_text(entry.name, entry.description) for entry in entries]
+    scores = _matching_scores(texts, queries)
+    matches = []
+    for entry, score in zip(entries, scores):
+        explicit = entry.name.casefold() in names
+        if explicit or score > 0:
+            matches.append((explicit, score, entry))
+    matches.sort(key=lambda hit: (not hit[0], -hit[1], hit[2].name))
+    selected = [entry for _, _, entry in matches[:_SHADOW_SKILL_LIMIT]]
+    return _catalog_block(selected, "matching")
 
 
 def semantic_neighbors(

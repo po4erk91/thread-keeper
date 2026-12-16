@@ -141,7 +141,7 @@ SKILL_WRITING_RULES = (
     "  7. PROJECT SCOPE. A rule for one project or product is a project "
     "skill: pass project=<name> and name the project in the description. "
     "A shared skill contains no project examples.\n"
-    "  8. CHECK THE CATALOG. SKILL CATALOG lists every installed skill. A "
+    "  8. CHECK THE CATALOG. Check the skills listed in SKILL CATALOG. A "
     "new skill must not cover a task class already covered there; pass "
     "new_despite=<name> only when the task class really differs.\n"
     "  9. SKIP WHAT THE MODEL ALREADY KNOWS. Generic advice (\"write "

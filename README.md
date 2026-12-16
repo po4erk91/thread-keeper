@@ -839,7 +839,7 @@ shows agents focused on their primary task rarely do).
 | # | Loop | Default tick | Reads | Writes |
 |---|---|---|---|---|
 | 1 | auto_review on close_thread | on `close_thread()` for rich threads | the thread's notes | SKILL.md, lessons.md |
-| 2 | shadow_review daemon | every 15 min (env knob) | recent `dialog_messages` window | SKILL.md, lessons.md |
+| 2 | shadow_review daemon | optional, typically every 15 min | fresh user messages, surrounding dialog and matching skills | SKILL.md, lessons.md |
 | 3 | extract daemon | every 10 min (env knob) | recent `dialog_messages` window | `extract_candidates` pending queue |
 | 4 | candidate-reviewer daemon | every 1 h (env knob) | pending candidates queue | SKILL.md (create/patch) / notes / verbatim / reject |
 | 5 | Curator daemon | every 3 days by default | new or changed lessons and eligible skills | pass-scoped research handoffs and `REPORT-<date>.md`; Evolve applier applies reports after roadmap issues |
@@ -971,9 +971,18 @@ rendered characters; after a backlog the cursor stops at the last included
 turn and the next pass continues from there. Rows are read incrementally,
 so unread backlog bodies are not loaded into Python memory. Each message read
 still needs memory for its full body before it is shortened; the rendered
-character limit is not a per-message allocation limit. If
-≥500 chars of meaningful signal remain, spawns a slim observer child
-that decides on class-level learning. It is single-flight across the shared
+character limit is not a per-message allocation limit.
+
+Shadow starts a review only when the window includes a new user message.
+It skips assistant-only windows and tool output, advances the cursor, and
+spends no model quota on those windows. Short exchanges with user input
+accumulate until they reach 500 characters or the configured age limit.
+The observer still sees the surrounding conversation. It receives up to
+eight skills selected locally from user requests by name, meaning and
+shared terms. If nothing matches, it receives no skill descriptions.
+Full duplicate checks still apply when writing skills.
+
+The observer is single-flight across the shared
 DB: a non-blocking `helpers.single_flight_lock("shadow-review")` dispatch
 lock guards the running-child check and spawn, so if another MCP server is
 already in that critical section the daemon reports `shadow_child_running ...

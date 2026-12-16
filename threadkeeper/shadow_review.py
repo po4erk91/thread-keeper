@@ -12,8 +12,8 @@ The architecture has two layers:
 
 2. DAEMON / SPAWN (start_shadow_daemon) — periodic thread in the parent
    thread-keeper process. On each tick: collect candidate window, if
-   non-trivial → spawn slim child with SHADOW_REVIEW_PROMPT + dialog
-   dump. Child IS the LLM evaluator; it decides yes/no and (when yes)
+   fresh user input and enough context → spawn a slim child with the
+   dialog and matching skills. The child evaluates the window and
    applies skill_manage / mark_skill_materialized.
 
 Why this exists: foreground Claude is an unreliable narrator of when to
@@ -99,8 +99,9 @@ PROCEDURE
 1. Read the dialog window below.
 2. If nothing class-level emerges → output exactly `SKIP: <one-line reason>` and stop.
 3. If class-level learning is present, run the duplicate gate BEFORE writing:
-   a. Read SKILL CATALOG below (every installed skill) and call
-      `mcp__thread-keeper__lesson_list(k=80)`.
+   a. Check the matching skills in SKILL CATALOG when present and call
+      `mcp__thread-keeper__lesson_list(k=80)`. This is a shortlist.
+      Respect duplicate warnings even for skills outside the shortlist.
    b. If a close lesson or skill already exists, read it with `lesson_get`
       when needed. PATCH the skill only when it is the same task class and
       trigger and it failed in use or new facts contradict it; use
@@ -322,12 +323,16 @@ def _render_turn(row: sqlite3.Row, body: str) -> str:
     return f"[{row['role']} @session={sid} day={day}]\n{body}\n"
 
 
-def _collect_window(conn: sqlite3.Connection,
-                    floor_rowid: int,
-                    window_s: int) -> tuple[str, int, int, int]:
+def _collect_window(
+    conn: sqlite3.Connection, floor_rowid: int, window_s: int, *,
+    user_turns: list[str] | None = None,
+) -> tuple[str, int, int, int]:
     """Pull dialog messages ingested after `floor_rowid` (ingest order, #69),
     excluding any session whose opening user prompt is one of our own
     internal spawn prompts (shadow-observer or close_thread reviewer).
+
+    Collect user turns only from included rows. Text inside a message
+    can imitate a role header and cannot be used to identify the author.
 
     Returns (dump_text, high_water_rowid, char_count, oldest_ts).
       - dump_text: human-readable rendering ready for the shadow prompt
@@ -351,6 +356,8 @@ def _collect_window(conn: sqlite3.Connection,
     includes unresolved transcripts: the child only proposes global skills
     and lessons (see `learning_input_where`).
     """
+    from .dialectic_miner import _is_noise_user_message
+
     now = int(time.time())
     if floor_rowid <= 0:
         # No cursor yet: bound the initial window to dialog ingested within
@@ -378,15 +385,19 @@ def _collect_window(conn: sqlite3.Connection,
     oldest_ts = 0
     try:
         for r in cursor:
-            body = _turn_body(r["content"])
-            if not body:
-                # Whole turn was tool noise — skip but still advance the
-                # cursor (we don't want to re-evaluate this row next pass).
+            is_user = r["role"] == "user"
+            content = r["content"] or ""
+            # Detect multiline tool results before stripping the leading marker.
+            injected = is_user and _is_noise_user_message(content[:_TURN_CHAR_CAP])
+            body = "" if injected else _turn_body(content)
+            if not body.strip():
                 high_water = max(high_water, int(r["rowid"]))
                 continue
             entry = _render_turn(r, body)
             if lines and rendered + len(entry) > SHADOW_REVIEW_MAX_CHARS:
                 break
+            if is_user and user_turns is not None:
+                user_turns.append(body)
             rendered += len(entry) + 1
             char_count += len(body)
             high_water = max(high_water, int(r["rowid"]))
@@ -581,12 +592,23 @@ def shadow_telemetry(conn: sqlite3.Connection,
             "log_dir": str(log_dir)}
 
 
-def _catalog_block(conn: sqlite3.Connection) -> str:
-    """Every installed skill, so the observer can tell a gap from a duplicate."""
-    from .skill_catalog import catalog_prompt_block
+def _window_skip_reason(user_turns: list[str], n_chars: int, oldest_ts: int) -> str:
+    if not n_chars:
+        return "no_window"
+    if not user_turns:
+        return "no_window reason=no_user_message"
+    if n_chars >= SHADOW_REVIEW_MIN_CHARS:
+        return ""
+    flush_age = SHADOW_REVIEW_FLUSH_AGE_S
+    age = int(time.time()) - oldest_ts if oldest_ts else 0
+    return "" if flush_age > 0 and age >= flush_age else "too_short"
+
+
+def _catalog_block(conn: sqlite3.Connection, user_turns: list[str]) -> str:
+    from .skill_catalog import matching_catalog_prompt_block
 
     try:
-        return catalog_prompt_block(conn)
+        return matching_catalog_prompt_block(conn, user_turns)
     except (OSError, sqlite3.OperationalError):
         logger.debug("shadow_review: catalog unavailable", exc_info=True)
         return ""
@@ -600,7 +622,7 @@ def run_shadow_pass(force: bool = False, *, scheduled: bool = False) -> str:
       - 'disabled'        — env knob off and not forced
       - 'not_due'         — scheduled tick, but another server already ran
                             this loop within the interval (daemon_state)
-      - 'no_window'       — no fresh dialog since last cursor
+      - 'no_window'       — no fresh user input since last cursor
       - 'too_short'       — window exists but < MIN_CHARS
       - 'spawned task_id=…' — evaluator child launched
       - 'spawn_error: …'  — spawn() rejected (budget cap, etc)
@@ -614,30 +636,19 @@ def run_shadow_pass(force: bool = False, *, scheduled: bool = False) -> str:
     ):
         return "not_due"
     floor = _last_shadow_rowid(conn)
+    user_turns: list[str] = []
     dump, high_water, n_chars, oldest_ts = _collect_window(
-        conn, floor, SHADOW_REVIEW_WINDOW_S,
+        conn, floor, SHADOW_REVIEW_WINDOW_S, user_turns=user_turns,
     )
-    if n_chars == 0:
-        _record_shadow_pass(conn, high_water, "no_window")
-        return "no_window"
-    if n_chars < SHADOW_REVIEW_MIN_CHARS:
-        flush_age = float(SHADOW_REVIEW_FLUSH_AGE_S or 0)
-        window_age = int(time.time()) - oldest_ts if oldest_ts else 0
-        if not (flush_age > 0 and window_age >= flush_age):
-            # Keep the cursor: sparse dialog ACCUMULATES until it clears
-            # MIN_CHARS (or ages past the flush knob) instead of being
-            # permanently skipped one under-sized window at a time. Record
-            # the outcome edge-triggered so the accumulation ticks don't
-            # write one telemetry row per interval.
-            prev = _last_shadow_pass_summary(conn)
-            if not prev.startswith("too_short"):
-                _record_shadow_pass(
-                    conn, floor,
-                    f"too_short accumulating n_chars={n_chars}",
-                )
-            return "too_short"
-        # Age-flush: the window stayed under MIN_CHARS for flush_age —
-        # review what accumulated rather than dropping a slow day's dialog.
+    skip = _window_skip_reason(user_turns, n_chars, oldest_ts)
+    if skip == "too_short":
+        # Keep the cursor while sparse user input accumulates.
+        if not _last_shadow_pass_summary(conn).startswith("too_short"):
+            _record_shadow_pass(conn, floor, f"too_short accumulating n_chars={n_chars}")
+        return skip
+    if skip:
+        _record_shadow_pass(conn, high_water, skip)
+        return skip
 
     with single_flight_lock("shadow-review") as locked:
         if not locked:
@@ -662,7 +673,7 @@ def run_shadow_pass(force: bool = False, *, scheduled: bool = False) -> str:
         # being lifted into an auto-loaded skill.
         full_prompt = SHADOW_REVIEW_PROMPT + fence_observed(
             dump, "recent dialog"
-        ) + "\n\n" + _catalog_block(conn)
+        ) + "\n\n" + _catalog_block(conn, user_turns)
 
         # Late import — spawn module imports identity / config; importing it
         # at module load time would create cycles.
