@@ -1955,7 +1955,9 @@ banner. Enabling a toggle never replays backlog. Child-log excerpts and spawn
 error reasons in both lists are bounded sanitized summaries: credential-shaped
 values and private home paths are redacted before they reach the MCP status
 response, menu, or notification; raw logs remain available only through
-`task_logs`.
+`task_logs`. Loop-event diagnostics in the status summary use the same redaction
+before they reach the MCP tool, resource, CLI, or menu; stored events remain
+available through the existing diagnostic inspection route.
 
 **Reading a hidden or truncated banner.** The menu-bar popover's **Notification
 history** keeps the last 200 notification attempts, with the full text supplied
