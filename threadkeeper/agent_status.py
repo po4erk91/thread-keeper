@@ -854,7 +854,7 @@ def _loop_status(
         status = "idle"
 
     work = loop["work"]
-    last_summary = last["summary"]
+    last_summary = sanitize_presentation_text(last["summary"])
     if running_count:
         work = running[0]["work"] if running else loop["work"]
     elif status == "ready":

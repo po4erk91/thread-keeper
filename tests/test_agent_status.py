@@ -1031,3 +1031,79 @@ def test_default_status_consumers_count_omitted_loop(mp_with_cid, monkeypatch):
     assert "Curator status=running" in text
     assert "agents=51" in text and "displayed=50" in text and "omitted=1" in text
     assert tuple(conn.iterdump()) == before
+
+
+@pytest.mark.parametrize("diagnostic", [
+    "ghp_" + "A" * 32,
+    "sk-proj-" + "B" * 32,
+    "password=" + "C" * 20,
+    "Authorization: Bearer " + "D" * 24,
+    "/home/example/private/config",
+    "/Users/example/private/config",
+    "safe dependency detail",
+], ids=["github", "api-key", "assignment", "authorization", "linux-home", "mac-home", "safe"])
+def test_loop_failure_status_sanitizes_recorded_diagnostics(
+    mp_with_cid, monkeypatch, capsys, diagnostic
+):
+    import asyncio
+    from pathlib import Path
+
+    pkg = mp_with_cid(_FAKE_CID)
+    from threadkeeper import agent_status, evolve_daemon, notify
+    import threadkeeper.tools.spawn as spawn_mod
+
+    summary = f"ERR dependency_unavailable {diagnostic}"
+    monkeypatch.setattr(
+        evolve_daemon, "_ensure_repo_ready", lambda: (Path("/tmp"), summary)
+    )
+    monkeypatch.setattr(
+        spawn_mod, "_spawn_impl", lambda **kwargs: pytest.fail("unexpected spawn")
+    )
+    outcome = evolve_daemon.run_evolve_pass(force=True)
+    outcome_preserved = outcome == summary
+    assert outcome_preserved
+    conn = pkg["db"].get_db()
+    event = conn.execute(
+        "SELECT summary, created_at FROM events WHERE kind='evolve_review_pass' "
+        "ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    event_preserved = event["summary"] == summary
+    assert event_preserved
+    assert notify.classify_summary(summary) == "failure"
+    before = tuple(conn.iterdump())
+    monkeypatch.setattr(
+        agent_status, "_refresh_rss", lambda *args: pytest.fail("unexpected refresh")
+    )
+
+    snapshot = agent_status.agent_status_snapshot(refresh=False)
+    loop = next(item for item in snapshot["loops"] if item["id"] == "evolve_review")
+    assert loop["last_at"] == event["created_at"]
+    error_code_present = all(
+        "ERR dependency_unavailable" in loop[key] for key in ("last_summary", "work")
+    )
+    assert error_code_present
+    outputs = [loop["last_summary"], loop["work"], agent_status.format_agent_status(snapshot)]
+    for json_output in (False, True):
+        result = _tool(pkg, "agent_status")(json_output=json_output)
+        outputs.extend([_txt(result), json.dumps(result.structured_content)])
+        args = ["--no-refresh"] + (["--json"] if json_output else [])
+        assert agent_status.main(args) == 0
+        outputs.append(capsys.readouterr().out)
+    resource = asyncio.run(pkg["mcp"].read_resource("memory://agent-status"))
+    outputs.append("".join(item.content for item in resource))
+    outputs.append(notify._reason_from_summary(summary))
+    if diagnostic == "safe dependency detail":
+        assert all(diagnostic in output for output in outputs)
+    else:
+        assert all(diagnostic not in output for output in outputs)
+        if diagnostic.startswith("password="):
+            assert all(diagnostic.split("=", 1)[1] not in output for output in outputs)
+        if diagnostic.startswith("Authorization:"):
+            assert all(diagnostic.split()[-1] not in output for output in outputs)
+    database_unchanged = tuple(conn.iterdump()) == before
+    assert database_unchanged
+    stored_summary = conn.execute(
+        "SELECT summary FROM events WHERE kind='evolve_review_pass' ORDER BY id DESC LIMIT 1"
+    ).fetchone()["summary"]
+    event_unchanged = stored_summary == summary
+    assert event_unchanged

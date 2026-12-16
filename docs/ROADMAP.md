@@ -130,17 +130,17 @@ smoke check was excluded; these offline checks do not establish hybrid
 retrieval quality or live model behavior. All checkout imports used isolated
 temporary databases with background daemons disabled.
 
-**Sanitize background diagnostics in status feeds
+**Completed in v0.31.14: sanitize background diagnostics in status feeds
 ([#563](https://github.com/po4erk91/thread-keeper/issues/563)).**
 
 People checking background work can receive a credential value or private home
 path from an error in the normal status feed, even though its failure
 notification is scrubbed. The completed child-log protection in #299 remains
-in place. Loop-event diagnostics take a separate route: status returns the raw
-`last_summary` and can copy it into the displayed `work` fallback. Apply the
-existing presentation sanitizer before either structured or formatted output.
-Preserve useful error codes, stored diagnostics, classification, timestamps,
-and read-only behavior. Project visibility remains separate work in #513.
+in place. Loop-event diagnostics took a separate route through `last_summary`
+and the displayed `work` fallback. The shared status snapshot now sanitizes them before
+structured or formatted output, preserving useful error codes, stored
+diagnostics, classification, timestamps, and read-only behavior. Project
+visibility remains separate work in #513.
 
 A disposable paired probe injected a synthetic dependency error through the
 real reviewer pass. Status JSON and formatted text retained its fake credential
@@ -1479,7 +1479,9 @@ registry suggestions share one repair lifecycle and are consolidated in #373.
   secret protection.
 - Child-log status redaction: bounded success and failure excerpts are scrubbed
   before they enter status snapshots or notification payloads; owner-only raw
-  task logs remain available through `task_logs` for local diagnosis.
+  task logs remain available through `task_logs` for local diagnosis. Loop-event
+  summaries follow the same status boundary in v0.31.14
+  ([#563](https://github.com/po4erk91/thread-keeper/issues/563)).
 - PyPI release authorization gate (#57): merge-to-main release readiness now
   runs with `contents: read` only, validates version/changelog metadata, and
   stops before tag creation or workflow dispatch. Publishing is decoupled from

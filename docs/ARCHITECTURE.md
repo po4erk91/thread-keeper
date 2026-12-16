@@ -136,8 +136,10 @@ name; completed-task log summaries remain history-only. Child-log excerpts and
 spawn error reasons in `recent_results` and `recent_failures` are sanitized
 before the snapshot is returned: credential-shaped values and private home
 paths become redaction markers, while owner-only raw logs remain available
-through `task_logs`. The native app retains up to 200 notification payloads in
-its local preferences and imports its own delivered notifications through
+through `task_logs`. Loop-event summaries are sanitized before the shared
+status snapshot builds `last_summary` and the `work` fallback; stored events
+remain unchanged for explicit diagnostic inspection. The native app retains up
+to 200 notification payloads in its local preferences and imports its own delivered notifications through
 `UNUserNotificationCenter`; the popover shows their full text with a copy
 action. Its `--notification-history` diagnostic mode prints this history and
 exits before creating the status controller or requesting permission. The

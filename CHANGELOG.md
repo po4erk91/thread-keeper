@@ -7,6 +7,13 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.31.14 — 2026-12-16
+
+### Fixed
+
+- Protect credentials and private home paths in background loop diagnostics
+  shown in status feeds, while keeping stored diagnostics available for inspection.
+
 ## v0.31.13 — 2026-12-16
 
 ### Fixed
