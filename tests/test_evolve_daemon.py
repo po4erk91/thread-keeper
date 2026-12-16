@@ -786,9 +786,8 @@ def test_run_evolve_pass_research_phase_is_read_only(tmp_path, monkeypatch):
     assert "WebFetch" in calls["extra_allowed_tools"]
     assert "Write" not in calls["extra_allowed_tools"]
     assert "evolve_research_handoff" in calls["extra_allowed_tools"]
-    assert calls["allowed_tools_override"] == (
-        "mcp__thread-keeper__broadcast",
-    )
+    assert calls["allowed_tools_override"] == ()
+    assert "broadcast" not in calls["extra_allowed_tools"]
     assert calls["permission_mode"] != "bypassPermissions"
     assert "Bash" not in calls["extra_allowed_tools"]
     assert "Edit" not in calls["extra_allowed_tools"]

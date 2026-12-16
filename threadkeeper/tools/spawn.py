@@ -90,7 +90,7 @@ _READ_ONLY_NATIVE_TOOLS = frozenset({"Read", "Glob", "Grep"})
 _RESEARCH_POLICIES = {
     "evolve_researcher": (
         ("WebSearch", "WebFetch", "ToolSearch"),
-        frozenset({"evolve_research_handoff", "broadcast"}),
+        frozenset({"evolve_research_handoff"}),
     ),
     "curator_researcher": (
         ("WebSearch", "WebFetch", "ToolSearch"),
@@ -1111,7 +1111,10 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
     if role_clean == "evolve_researcher":
         # Do not expose parent/session identifiers or caller-supplied context
         # to a worker that can send arbitrary web requests.
-        sys_extra = "You are a public research worker. Follow the supplied task."
+        sys_extra = (
+            "You are a public research worker. Submit findings only through "
+            "the checked handoff in the supplied task."
+        )
     memory_token = secrets.token_urlsafe(32)
     memory_namespace = (
         parent_memory.namespace if parent_memory.child
@@ -1178,6 +1181,12 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
         if not allowed_names <= set(active_tool_names()):
             return "ERR retry_tool_profile_unavailable"
         child_env.update(_retry_policy["profile"])
+        if research_policy:
+            # Old saved launches may include tools no longer allowed for research.
+            allowed_names &= research_policy[1]
+            if not research_policy[1] <= allowed_names:
+                return "ERR retry_research_policy_inconsistent"
+            child_env[TOOL_PARENT_ALLOWLIST_ENV] = ",".join(sorted(allowed_names))
     for trace_env in (TRACEPARENT_ENV, TRACESTATE_ENV, BAGGAGE_ENV):
         child_env.pop(trace_env, None)
     child_trace = new_child_trace(
@@ -1309,6 +1318,14 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
         ]
     if _retry_policy is not None:
         child_allowed_tools = list(_retry_policy["allowed_tools"])
+        if research_policy:
+            permitted = set(research_policy[0]) | {
+                _THREAD_KEEPER_TOOL_PREFIX + name for name in research_policy[1]
+            }
+            child_allowed_tools = [tool for tool in child_allowed_tools if tool in permitted]
+            if not all(_THREAD_KEEPER_TOOL_PREFIX + name in child_allowed_tools
+                       for name in research_policy[1]):
+                return "ERR retry_research_policy_inconsistent"
     required_tools = _required_tools
     if _retry_policy is not None:
         saved_requirements = _retry_policy.get("required_tools")

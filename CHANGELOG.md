@@ -7,6 +7,13 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.31.13 — 2026-12-16
+
+### Fixed
+
+- Keep public Evolve research findings in the checked digest handoff until
+  the web-free audit can review them, including after worker recovery.
+
 ## v0.31.12 — 2026-12-15
 
 ### Fixed

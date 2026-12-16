@@ -1487,13 +1487,10 @@ def _spawn_research(repo_root: Path, now_t: int) -> str:
                 memory_access="read_only",
                 slim=True,
                 child_cid_override=child_cid,
-                # Unlike normal children, the researcher does not inherit spawn's
-                # broad MCP default. Keep the handoff and existing reporting grant.
-                allowed_tools_override=("mcp__thread-keeper__broadcast",),
+                # Research can report only through its checked handoff.
+                allowed_tools_override=(),
                 extra_allowed_tools=(
-                    "WebSearch,WebFetch,"
-                    "mcp__thread-keeper__evolve_research_handoff,"
-                    "mcp__thread-keeper__broadcast"
+                    "WebSearch,WebFetch,mcp__thread-keeper__evolve_research_handoff"
                 ),
             )
         except Exception:

@@ -1,6 +1,7 @@
 """Research launches must retain their native and MCP boundaries."""
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 import time
@@ -85,7 +86,7 @@ def test_claude_research_limits_native_and_mcp_tools(mp_with_cid, monkeypatch, k
     allowed_end = next((i for i in range(allowed_start, len(argv))
                         if argv[i].startswith("--")), len(argv))
     allowed = set(argv[allowed_start:allowed_end])
-    expected_mcp = ({"evolve_research_handoff", "broadcast"} if kind == "evolve"
+    expected_mcp = ({"evolve_research_handoff"} if kind == "evolve"
                     else {"curator_research_write"})
     assert allowed == native | {"mcp__thread-keeper__" + name for name in expected_mcp}
     assert "--strict-mcp-config" in argv
@@ -94,7 +95,7 @@ def test_claude_research_limits_native_and_mcp_tools(mp_with_cid, monkeypatch, k
     assert config["mcpServers"]["thread-keeper"]["command"] == sys.executable
     assert config["mcpServers"]["thread-keeper"]["args"] == ["-m", "threadkeeper.server"]
     env = config["mcpServers"]["thread-keeper"]["env"]
-    expected = {"evolve_research_handoff", "broadcast"} if kind == "evolve" else {"curator_research_write"}
+    expected = {"evolve_research_handoff"} if kind == "evolve" else {"curator_research_write"}
     assert set(env["THREADKEEPER_TOOL_PARENT_ALLOWLIST"].split(",")) == expected
     assert env["THREADKEEPER_MEMORY_ACCESS"] == "read_only"
 
@@ -137,13 +138,14 @@ def test_research_tool_parent_allowlist_cannot_be_widened(mp_with_cid):
     from threadkeeper.tool_profiles import resolve_tool_names
 
     selected = resolve_tool_names(
-        "full", include="note,spawn", parent_allowlist="evolve_research_handoff,broadcast",
+        "full", include="note,spawn", parent_allowlist="evolve_research_handoff",
         available_names={"note", "spawn", "evolve_research_handoff", "broadcast"},
     )
-    assert selected == {"evolve_research_handoff", "broadcast"}
+    assert selected == {"evolve_research_handoff"}
 
 
-def test_watchdog_transfers_pending_research_handoff_and_restrictions(mp_with_cid, monkeypatch):
+@pytest.mark.parametrize("legacy_policy", [False, True])
+def test_watchdog_transfers_pending_research_handoff_and_restrictions(mp_with_cid, monkeypatch, legacy_policy):
     pkg = mp_with_cid(CID)
     from threadkeeper import spawn_budget
     import threadkeeper.evolve_daemon as evolve
@@ -167,6 +169,13 @@ def test_watchdog_transfers_pending_research_handoff_and_restrictions(mp_with_ci
     conn = pkg['db'].get_db()
     handoff = conn.execute('SELECT * FROM evolve_research_handoffs').fetchone()
     old_owner, pass_id = handoff['owner_cid'], handoff['pass_id']
+    if legacy_policy:
+        row = conn.execute('SELECT task_id, payload FROM child_launch_policies').fetchone()
+        policy = json.loads(row['payload'])
+        policy['profile']['THREADKEEPER_TOOL_PARENT_ALLOWLIST'] += ',broadcast'
+        policy['allowed_tools'].append('mcp__thread-keeper__broadcast')
+        conn.execute('UPDATE child_launch_policies SET payload=? WHERE task_id=?',
+                     (json.dumps(policy), row['task_id']))
     conn.execute('UPDATE tasks SET ended_at=1, return_code=124')
     conn.commit()
     spawn_budget._respawn_timed_out(conn, conn.execute('SELECT * FROM tasks').fetchone(), 3600)
@@ -185,6 +194,7 @@ def test_watchdog_transfers_pending_research_handoff_and_restrictions(mp_with_ci
     for flag in ('--tools', '--allowedTools'):
         assert option_values(calls[0][0], flag) == option_values(calls[1][0], flag)
     assert 'mcp__thread-keeper__search' not in option_values(calls[1][0], '--allowedTools')
+    assert 'mcp__thread-keeper__broadcast' not in option_values(calls[1][0], '--allowedTools')
     for key in ('THREADKEEPER_TOOL_PROFILE', 'THREADKEEPER_TOOL_PARENT_ALLOWLIST'):
         config0 = json.loads(spawn.Path(calls[0][0][calls[0][0].index('--mcp-config') + 1]).read_text())
         config1 = json.loads(spawn.Path(calls[1][0][calls[1][0].index('--mcp-config') + 1]).read_text())
@@ -221,6 +231,8 @@ def test_evolve_research_excludes_local_input_and_accepts_handoff(mp_with_cid, m
     prompt = argv[argv.index("--bare") + 1]
     system = argv[argv.index("--system-prompt") + 1]
     assert evolve.EVOLVE_PUBLIC_RESEARCH_OVERVIEW in prompt
+    assert "checked handoff" in system
+    assert "broadcast" not in prompt + system
     assert secret not in prompt + system
     assert str(pkg["tmp"]) not in prompt + system
     assert CID not in prompt + system
@@ -264,3 +276,88 @@ def test_evolve_refuses_without_isolated_startup_capability(mp_with_cid, monkeyp
     monkeypatch.setattr(spawn.subprocess, "Popen", lambda *a, **k: pytest.fail("launched"))
     assert reason in _launch_research("evolve", pkg)
     assert pkg["db"].get_db().execute("SELECT COUNT(*) FROM tasks").fetchone()[0] == 0
+
+
+def test_research_catalog_blocks_signals_with_saved_read_only_grant(mp_with_cid, monkeypatch):
+    pkg = mp_with_cid(CID)
+    import threadkeeper._mcp as registry
+    import threadkeeper.evolve_daemon as evolve
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    spawn = _configure(monkeypatch, "claude")
+    captured = {}
+
+    class FakePopen:
+        pid = 12345
+
+        def __init__(self, args, **kwargs):
+            captured["args"] = list(args)
+            captured["env"] = kwargs["env"]
+
+    monkeypatch.setattr(spawn.subprocess, "Popen", FakePopen)
+    assert _launch_research("evolve", pkg).startswith("spawned research")
+    argv = captured["args"]
+    config = json.loads(spawn.Path(argv[argv.index("--mcp-config") + 1]).read_text())
+    child = config["mcpServers"]["thread-keeper"]["env"]
+    for key in ("THREADKEEPER_FORCE_CID", "THREADKEEPER_MEMORY_TOKEN",
+                "THREADKEEPER_MEMORY_ACCESS", "THREADKEEPER_SPAWNED_CHILD",
+                "THREADKEEPER_WRITE_ORIGIN"):
+        monkeypatch.setenv(key, captured["env"][key])
+    settings = pkg["config"].settings
+    monkeypatch.setattr(settings, "tool_profile", child["THREADKEEPER_TOOL_PROFILE"])
+    monkeypatch.setattr(settings, "tool_parent_allowlist", child["THREADKEEPER_TOOL_PARENT_ALLOWLIST"])
+    assert registry.configure_tool_profile() == {"evolve_research_handoff"}
+    server = pkg["mcp"]
+    assert {tool.name for tool in asyncio.run(server.list_tools())} == {"evolve_research_handoff"}
+    marker = "SYNTHETIC_WEB_DERIVED_FINDING"
+    for name in ("broadcast", "whisper", "ask", "respond", "search_via_parent"):
+        with pytest.raises(ToolError):
+            asyncio.run(server.call_tool(name, {"content": marker}))
+    conn = pkg["db"].get_db()
+    assert conn.execute("SELECT COUNT(*) FROM signals").fetchone()[0] == 0
+    handoff = conn.execute("SELECT pass_id FROM evolve_research_handoffs").fetchone()[0]
+    result = asyncio.run(server.call_tool("evolve_research_handoff", {
+        "pass_id": handoff, "content": marker,
+    }))
+    assert not result.is_error
+    assert marker in evolve._latest_research(int(time.time()))[1]
+    assert conn.execute("SELECT COUNT(*) FROM signals").fetchone()[0] == 0
+    conn.close()
+
+
+def test_ordinary_child_retains_peer_coordination(mp_with_cid, monkeypatch):
+    pkg = mp_with_cid(CID)
+    import threadkeeper._mcp as registry
+
+    spawn = _configure(monkeypatch, "claude")
+    captured = {}
+
+    class FakePopen:
+        pid = 12345
+
+        def __init__(self, args, **kwargs):
+            captured["args"] = list(args)
+            captured["env"] = kwargs["env"]
+
+    monkeypatch.setattr(spawn.subprocess, "Popen", FakePopen)
+    result = spawn._spawn_impl(prompt="coordinate", cwd=str(pkg["tmp"]),
+                               role="executor", visible=False, slim=True,
+                               memory_access="read_only")
+    assert result.startswith("ok task="), result
+    argv = captured["args"]
+    assert "mcp__thread-keeper__broadcast" in argv
+    config = json.loads(spawn.Path(argv[argv.index("--mcp-config") + 1]).read_text())
+    child = config["mcpServers"]["thread-keeper"]["env"]
+    settings = pkg["config"].settings
+    monkeypatch.setattr(settings, "tool_profile", child["THREADKEEPER_TOOL_PROFILE"])
+    monkeypatch.setattr(settings, "tool_parent_allowlist", child["THREADKEEPER_TOOL_PARENT_ALLOWLIST"])
+    assert {"broadcast", "whisper", "ask", "respond"} <= registry.configure_tool_profile()
+    for key in ("THREADKEEPER_FORCE_CID", "THREADKEEPER_MEMORY_TOKEN",
+                "THREADKEEPER_MEMORY_ACCESS", "THREADKEEPER_SPAWNED_CHILD",
+                "THREADKEEPER_WRITE_ORIGIN"):
+        monkeypatch.setenv(key, captured["env"][key])
+    output = asyncio.run(pkg["mcp"].call_tool("broadcast", {"content": "coordination control"}))
+    assert not output.is_error
+    conn = pkg["db"].get_db()
+    assert conn.execute("SELECT content FROM signals WHERE kind='broadcast'").fetchone()[0] == "coordination control"
+    conn.close()
