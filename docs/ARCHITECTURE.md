@@ -1805,6 +1805,32 @@ if no parent is found — the request goes broadcast to any peer with embeddings
 
 ### Spawn budget (RSS + spend caps)
 
+`agent_outcomes.usage_by_role` reads local records for a rolling day and
+week. Both the reviewer and `spawn_budget_status()` use this read path.
+Only fixed labels and numeric totals leave the query. A worker enters
+the window by end time, or by start time while running. Missing tokens
+stay visible. Worker counts and spend are summed before joining results.
+
+- Child IDs link proposals and accepted research. A candidate rejection
+  counts as a filter decision. Lesson use requires a later use timestamp.
+  Verifier counts use the last decision on each assigned proposal per child.
+- Task IDs link reports, batch checks, audits and model routing reviews.
+  Separate event counts cover Curator changes, graded probes and Caliper
+  comparisons of past requests. A comparison can require many calls.
+- The issue number links a filed issue to its recorded pull request.
+  The pull request number links that record to a merge event. All stages
+  must appear within the period. Older audits may lack completion records.
+- Ratios include the role's full known spend, including retries. Incomplete
+  counts can understate cost. No ratio is reported for zero results, fully
+  missing spend or unverified Claude totals. Ratios based on events describe
+  the period. They cannot assign a particular call to a particular change.
+
+For Claude workers only the final result supplies usage. The worker total
+includes new input, cache creation and output. A separate local event
+records repeated reads and identifies verified totals. Old rows stay
+unchanged. Codex workers use the final CLI token trailer. Neither parser
+uses ordinary worker messages as price data.
+
 `spawn_budget.py` enforces a cap on the **combined RSS of all running spawned
 children** (the parent itself is not counted). Default 3 GB. It also checks
 optional 24h child and Caliper token and dollar ceilings when

@@ -72,6 +72,7 @@ class Usage:
     tokens_out: int | None = None
     tokens_total: int | None = None
     cost_usd: float | None = None
+    cache_reads: int | None = None
 
 
 def _intish(value) -> int | None:
@@ -235,7 +236,7 @@ def parse_usage(text: str) -> Usage:
     return usage
 
 
-def _review_text(output):
+def _result_event(output):
     for line in reversed(output.splitlines()):
         if not line.startswith("{") or '"result"' not in line:
             continue
@@ -244,9 +245,49 @@ def _review_text(output):
         except ValueError:
             continue
         if isinstance(event, dict) and event.get("type") == "result":
-            result = event.get("result")
-            return result if isinstance(result, str) and not event.get("is_error") else ""
-    return output
+            return event
+    return None
+
+
+def _review_text(output):
+    event = _result_event(output)
+    if event is None:
+        return output
+    result = event.get("result")
+    return result if isinstance(result, str) and not event.get("is_error") else ""
+
+
+def _claude_totals(output):
+    event = _result_event(output) or {}
+    data = event.get("usage")
+    cost = event.get("total_cost_usd")
+    if type(cost) not in (int, float) or not 0 <= cost <= _MAX_PLAUSIBLE_COST_USD:
+        cost = None
+    if not isinstance(data, dict):
+        return Usage(cost_usd=cost)
+    counts = (data.get("input_tokens"), data.get("cache_creation_input_tokens", 0),
+              data.get("output_tokens"), data.get("cache_read_input_tokens", 0))
+    if not all(type(v) is int and 0 <= v <= _MAX_PLAUSIBLE_TOKENS for v in counts):
+        return Usage(cost_usd=cost)
+    fresh, writes, generated, reads = counts
+    total = fresh + writes + generated
+    if total > _MAX_PLAUSIBLE_TOKENS:
+        return Usage(cost_usd=cost)
+    return Usage(fresh + writes, generated, total, cost, reads)
+
+
+def _worker_usage(conn, task_id, output):
+    row = conn.execute("SELECT chosen_cli FROM tasks WHERE id=?", (task_id,)).fetchone()
+    cli = row[0] if row else None
+    if cli == "claude":
+        return _claude_totals(output)
+    if cli != "codex":
+        return parse_usage(output)
+    trailers = re.findall(r"(?m)^tokens used[ \t]*\r?\n([0-9][0-9,]{0,15})[ \t]*\r?$", output)
+    total = int(trailers[-1].replace(",", "")) if trailers else None
+    if total is None or total > _MAX_PLAUSIBLE_TOKENS:
+        return Usage()
+    return Usage(tokens_total=total)
 
 
 def _record_reviewer_outcome(conn, task_id, output, ended_at):
@@ -285,7 +326,6 @@ def _record(db_path: str, task_id: str, rc: int, usage_text: str = "") -> None:
     """
     if not db_path or not task_id:
         return
-    usage = parse_usage(usage_text)
     ended_at = int(time.time())
     try:
         package_root = str(Path(__file__).resolve().parents[1])
@@ -304,6 +344,7 @@ def _record(db_path: str, task_id: str, rc: int, usage_text: str = "") -> None:
         try:
             conn.execute("PRAGMA busy_timeout=30000")
             try:
+                usage = _worker_usage(conn, task_id, usage_text)
                 conn.execute(
                     f"UPDATE tasks SET {_RETURN_CODE_SQL}, "
                     "ended_at=COALESCE(ended_at, ?), "
@@ -328,12 +369,20 @@ def _record(db_path: str, task_id: str, rc: int, usage_text: str = "") -> None:
                     ),
                 )
             except sqlite3.OperationalError:
+                usage = Usage()
                 conn.execute(
                     f"UPDATE tasks SET {_RETURN_CODE_SQL}, "
                     "ended_at=COALESCE(ended_at, ?) WHERE id=?",
                     (rc, ended_at, task_id),
                 )
             conn.commit()
+            if usage.cache_reads is not None:
+                conn.execute(
+                    "INSERT INTO events(session_id,kind,target,summary,created_at) "
+                    "SELECT '', 'claude_cache_read', ?, ?, ? WHERE NOT EXISTS "
+                    "(SELECT 1 FROM events WHERE kind='claude_cache_read' AND target=?)",
+                    (task_id, str(usage.cache_reads), ended_at, task_id),
+                )
             _record_reviewer_outcome(conn, task_id, usage_text, ended_at)
             conn.commit()
         finally:

@@ -119,3 +119,134 @@ def test_zero_exit_requires_complete_five_check_report(store, complete, stream):
     row, = store.execute("SELECT kind, summary FROM events WHERE target='t'").fetchall()
     assert row[0] == ("evolve_audit_complete" if complete else "evolve_audit_incomplete")
     assert row[1] == (CHECKS if complete else "ERR incomplete five-check audit")
+
+def _run(conn, role, task, tokens=100, ended=999, code=0, retry=None):
+    conn.execute(
+        "INSERT INTO tasks(id,pid,cwd,prompt,role,spawned_cid,tokens_total,started_at,"
+        "ended_at,return_code,retry_of) VALUES(?,0,'','PRIVATE',?,?,?,?,?,?,?)",
+        (task, role, "cid-" + task, tokens, ended - 10, ended, code, retry),
+    )
+
+
+def _event(conn, kind, target, summary="", when=998):
+    conn.execute(
+        "INSERT INTO events(session_id,kind,target,summary,created_at) VALUES('',?,?,?,?)",
+        (kind, target, summary, when),
+    )
+
+
+def test_known_spend_includes_idle_runs_only_counts_linked_outcomes(store):
+    from threadkeeper.agent_outcomes import usage_by_role
+
+    _run(store, "shadow_observer", "a")
+    _run(store, "shadow_observer", "b", 200)
+    _run(store, "shadow_observer", "c", None, code=1)
+    _run(store, "shadow_observer", "future", 400, ended=1001)
+    _run(store, "shadow_observer", "old", 500, ended=899)
+    store.executemany(
+        "INSERT INTO memory_proposals(child_cid,tool_name,arguments,memory_scope,status,"
+        "created_at,decided_at,result) VALUES(?,'lesson_append','PRIVATE','global',?,995,?,?)",
+        [
+            ("cid-a", "accepted", 997, "ok slug=PRIVATE key"),
+            ("cid-a", "rejected", 996, "PRIVATE"),
+            ("cid-a", "accepted", 1005, "ok"),
+            ("cid-unknown", "accepted", 994, "PRIVATE"),
+        ],
+    )
+    store.execute(
+        "INSERT INTO lesson_usage(slug,created_at,last_used_at) VALUES('PRIVATE',997,998)"
+    )
+    stats = usage_by_role(store, 900, 1000)["shadow_observer"]
+    assert stats["linked"] == {
+        "proposals": 3,
+        "accepted": 1,
+        "rejected": 1,
+        "pending": 1,
+        "lessons_added": 1,
+        "lesson_changes_used_later": 1,
+        "runs_with_proposals": 1,
+        "known_tokens_with_proposals": 100,
+    }
+    assert stats["known_tokens_per_accepted"] == stats["tokens"] == 300
+    assert stats["tokens_per_measured_run"] == 150
+    assert stats["missing"] == stats["errors"] == 1
+    assert "failed_tokens" not in stats and "PRIVATE" not in json.dumps(stats)
+
+
+def test_verdict_is_last_decision_for_assigned_proposal_only(store):
+    from threadkeeper.agent_outcomes import usage_by_role
+
+    _run(store, "proposal_verifier", "verifier")
+    _event(store, "proposal_review_batch", "verifier", "[1,2]")
+    _event(store, "memory_proposal_verdict", "cid-verifier:1", "reject: PRIVATE")
+    _event(store, "memory_proposal_verdict", "cid-verifier:1", "accept: PRIVATE")
+    _event(store, "memory_proposal_verdict", "cid-verifier:2", "reject: PRIVATE")
+    _event(store, "memory_proposal_verdict", "cid-verifier:3", "accept: not assigned")
+    _event(store, "proposal_review_batch", "verifier", "broken")
+    stats = usage_by_role(store, 900, 1000)["proposal_verifier"]
+    assert stats["linked"] == {"verdicts": 2, "accepts": 1, "rejects": 1}
+    assert stats["known_tokens_per_verdict"] == 50
+
+
+def test_audit_and_roadmap_follow_issue_numbers_through_merge(store):
+    from threadkeeper.agent_outcomes import usage_by_role
+
+    _run(store, "evolve_reviewer", "review")
+    _run(store, "evolve_applier", "apply", 50, code=124)
+    _run(store, "evolve_applier", "retry", 60, retry="apply")
+    _event(store, "evolve_audit_complete", "review")
+    for number in ("4", "4", "7", "9"):
+        _event(store, "evolve_issue_filed", number)
+    for issue, pr in (("4", "40"), ("7", "70"), ("5", "50")):
+        _event(
+            store, "roadmap_issue_applied", issue, "https://example.test/a/b/pull/" + pr
+        )
+    _event(store, "evolve_pr_landing", "40", "merged pr=#40")
+    _event(store, "evolve_pr_landing", "50", "merged pr=#50")
+    _event(store, "evolve_pr_landing", "70", "ready pr=#70")
+    _event(store, "evolve_pr_landing", "70", "merged pr=#70", when=1001)
+    roles = usage_by_role(store, 900, 1000)
+    assert roles["evolve_reviewer"]["window"] == {
+        "filed": 3,
+        "with_pr": 2,
+        "with_merge": 1,
+    }
+    assert roles["evolve_reviewer"]["linked"] == {"evolve_audit_complete": 1}
+    applied = roles["evolve_applier"]
+    assert applied["window"] == {"issues_with_pr": 3, "with_merge": 2}
+    assert applied["failed_tokens"] == 50 and applied["retry_tokens"] == 60
+    assert applied["known_tokens_per_merged"] == 55
+
+
+def test_reports_handoffs_and_probes_are_distinct_from_changes(store):
+    from threadkeeper.agent_outcomes import usage_by_role
+
+    _run(store, "curator", "cur")
+    _run(store, "curator", "verify")
+    _run(store, "evolve_researcher", "web")
+    _run(store, "probe_runner", "probe")
+    store.execute(
+        "INSERT INTO curator_passes(pass_id,inventory_fingerprint,expected_batches,"
+        "mode,audit_manifest_path,created_at,updated_at) VALUES('p','x',1,'advisory','',990,999)"
+    )
+    store.execute(
+        "INSERT INTO curator_batches(pass_id,batch_index,report_name,task_id,state,"
+        "report_written_at,verify_task_id,verify_state) "
+        "VALUES('p',1,'r','cur','complete',998,'verify','complete')"
+    )
+    store.execute(
+        "INSERT INTO evolve_research_handoffs(pass_id,target_path,owner_cid,"
+        "authorized_at,expires_at,status,completed_at) "
+        "VALUES('w','PRIVATE','cid-web',989,1001,'accepted',995)"
+    )
+    store.execute(
+        "INSERT INTO probe_results(category,success,note,created_at) "
+        "VALUES('probe',0,'daemon-graded PRIVATE',995)"
+    )
+    stats = usage_by_role(store, 900, 1000)
+    assert stats["curator"]["linked"] == {"reports": 1, "verified_batches": 1}
+    assert "known_tokens_per_change" not in stats["curator"]
+    assert stats["evolve_researcher"]["linked"]["handed_off"] == 1
+    assert stats["probe_runner"]["window"] == {"graded": 1, "passed": 0}
+    _event(store, "curator_destructive_action", "p", "PRIVATE")
+    assert usage_by_role(store, 900, 1000)["curator"]["known_tokens_per_change"] == 200

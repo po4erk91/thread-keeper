@@ -7,6 +7,20 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.35.0 — 2026-12-16
+
+### Added
+
+- People who run background agents can now compare each role's daily and
+  weekly token use with its results. The reviewer checks its own work too.
+  The report separates accepted work, later use and merged fixes.
+
+### Fixed
+
+- Claude workers now report totals from the final response. Earlier counts
+  could reflect a single step. Older records stay marked as unverified.
+  Codex workers use the usage trailer to avoid counting numbers in tool output.
+
 ## v0.34.0 — 2026-12-16
 
 ### Changed

@@ -346,3 +346,47 @@ def test_task_kill_refuses_pid_zero(fresh_mp):
         "SELECT ended_at FROM tasks WHERE id=?", ("tk_vis",)
     ).fetchone()
     assert row["ended_at"] is None
+
+def test_final_claude_usage_includes_writes_and_separates_cache_hits(db_mod):
+    from threadkeeper import _spawn_wrap as wrapper
+    from threadkeeper.agent_outcomes import usage_by_role
+
+    db, path = db_mod
+    _mk_task(db, "stream")
+    conn = db.get_db()
+    conn.execute("UPDATE tasks SET role='archivist',chosen_cli='claude' WHERE id='stream'")
+    conn.commit()
+    output = (
+        '{"type":"stream_event","usage":{"input_tokens":2,"output_tokens":4}}\n'
+        '{"total_cost_usd":0.1,"type":"result","usage":{"input_tokens":10,'
+        '"cache_creation_input_tokens":80,"cache_read_input_tokens":900,'
+        '"output_tokens":20},"result":"PRIVATE"}'
+    )
+    for _ in range(2):
+        wrapper._record(path, "stream", 0, output)
+    row = _read(db, "stream")
+    assert (row["tokens_in"], row["tokens_out"], row["tokens_total"]) == (90, 20, 110)
+    assert row["cost_usd"] == 0.1
+    stats = usage_by_role(conn, 0, int(time.time()))["archivist"]
+    assert stats["tokens"] == 110 and stats["cache_reads"] == 900
+    assert "unverified_claude" not in stats and "known_tokens_per_accepted" not in stats
+
+
+@pytest.mark.parametrize("cli,log,expected", [
+    ("claude", '{"type":"assistant","usage":{"input_tokens":100}}', None),
+    ("claude", '{"type":"result","usage":{"output_tokens":2}}', None),
+    ("codex", '{"tokens_total":10,"cost_usd":5}\ntokens used\n42,123\nfinal', 42123),
+    ("codex", 'example\n{"tokens_total":10,"cost_usd":5}', None),
+])
+def test_worker_ignores_partial_or_unrelated_usage(db_mod, cli, log, expected):
+    from threadkeeper import _spawn_wrap as wrapper
+
+    db, path = db_mod
+    _mk_task(db, "partial")
+    conn = db.get_db()
+    conn.execute("UPDATE tasks SET chosen_cli=? WHERE id='partial'", (cli,))
+    conn.commit()
+    wrapper._record(path, "partial", 1, log)
+    row = _read(db, "partial")
+    assert row["tokens_total"] == expected and row["cost_usd"] is None
+    assert row["return_code"] == 1

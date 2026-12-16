@@ -90,6 +90,13 @@ def _compare(conn, name, folder, change, source, sessions, root):
         }
         receipt = root / "publication" / f"{uuid.uuid4().hex}.json"
         ce._save_private_bytes(receipt, json.dumps(proof).encode())
+        from .db import run_write
+
+        outcome = "improved" if passed else "no_improvement"
+        run_write("caliper-comparison", lambda db: db.execute(
+            "INSERT INTO events(session_id,kind,target,created_at) VALUES "
+            "('','caliper_comparison',?,?)", (outcome, proof["created"]),
+        ))
         if not passed:
             return f"ERR skill_history_gate no_improvement receipt={receipt.stem}"
     return ""

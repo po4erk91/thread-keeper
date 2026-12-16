@@ -102,6 +102,9 @@ def test_accept_exact_revision_after_blind_comparison(setup_gate, monkeypatch):
     receipt, = (pkg["root"] / "publication").glob("*.json")
     proof = json.loads(receipt.read_text())
     assert proof["passed"] and proof["tree"] == _tree_hash(pkg["md"].parent)
+    assert pkg["conn"].execute(
+        "SELECT target FROM events WHERE kind='caliper_comparison'"
+    ).fetchone()[0] == "improved"
     assert (proof["cases"][0]["with"], proof["cases"][0]["without"]) == (9, 3)
     assert REQUEST not in receipt.read_text()
     assert not list(pkg["root"].glob("assessment-*"))
@@ -116,6 +119,10 @@ def test_failure_never_publishes_even_with_force(setup_gate, monkeypatch, failur
     assert result.startswith("ERR skill_history_gate"), result
     assert "private connection" not in result
     assert not setup_gate["md"].exists()
+    if failure == "tie":
+        assert setup_gate["conn"].execute(
+            "SELECT target FROM events WHERE kind='caliper_comparison'"
+        ).fetchone()[0] == "no_improvement"
     assert not setup_gate["conn"].execute("SELECT 1 FROM skill_usage WHERE name=?", (NAME,)).fetchone()
 
 
