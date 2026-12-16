@@ -178,6 +178,28 @@ CURATOR_VERIFY_MAX_PROPOSAL_CHARS = 40_000
 # Launched children per batch before the batch stops being retried; budget
 # refusals (memory, token, cost) never count as an attempt.
 CURATOR_BATCH_MAX_ATTEMPTS = 3
+# A child that exits on a provider usage limit keeps its attempt, and the whole
+# pass waits this long before launching again instead of failing every batch.
+CURATOR_USAGE_LIMIT_PAUSE_S = 1800
+_USAGE_LIMIT_RE = re.compile(
+    r"hit your\b[^\n]{0,40}\blimit|usage limit|monthly quota|quota exceeded|"
+    r"credit balance is too low|insufficient credits|out of credits",
+    re.IGNORECASE,
+)
+_USAGE_LIMIT_REFUNDS = {
+    EVALUATE_PHASE: (
+        "state='pending', dispatch_count=MAX(0, dispatch_count-1), "
+        "failure_reason='usage_limit'"
+    ),
+    "research": (
+        "research_state='pending', research_attempts=MAX(0, research_attempts-1), "
+        "research_failure='usage_limit'"
+    ),
+    VERIFY_PHASE: (
+        "verify_state='pending', verify_attempts=MAX(0, verify_attempts-1), "
+        "verify_failure='usage_limit'"
+    ),
+}
 # An unendorsed pass is resumed for at least this long (or two intervals).
 _PASS_MAX_AGE_FLOOR_S = 6 * 3600
 
@@ -1957,6 +1979,40 @@ def _failure_reason(row: sqlite3.Row) -> str:
     return f"child_exit={code}"
 
 
+def _ended_on_usage_limit(row: sqlite3.Row, task_column: str) -> bool:
+    """Whether a failed child's last log line is a provider usage-limit notice."""
+    task_id = row[task_column]
+    if row["return_code"] == 0 or not task_id:
+        return False
+    from .notify import _reason_from_task_log
+    return bool(_USAGE_LIMIT_RE.search(_reason_from_task_log(task_id)))
+
+
+def _defer_for_usage_limit(
+    conn: sqlite3.Connection, pass_id: str, index: int, phase: str, now: int,
+) -> None:
+    """Give the batch its attempt back and pause the pass past the limit."""
+    conn.execute(
+        f"UPDATE curator_batches SET {_USAGE_LIMIT_REFUNDS[phase]} "
+        "WHERE pass_id=? AND batch_index=?",
+        (pass_id, index),
+    )
+    conn.execute(
+        "UPDATE curator_passes SET "
+        "usage_limit_until=MAX(COALESCE(usage_limit_until, 0), ?), updated_at=? "
+        "WHERE pass_id=?",
+        (now + CURATOR_USAGE_LIMIT_PAUSE_S, now, pass_id),
+    )
+
+
+def _usage_limit_pause_until(conn: sqlite3.Connection, pass_id: str) -> int:
+    row = conn.execute(
+        "SELECT usage_limit_until FROM curator_passes WHERE pass_id=?",
+        (pass_id,),
+    ).fetchone()
+    return int(row["usage_limit_until"] or 0) if row else 0
+
+
 def _invalidate_unbound_batch_reports(conn, pass_id: str, now: int) -> bool:
     rows = conn.execute(
         "SELECT * FROM curator_batches WHERE pass_id=? AND state='complete'",
@@ -2013,6 +2069,11 @@ def _refresh_pass_completion(
                 "UPDATE curator_batches SET task_id=? "
                 "WHERE pass_id=? AND batch_index=?",
                 (row["timeout_respawned_as"], pass_id, row["batch_index"]),
+            )
+            continue
+        if _ended_on_usage_limit(row, "task_id"):
+            _defer_for_usage_limit(
+                conn, pass_id, row["batch_index"], EVALUATE_PHASE, now,
             )
             continue
         digest = (
@@ -2641,6 +2702,22 @@ def _skill_review_bytes(record: dict) -> int:
     )
 
 
+def _skipped_by_review(record: dict) -> bool:
+    """Whether a skill stays out of the batches each pass reviews.
+
+    No Curator phase may change a pinned skill. A protected skill nobody has
+    used is usually an installed third-party pack, and reviewing it would
+    cost child sessions for every skill of the pack on every pass.
+    """
+    telemetry = record["telemetry"]
+    if telemetry.get("pinned"):
+        return True
+    never_used = not (
+        telemetry.get("use_count") or telemetry.get("foreground_use_count")
+    )
+    return bool(record["protected"]) and never_used
+
+
 def _collect_inventory_entry_groups(
     conn: sqlite3.Connection,
     skill_audit: dict | None = None,
@@ -2705,9 +2782,14 @@ def _collect_inventory_entry_groups(
             else build_skill_audit(conn, include_archived=True)
         )
         checklist_lines = format_skill_checklist(audit).splitlines()[2:]
+        reviewable = [
+            (record, line)
+            for record, line in zip(audit["skills"], checklist_lines)
+            if not _skipped_by_review(record)
+        ]
         eligible = [
-            record["name"] for record in audit["skills"]
-            if not record["telemetry"]["pinned"] and record["source_kind"] == "managed"
+            record["name"] for record, _ in reviewable
+            if record["source_kind"] == "managed"
             and record["source_path"]
             and context_revision(conn, record["name"], Path(record["source_path"]).parent)
         ]
@@ -2722,7 +2804,7 @@ def _collect_inventory_entry_groups(
                 line + caliper_labels.get(record["name"], ""),
                 review_bytes=_skill_review_bytes(record),
             )
-            for record, line in zip(audit["skills"], checklist_lines)
+            for record, line in reviewable
         ]
     except Exception as exc:
         logger.debug("curator: skill inventory render failed", exc_info=True)
@@ -3215,6 +3297,8 @@ def run_curator_pass(force: bool = False, *, scheduled: bool = False) -> str:
       - 'unchanged_inventory' — latest endorsed inventory already reviewed
       - 'dispatch pass_id=…' — batches launched (or waiting for memory)
       - 'curator_pending pass_id=…' — the pass is waiting on running batches
+      - 'curator_paused pass_id=…' — a child hit a provider usage limit; the
+        pass launches nothing until the pause ends
       - 'endorsed pass_id=…' — every batch completed; the pass is endorsed
       - 'spawn_error …' / 'spawn_failed …' — a refusal or exhausted batch
     """
@@ -3607,6 +3691,11 @@ def _refresh_research_phase(
                     (pass_id, row["batch_index"]),
                 )
                 continue
+        elif _ended_on_usage_limit(row, "research_task_id"):
+            _defer_for_usage_limit(
+                conn, pass_id, row["batch_index"], "research", now,
+            )
+            continue
         else:
             reason = _failure_reason(row)
         conn.execute(
@@ -3632,7 +3721,7 @@ def _verify_outcome(
 
 
 def _refresh_verify_phase(
-    conn: sqlite3.Connection, pass_id: str, total: int,
+    conn: sqlite3.Connection, pass_id: str, total: int, now: int,
 ) -> None:
     """Reconcile finished verifier children into the manifest."""
     try:
@@ -3653,6 +3742,11 @@ def _refresh_verify_phase(
                 "UPDATE curator_batches SET verify_task_id=? "
                 "WHERE pass_id=? AND batch_index=?",
                 (row["timeout_respawned_as"], pass_id, row["batch_index"]),
+            )
+            continue
+        if _ended_on_usage_limit(row, "verify_task_id"):
+            _defer_for_usage_limit(
+                conn, pass_id, row["batch_index"], VERIFY_PHASE, now,
             )
             continue
         reason = (
@@ -4116,7 +4210,7 @@ def _advance_pass(
     if CURATOR_WEB_RESEARCH:
         _recover_shared_research_launch(conn, pass_id, total, now)
     _refresh_research_phase(conn, pass_id, total, now)
-    _refresh_verify_phase(conn, pass_id, total)
+    _refresh_verify_phase(conn, pass_id, total, now)
     if _refresh_pass_completion(conn, pass_id, now):
         _record_curator_pass(
             conn, now,
@@ -4124,6 +4218,14 @@ def _advance_pass(
             f"{INVENTORY_FINGERPRINT_KEY}={fingerprint}",
         )
         return f"endorsed pass_id={pass_id} fingerprint={fingerprint[:12]}"
+    paused_until = _usage_limit_pause_until(conn, pass_id)
+    if paused_until > now:
+        out = (
+            f"curator_paused pass_id={pass_id} reason=usage_limit "
+            f"until={paused_until}"
+        )
+        _record_curator_pass(conn, now, out)
+        return out
 
     rows = conn.execute(
         "SELECT * FROM curator_batches WHERE pass_id=? ORDER BY batch_index",

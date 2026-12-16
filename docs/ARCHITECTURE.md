@@ -923,7 +923,8 @@ moving the high-water forward; `force=True` bypasses this due gate.
   bodies, including the lessons referenced by promotion clusters, with at most
   40 review entries per batch, counting every cluster member. An oversized
   individual entry stays alone rather than
-  being truncated. A deterministic parent phase writes
+  being truncated. Pinned skills and `[PROTECTED]` skills with no recorded use
+  (`curator._skipped_by_review`) get no batch. A deterministic parent phase writes
   `AUDIT-<pass-id>.json` with
   per-consumer validation, link/resource checks, mirror integrity, normalized
   exact duplicates, repeated substantial paragraphs, and lexical semantic
@@ -1008,7 +1009,10 @@ moving the high-water forward; `force=True` bypasses this due gate.
   own entries even after the live inventory changes. Resuming does not rebuild
   the full inventory; phase and report checks compare lesson revisions. A
   batch gets three launched attempts; spawn budget refusals (memory, tokens,
-  cost) leave it pending without using one. A pass whose batch exhausts its
+  cost) leave it pending without using one. A research, evaluator or verifier
+  child whose last log line is a provider usage-limit notice gets its attempt
+  back, and `curator_passes.usage_limit_until` stops the pass from launching
+  for `CURATOR_USAGE_LIMIT_PAUSE_S` (30 minutes). A pass whose batch exhausts its
   attempts, or that is older than `max(6h, 2 × CURATOR_INTERVAL_S)`, is
   abandoned (`abandoned_at`, `abandon_reason`) rather than kept in fast-poll
   mode forever. When the spawn watchdog continues a timed-out batch child, the

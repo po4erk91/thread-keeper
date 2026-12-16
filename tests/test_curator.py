@@ -109,11 +109,22 @@ def _bootstrap(
         "reports_dir": Path(env["THREADKEEPER_CURATOR_REPORTS_DIR"]),
         "lessons_path": Path(env["THREADKEEPER_LESSONS"]),
         "skills_dir": Path(env["CLAUDE_SKILLS_DIR"]),
+        "task_log_dir": Path(env["THREADKEEPER_TASK_LOG_DIR"]),
     }
 
 
-def _add_skill(pkg, name: str = "research-topic-skill") -> None:
-    """A primary-store skill, so a batch has something the research covers."""
+def _add_skill(
+    pkg,
+    name: str = "research-topic-skill",
+    *,
+    origin: str | None = "background_review",
+    pinned: int = 0,
+    use_count: int = 0,
+) -> None:
+    """A primary-store skill, so a batch has something the research covers.
+
+    `origin=None` leaves the folder untracked, like a hand-copied skill.
+    """
     skill_dir = pkg["skills_dir"] / name
     skill_dir.mkdir(parents=True, exist_ok=True)
     (skill_dir / "SKILL.md").write_text(
@@ -121,6 +132,16 @@ def _add_skill(pkg, name: str = "research-topic-skill") -> None:
         "---\n\n# Research topic\n",
         encoding="utf-8",
     )
+    if origin is None:
+        return
+    conn = pkg["db"].get_db()
+    conn.execute(
+        "INSERT INTO skill_usage "
+        "(name, created_at, created_by_origin, state, pinned, use_count) "
+        "VALUES (?, ?, ?, 'active', ?, ?)",
+        (name, int(time.time()), origin, pinned, use_count),
+    )
+    conn.commit()
 
 
 def _complete_manifest_batch(pkg, *, pass_id: str | None = None) -> str:
@@ -435,17 +456,16 @@ def test_collect_inventory_counts_lessons_and_skills(tmp_path, monkeypatch):
 
     dump, n_lessons, n_skills = pkg["curator"]._collect_inventory(conn)
     assert n_lessons == 2
-    assert n_skills == 2
+    assert n_skills == 1
     # foreground-origin lesson is PROTECTED
     assert "testid-drift-detection [PROTECTED]" in dump
     # shadow-origin lesson is NOT protected
     assert "reset-wifi-proxy-before-wda-start [PROTECTED]" not in dump
-    # pinned skill is PINNED: a standing keep decision
-    assert "SKILL pinned-skill [PINNED]" in dump
+    # pinned skill is a standing keep decision: no batch reviews it
+    assert "pinned-skill" not in dump
     # background_review skill (not pinned) is NOT protected
     assert "SKILL auto-created-skill [PROTECTED]" not in dump
     assert "SKILL auto-created-skill" in dump
-    assert "fg_uses=4 uses=5 views=3 maintenance_patches=0" in dump
     assert "fg_uses=1 uses=2 views=6 maintenance_patches=0" in dump
     assert "STALE LESSONS (dry-run decay ranking)" in dump
 
@@ -641,7 +661,7 @@ def test_curator_status_reports_promotion_rejections(tmp_path, monkeypatch):
     assert "rejected_by_reason=low_body_cohesion:1" in status
 
 
-def test_collect_inventory_marks_legacy_and_unknown_skills_protected(
+def test_collect_inventory_protects_legacy_lessons_and_skips_unknown_skills(
     tmp_path, monkeypatch,
 ):
     pkg = _bootstrap(tmp_path, monkeypatch)
@@ -666,9 +686,9 @@ def test_collect_inventory_marks_legacy_and_unknown_skills_protected(
     dump, n_lessons, n_skills = pkg["curator"]._collect_inventory(conn)
 
     assert n_lessons == 1
-    assert n_skills == 1
+    assert n_skills == 0
     assert "legacy-empty [PROTECTED]" in dump
-    assert "SKILL unknown-skill [PROTECTED]" in dump
+    assert "unknown-skill" not in dump
 
 
 def test_collect_inventory_preview_truncates_large_store(tmp_path, monkeypatch):
@@ -993,9 +1013,8 @@ def test_curator_batch_audit_slices_keep_only_assigned_skill_evidence(
         "beta-skill": "# Shared body\n\nSame duplicate procedure.\n",
         "gamma-skill": "# Gamma\n\n[Missing support](missing.md)\n",
     }.items():
-        path = pkg["skills_dir"] / name
-        path.mkdir(parents=True)
-        (path / "SKILL.md").write_text(
+        _add_skill(pkg, name)
+        (pkg["skills_dir"] / name / "SKILL.md").write_text(
             f"---\nname: {name}\ndescription: Test {name}.\n---\n\n{body}",
             encoding="utf-8",
         )
@@ -1378,6 +1397,31 @@ def test_skill_batches_include_source_and_support_file_sizes(tmp_path, monkeypat
     assert {name for batch in batches for name in batch.skill_names} == {
         "audit-one", "audit-two", "audit-three",
     }
+
+
+@pytest.mark.parametrize(("manage_foreground", "expected"), [
+    (False, ["managed-skill", "used-foreground-skill"]),
+    (True, ["managed-skill", "unused-foreground-skill", "used-foreground-skill"]),
+])
+def test_pinned_and_unused_protected_skills_stay_out_of_review_batches(
+    tmp_path, monkeypatch, manage_foreground, expected,
+):
+    pkg = _bootstrap(tmp_path, monkeypatch)
+    import threadkeeper.skill_audit as skill_audit
+    monkeypatch.setattr(
+        skill_audit, "CURATOR_MANAGE_FOREGROUND_SKILLS", manage_foreground,
+    )
+    _add_skill(pkg, "managed-skill")
+    _add_skill(pkg, "unused-foreground-skill", origin="foreground")
+    _add_skill(pkg, "used-foreground-skill", origin="foreground", use_count=2)
+    _add_skill(pkg, "pinned-skill", pinned=1, use_count=5)
+    _add_skill(pkg, "untracked-skill", origin=None)
+
+    batches, _, count, _ = pkg["curator"]._collect_inventory_batches(pkg["db"].get_db())
+
+    reviewed = sorted(name for batch in batches for name in batch.skill_names)
+    assert reviewed == expected
+    assert count == len(expected)
 
 
 def test_oversized_skill_is_isolated_without_dropping_inventory():
@@ -3401,6 +3445,133 @@ def test_failed_verifier_retries_then_stops_blocking_the_pass(
     assert len(launches) == 1 + curator.CURATOR_BATCH_MAX_ATTEMPTS
 
 
+_CLAUDE_LIMIT_RESULT = json.dumps({
+    "type": "result", "is_error": True,
+    "result": "You've hit your 5-hour limit · resets 3pm (Europe/Warsaw)",
+})
+_CODEX_LIMIT_LINE = "ERROR: You\u2019ve hit your usage limit. Try again later."
+
+
+def _end_child_with_log(pkg, task_id: str, log_text: str, return_code: int = 1) -> None:
+    """Simulate a child that exited after printing `log_text`."""
+    log_dir = pkg["task_log_dir"]
+    log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    (log_dir / f"{task_id}.log").write_text(log_text + "\n", encoding="utf-8")
+    now = int(time.time())
+    conn = pkg["db"].get_db()
+    conn.execute(
+        "INSERT OR REPLACE INTO tasks "
+        "(id, pid, cwd, prompt, started_at, ended_at, return_code) "
+        "VALUES (?, 0, '/tmp', 'curator', ?, ?, ?)",
+        (task_id, now - 1, now, return_code),
+    )
+    conn.commit()
+
+
+def _task_id_spawn(monkeypatch):
+    """Fake spawn() that hands out real-format task ids, so logs are readable."""
+    import threadkeeper.tools.spawn as spawn_mod
+
+    launches: list[str] = []
+
+    def fake_spawn(**kwargs):
+        launches.append(kwargs["_curator_launch"].phase)
+        return f"ok task=tk_limit_{len(launches)} pid=0"
+
+    monkeypatch.setattr(spawn_mod, "_spawn_impl", fake_spawn)
+    return launches
+
+
+@pytest.mark.parametrize("log_text", [_CLAUDE_LIMIT_RESULT, _CODEX_LIMIT_LINE])
+def test_usage_limit_exit_pauses_the_pass_without_using_an_attempt(
+    tmp_path, monkeypatch, log_text,
+):
+    pkg = _bootstrap(tmp_path, monkeypatch, min_lessons="2")
+    _two_shadow_lessons(pkg)
+    launches = _task_id_spawn(monkeypatch)
+    curator = pkg["curator"]
+    curator.run_curator_pass(force=True)
+    _end_child_with_log(pkg, _batch(pkg)["task_id"], log_text)
+
+    paused = curator.run_curator_pass(force=True)
+
+    batch = _batch(pkg)
+    assert paused.startswith("curator_paused pass_id="), paused
+    assert "reason=usage_limit" in paused
+    assert (batch["state"], batch["dispatch_count"], batch["failure_reason"]) == (
+        "pending", 0, "usage_limit",
+    )
+    assert len(launches) == 1
+
+
+def test_crash_that_only_mentions_a_limit_still_uses_an_attempt(
+    tmp_path, monkeypatch,
+):
+    pkg = _bootstrap(tmp_path, monkeypatch, min_lessons="2")
+    _two_shadow_lessons(pkg)
+    _task_id_spawn(monkeypatch)
+    curator = pkg["curator"]
+    curator.run_curator_pass(force=True)
+    _end_child_with_log(
+        pkg, _batch(pkg)["task_id"],
+        "Reviewing the usage limit section of a skill\nTraceback: boom",
+    )
+
+    curator.run_curator_pass(force=True)
+
+    batch = _batch(pkg)
+    assert batch["dispatch_count"] == 2
+    assert batch["state"] == "running"
+
+
+def test_paused_pass_relaunches_the_same_batch_after_the_pause(
+    tmp_path, monkeypatch,
+):
+    pkg = _bootstrap(tmp_path, monkeypatch, min_lessons="2")
+    _two_shadow_lessons(pkg)
+    launches = _task_id_spawn(monkeypatch)
+    curator = pkg["curator"]
+    curator.run_curator_pass(force=True)
+    _end_child_with_log(pkg, _batch(pkg)["task_id"], _CLAUDE_LIMIT_RESULT)
+    curator.run_curator_pass(force=True)
+    conn = pkg["db"].get_db()
+    conn.execute(
+        "UPDATE curator_passes SET usage_limit_until=?", (int(time.time()) - 1,),
+    )
+    conn.commit()
+
+    resumed = curator.run_curator_pass(force=True)
+
+    batch = _batch(pkg)
+    assert resumed.startswith("dispatch pass_id="), resumed
+    assert (batch["state"], batch["dispatch_count"]) == ("running", 1)
+    assert len(launches) == 2
+
+
+def test_usage_limit_verifier_exit_keeps_its_attempt(tmp_path, monkeypatch):
+    pkg = _bootstrap(tmp_path, monkeypatch, min_lessons="2")
+    _two_shadow_lessons(pkg)
+    launches = _task_id_spawn(monkeypatch)
+    curator = pkg["curator"]
+    curator.run_curator_pass(force=True)
+    evaluator = _batch(pkg)
+    _finish_child(
+        pkg, task_id=evaluator["task_id"], report_name=evaluator["report_name"],
+        content=_PROPOSAL_REPORT,
+    )
+    curator.run_curator_pass(force=True)
+    _end_child_with_log(pkg, _batch(pkg)["verify_task_id"], _CLAUDE_LIMIT_RESULT)
+
+    paused = curator.run_curator_pass(force=True)
+
+    batch = _batch(pkg)
+    assert paused.startswith("curator_paused pass_id="), paused
+    assert (batch["verify_state"], batch["verify_attempts"], batch["verify_failure"]) == (
+        "pending", 0, "usage_limit",
+    )
+    assert len(launches) == 2
+
+
 def test_verifier_watchdog_continuation_keeps_the_verify_phase(
     tmp_path, monkeypatch,
 ):
@@ -4002,3 +4173,36 @@ def test_curator_review_status_shows_shared_research(tmp_path, monkeypatch):
     pkg["curator"].run_curator_pass(force=True)
     from threadkeeper.tools.curator import curator_review_status
     assert "shared_research=running" in curator_review_status()
+
+
+def test_usage_limit_researcher_exit_keeps_the_shared_research_budget(
+    tmp_path, monkeypatch,
+):
+    pkg, captured = _multi_batch_research_pass(tmp_path, monkeypatch)
+    curator = pkg["curator"]
+    conn = pkg["db"].get_db()
+    curator.run_curator_pass(force=True)
+    owner = conn.execute(
+        "SELECT * FROM curator_batches WHERE research_state='running'"
+    ).fetchone()
+    _end_child_with_log(pkg, owner["research_task_id"], _CLAUDE_LIMIT_RESULT)
+
+    paused = curator.run_curator_pass(force=True)
+
+    owner = conn.execute(
+        "SELECT * FROM curator_batches WHERE batch_index=?", (owner["batch_index"],),
+    ).fetchone()
+    assert paused.startswith("curator_paused pass_id="), paused
+    assert (owner["research_state"], owner["research_attempts"], owner["research_failure"]) == (
+        "pending", 0, "usage_limit",
+    )
+    assert len(captured) == 1
+
+    still_paused = curator.run_curator_pass(force=True)
+
+    owner = conn.execute(
+        "SELECT * FROM curator_batches WHERE batch_index=?", (owner["batch_index"],),
+    ).fetchone()
+    assert still_paused.startswith("curator_paused pass_id="), still_paused
+    assert (owner["research_state"], owner["research_attempts"]) == ("pending", 0)
+    assert len(captured) == 1

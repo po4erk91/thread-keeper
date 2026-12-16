@@ -7,6 +7,14 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+### Fixed
+
+- Stop Curator passes from spending child sessions on pinned skills and on
+  protected skills nobody has used, such as an installed third-party skill pack.
+- Pause a Curator pass for 30 minutes when a child hits a provider usage limit,
+  without using the batch's retry attempt, instead of failing every remaining
+  batch until the limit resets.
+
 ## v0.31.15 — 2026-12-16
 
 ### Fixed

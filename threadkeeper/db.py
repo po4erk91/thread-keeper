@@ -828,7 +828,9 @@ CREATE TABLE IF NOT EXISTS curator_passes (
     -- A pass that outlived its window or exhausted a batch's attempts is
     -- abandoned rather than resumed forever; the next due tick starts fresh.
     abandoned_at          INTEGER,
-    abandon_reason        TEXT
+    abandon_reason        TEXT,
+    -- A child exited on a provider usage limit: launch nothing before this.
+    usage_limit_until     INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS curator_batches (
@@ -1374,6 +1376,7 @@ ADDITIVE_RUNTIME_COLUMN_MIGRATIONS = (
     # proposals must then never reach the verifier.
     "ALTER TABLE curator_batches ADD COLUMN eval_mode TEXT",
     "ALTER TABLE curator_passes ADD COLUMN audit_manifest_sha256 TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE curator_passes ADD COLUMN usage_limit_until INTEGER",
     "ALTER TABLE curator_batches ADD COLUMN audit_slice_path TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE curator_batches ADD COLUMN audit_slice_sha256 TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE curator_batches ADD COLUMN audit_slice_skill_names TEXT NOT NULL DEFAULT '[]'",

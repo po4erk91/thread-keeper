@@ -1178,7 +1178,10 @@ and support-file sizes, full lesson bodies, and the bodies referenced by lesson
 clusters limit each batch to 125,000 bytes of review material and 40 review
 entries, counting every cluster member.
 A larger individual entry stays in its own batch; its content is never cut off
-to fit the limit. Workers read large files
+to fit the limit. Pinned skills, and `[PROTECTED]` skills with no recorded use
+(for example an installed third-party skill pack), get no batch: no Curator
+phase may change a pinned skill, and reviewing an unused protected pack would
+cost child sessions for every skill in it on every pass. Workers read large files
 in pages and must finish the review before declaring completion.
 
 Before the children start, a deterministic validator writes
@@ -1334,7 +1337,11 @@ unsupported versions fail with `unsupported_curator_audit_version`.
 Resuming does not rebuild the full inventory. Failed and timed-out
 batches are retried without redispatching completed work, up to three launched
 attempts per batch; a spawn memory or spend-budget refusal leaves the batch
-waiting without using an attempt (a spend-cap refusal also alerts). A pass
+waiting without using an attempt (a spend-cap refusal also alerts). A child
+that exits on a provider usage limit (for example "You've hit your 5-hour
+limit") also keeps its attempt, and the whole pass launches nothing for 30
+minutes (`curator_paused … reason=usage_limit`) instead of failing every
+remaining batch until the limit resets. A pass
 whose batch exhausts its attempts, or that outlives two Curator intervals
 (at least six hours), is abandoned so the next due tick starts fresh.
 `THREADKEEPER_CURATOR_MAX_CONCURRENT_BATCHES` (default `1`) bounds one pass's
