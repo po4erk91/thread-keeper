@@ -12,6 +12,10 @@ class SourceCheckoutError(RuntimeError):
     """The active source checkout cannot safely access this database."""
 
 
+def isolated_db_requested() -> bool:
+    return os.environ.get("THREADKEEPER_ISOLATED_DB", "").lower() in ("1", "true")
+
+
 def _same_file(first: Path, second: Path) -> bool:
     first = first.expanduser().resolve()
     second = second.expanduser().resolve()
@@ -81,8 +85,7 @@ def guard_shared_database(
         shared = any(_same_file(db_path, target) for target in _shared_targets(env_file))
     except (OSError, RuntimeError):
         raise SourceCheckoutError("cannot verify shared database paths; use an isolated disposable database") from None
-    isolated = os.environ.get("THREADKEEPER_ISOLATED_DB", "").lower() in ("1", "true")
-    if isolated and not shared:
+    if isolated_db_requested() and not shared:
         return
     if has_git and _verified_merged_checkout(root):
         return

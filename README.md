@@ -647,6 +647,8 @@ a source fingerprint, so package upgrades rebuild the helper even when an older
 bundle has a newer file timestamp, then restart any stale running menu-bar
 process. Set
 `THREADKEEPER_MENUBAR_AUTO_LAUNCH=0` to disable that behavior.
+Servers started with `THREADKEEPER_ISOLATED_DB=1` or `true` always skip menu-bar
+setup, so testing a package leaves your running app and login item alone.
 
 ### Auto Update
 
@@ -2211,7 +2213,7 @@ use it as the fallback on hosts that lack native deferred tool discovery.
 | `THREADKEEPER_TOOL_EXCLUDE` | "" | exact comma-separated tool names to remove from the selected profile; unknown or overlapping names fail closed |
 | `THREADKEEPER_CHILD_TOOL_PROFILE` | role default | spawned-child profile override; always intersected with the parent’s resolved tool surface |
 | `THREADKEEPER_DB` | `~/.threadkeeper/db.sqlite` | SQLite file |
-| `THREADKEEPER_ISOLATED_DB` | unset | Declare that non-shared database paths used by a development checkout are disposable (`1` or `true`) |
+| `THREADKEEPER_ISOLATED_DB` | unset | Mark a non-shared database as disposable and skip macOS menu-bar setup (`1` or `true`) |
 | `THREADKEEPER_TASK_LOG_DIR` | `~/.threadkeeper/tasks` | owner-only task spool for spawn logs, stdin prompts, command scripts, and small runtime logs |
 | `THREADKEEPER_RETENTION_INTERVAL_S` | 0 (off) | SQLite retention/compaction daemon tick; 0 disables the daemon |
 | `THREADKEEPER_DIALOG_RETENTION_DAYS` | 0 | prune aged `dialog_messages` (their FTS entries follow via trigger) plus `dialog_vec` sidecars; 0 keeps forever |

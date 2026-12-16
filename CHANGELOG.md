@@ -7,6 +7,14 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.35.1 — 2026-12-16
+
+### Fixed
+
+- On macOS, testing Thread Keeper with an isolated database now leaves your
+  menu-bar app and login item in place. A test copy could previously take over
+  and show an empty agent history.
+
 ## v0.35.0 — 2026-12-16
 
 ### Added

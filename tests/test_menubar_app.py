@@ -487,6 +487,29 @@ def test_running_app_is_stale_when_process_started_before_binary(tmp_path, monke
     assert menubar_app._running_app_is_stale(app) is True
 
 
+def test_pytest_disables_menubar_autolaunch(fresh_mp):
+    assert fresh_mp["config"].MENUBAR_AUTO_LAUNCH is False
+
+
+@pytest.mark.parametrize("isolated", ["1", "TrUe"])
+def test_isolated_server_skips_menubar_even_when_enabled(fresh_mp, monkeypatch, isolated):
+    import threadkeeper.menubar_app as menubar_app
+
+    monkeypatch.setenv("THREADKEEPER_ISOLATED_DB", isolated)
+    monkeypatch.setattr(menubar_app.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(menubar_app, "MENUBAR_AUTO_LAUNCH", True)
+
+    def unexpected_command(args, **kwargs):
+        pytest.fail(f"isolated run attempted {args}")
+
+    monkeypatch.setattr(menubar_app, "_run", unexpected_command)
+
+    menubar_app.ensure_menubar_app()
+
+    assert not menubar_app._installed_app().exists()
+    assert not menubar_app._launch_agent_plist().exists()
+
+
 def test_ensure_menubar_restarts_stale_running_app(fresh_mp, tmp_path, monkeypatch):
     import threadkeeper.menubar_app as menubar_app
 
@@ -498,6 +521,7 @@ def test_ensure_menubar_restarts_stale_running_app(fresh_mp, tmp_path, monkeypat
     calls = []
     running = {"value": True}
 
+    monkeypatch.delenv("THREADKEEPER_ISOLATED_DB")
     monkeypatch.setattr(menubar_app, "_attempted", False)
     monkeypatch.setattr(menubar_app.platform, "system", lambda: "Darwin")
     monkeypatch.setattr(menubar_app, "MENUBAR_AUTO_LAUNCH", True)

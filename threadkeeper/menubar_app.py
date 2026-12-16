@@ -24,6 +24,7 @@ from .config import (
     WRITE_ORIGIN,
 )
 from .helpers import single_flight_lock
+from .source_guard import isolated_db_requested
 from .task_spool import append_spool_text, ensure_task_spool_dir
 
 
@@ -317,7 +318,8 @@ def _bootstrap_launch_agent(plist: Path) -> None:
 def ensure_menubar_app() -> None:
     """Install and launch the macOS menu-bar app when the MCP server starts."""
     global _attempted
-    if _attempted:
+    # A temporary HOME still shares the user's macOS GUI session and LaunchAgent.
+    if _attempted or isolated_db_requested():
         return
     _attempted = True
 
