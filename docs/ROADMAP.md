@@ -2571,10 +2571,8 @@ guidance, Curator research privacy, and Evolve review cadence:
   handoff that never gets a child is terminally failed and cannot become audit
   input.
 
-The mechanical dedup gate also linked the Evolve researcher's extra
-`broadcast` capability back to completed confinement issue #263 rather than
-filing a duplicate. That remaining peer-reporting capability now has an open
-implementation issue, [#560](https://github.com/po4erk91/thread-keeper/issues/560).
+The Evolve researcher reports only through its checked digest handoff (#560);
+general peer-message tools are excluded from initial and recovered workers.
 The checked digest writer from #263 remains implemented; #545's separate
 restriction on general local readers is complete in v0.31.6.
 

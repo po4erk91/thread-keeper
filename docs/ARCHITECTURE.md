@@ -1070,7 +1070,7 @@ moving the high-water forward; `force=True` bypasses this due gate.
   phases**, chosen by the last recorded spawn phase: (1) a **research** child
   (`permission_mode="dontAsk"`, web tools, a fixed bounded public overview,
   and the checked handoff — no local file or memory readers, `Bash`, generic
-  `Write`, `bypassPermissions`, or `gh`)
+  `Write`, peer-message tools, `bypassPermissions`, or `gh`)
   that submits external findings through `evolve_research_handoff`; then (2)
   an **audit** child (`bypassPermissions` +
   `Bash,Edit,Write` but **no** `WebSearch`/`WebFetch`) that audits the repo and
@@ -1619,8 +1619,8 @@ adapter and model resolution, Evolve and Curator research require Claude with
 set, strict MCP configuration, and a parent-limited thread-keeper tool set.
 The research MCP server uses the launcher's current runtime and package so a
 separately configured or older server cannot ignore that tool limit.
-Evolve has web tools plus its checked handoff and broadcast; Curator has web
-tools and its checked handoff only. Neither has general file or memory readers.
+Evolve and Curator each have web tools plus their checked handoff only.
+Neither has peer-message tools or general file or memory readers.
 Evolve supplies a fixed public overview, never source excerpts or memory bodies;
 it also requires `--bare` to skip automatic local instruction discovery, an
 explicit system prompt, and `ANTHROPIC_API_KEY` because bare mode does not use
@@ -2772,7 +2772,7 @@ background loop. Child permissions therefore use the complete configured
 surface rather than a partial set of lazily imported tool modules. Curator
 evaluators and verifiers use `learning-loops`, which includes the lesson and
 concept operations in their launch contracts. Research children have an exact parent-limited MCP tool set: Curator receives
-its authorized evidence handoff, while Evolve receives its handoff and broadcast.
+its authorized evidence handoff, while Evolve receives its checked digest handoff.
 All three phases remain constrained by their parent's resolved surface.
 
 ## MCP tools

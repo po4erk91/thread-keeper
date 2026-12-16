@@ -1590,7 +1590,7 @@ shell/`bypassPermissions` to the same child:
 
 - **research phase** — a public web worker with `WebSearch`/`WebFetch` and a
   fixed, bounded public product overview. It has **no general local file or
-  memory reads, shell, generic `Write`, `bypassPermissions`, or GitHub access**.
+  memory reads, shell, generic `Write`, peer-message tools, `bypassPermissions`, or GitHub access**.
   The web-free audit checks repository details and existing work. Before
   dispatch, the parent registers one pass ID, owner child, and digest target. The child can submit
   only that pass through `evolve_research_handoff(...)`; it cannot choose a
@@ -2094,7 +2094,7 @@ shadow-review, probe-runner, and dialectic-validator roles use
 `learning-loops`, model-router children use `model-router`, and Evolve audit
 and implementation roles request `full`. A router refuses to spawn if its
 parent cannot expose the route-write tool. Research workers receive only their
-checked handoff tools (and Evolve broadcast), subject to the parent surface;
+checked handoff tools, subject to the parent surface;
 Curator evaluators and verifiers use `learning-loops`.
 The background host loads the complete configured tool catalog before starting
 any loop, so its children inherit the same resolved surface as MCP-launched

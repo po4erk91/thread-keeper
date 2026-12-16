@@ -188,8 +188,9 @@ Mitigations:
 
 Evolve and Curator research dispatch only through a Claude CLI that supports
 `--restricted`. The launcher selects explicit native tools, uses `dontAsk`,
-and isolates MCP configuration to the approved thread-keeper handoff and
-reporting tools.
+and isolates MCP configuration to each worker’s checked handoff tool.
+Research workers cannot use general peer-message tools; ordinary children retain
+their authorized coordination tools.
 Codex, Copilot, Antigravity, and older Claude builds are refused before task
 reservation because their adapters do not enforce this policy. The existing
 task-bound handoff checks still decide whether a digest can be written. Evolve
@@ -226,8 +227,8 @@ offline/HUMAN_REVIEW sensitivity counts, never entry content.
 
 ### Peer signals (one session → every other session)
 
-`broadcast`, `whisper`, and `ask` let any session, including a spawned child
-that read untrusted pages or files, write text that the inbox hook shows to
+`broadcast`, `whisper`, and `ask` let authorized sessions, including ordinary
+spawned children that read untrusted pages or files, write text that the inbox hook shows to
 other sessions on their next turn. That text is a prompt-injection path from
 a low-privilege session into a foreground one.
 
