@@ -241,11 +241,14 @@ def mark_skill_materialized(thread_id: str, skill_path: str = "") -> str:
     identity.ensure_session_started()
     path = skill_path.strip()
     if path:
+        from .. import config
         try:
             from .skills import mirror_skill_from_path
-            mirror_skill_from_path(path)
+            mirrored = mirror_skill_from_path(path)
         except Exception:
-            pass
+            mirrored = None
+        if config.SKILL_HISTORY_GATE and not mirrored:
+            return "ERR skill_history_gate external_skill_not_published"
     summary = path or "(no path recorded)"
     note_body = (
         f"materialized into {path}" if path

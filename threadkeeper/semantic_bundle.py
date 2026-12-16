@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass
 import hashlib
 import json
@@ -875,11 +875,11 @@ def _apply_authority_and_provenance(
         _insert_dict(conn, "memory_provenance", values)
 
 
-def _materialize_skill(record: dict[str, Any], namespace: str) -> None:
+def _stage_skill(conn, stack: ExitStack, record: dict[str, Any], namespace: str):
     if record.get("state", {}).get("deleted"):
         return
     from .config import CLAUDE_SKILLS_DIR
-    from .tools.skills import _mirror_skill_dir
+    from .skill_publication import publication_refusal
     from .skill_lifecycle import skill_directory
 
     name = _planned_local_id(record, namespace)
@@ -890,29 +890,40 @@ def _materialize_skill(record: dict[str, Any], namespace: str) -> None:
         return
     CLAUDE_SKILLS_DIR.mkdir(parents=True, exist_ok=True)
     target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = Path(tempfile.mkdtemp(prefix=f".{name}.tmp-", dir=CLAUDE_SKILLS_DIR.parent))
-    try:
-        for entry in files:
-            relative = Path(str(entry.get("path", "")))
-            if relative.is_absolute() or ".." in relative.parts:
-                raise SemanticBundleError("skill file path escapes the skill directory")
-            if relative.as_posix() != "SKILL.md" and relative.parts[:1] not in {
-                ("assets",), ("references",), ("scripts",), ("templates",)
-            }:
-                raise SemanticBundleError("unsupported skill file path")
-            content = str(entry.get("content", ""))
-            if relative.as_posix() == "SKILL.md":
-                content = re.sub(r"(?m)^name:\s*.*$", f"name: {name}", content, count=1)
-            output = temporary / relative
-            output.parent.mkdir(parents=True, exist_ok=True)
-            output.write_text(content, encoding="utf-8")
-        if not (temporary / "SKILL.md").is_file():
-            raise SemanticBundleError("skill record has no SKILL.md")
+    temporary = Path(stack.enter_context(tempfile.TemporaryDirectory(
+        prefix=f".{name}.tmp-", dir=CLAUDE_SKILLS_DIR.parent,
+    )))
+    _write_skill_files(temporary, name, files)
+    if refusal := publication_refusal(conn, name, temporary, classification=classification):
+        raise SemanticBundleError(refusal)
+    return temporary, target, name, classification
+
+
+def _write_skill_files(temporary, name, files):
+    for entry in files:
+        relative = Path(str(entry.get("path", "")))
+        if relative.is_absolute() or ".." in relative.parts:
+            raise SemanticBundleError("skill file path escapes the skill directory")
+        if relative.as_posix() != "SKILL.md" and relative.parts[:1] not in {
+            ("assets",), ("references",), ("scripts",), ("templates",)
+        }:
+            raise SemanticBundleError("unsupported skill file path")
+        content = str(entry.get("content", ""))
+        if relative.as_posix() == "SKILL.md":
+            content = re.sub(r"(?m)^name:\s*.*$", f"name: {name}", content, count=1)
+        output = temporary / relative
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(content, encoding="utf-8")
+    if not (temporary / "SKILL.md").is_file():
+        raise SemanticBundleError("skill record has no SKILL.md")
+
+
+def _publish_staged_skills(staged):
+    from .tools.skills import _mirror_skill_dir
+
+    for temporary, target, name, classification in staged:
         os.replace(temporary, target)
-    except Exception:
-        shutil.rmtree(temporary, ignore_errors=True)
-        raise
-    _mirror_skill_dir(name, classification=classification)
+        _mirror_skill_dir(name, classification=classification)
 
 
 def _materialize_lesson(record: dict[str, Any], namespace: str) -> None:
@@ -1032,7 +1043,7 @@ def import_semantic_bundle(
     for record in records:
         if record["source"]["namespace"] != source_namespace:
             invalid.append({"record": str(record["source"]["id"]), "reason": "namespace_mismatch"})
-    with _destination_connection(destination) as conn:
+    with ExitStack() as stack, _destination_connection(destination) as conn:
         report = _build_report(
             conn,
             records,
@@ -1055,6 +1066,13 @@ def import_semantic_bundle(
             for record in records
             if (str(record["type"]), str(record["source"]["id"])) in accepted
         ]
+        staged = []
+        for record in accepted_records:
+            if record["type"] != "skill":
+                continue
+            skill = _stage_skill(conn, stack, record, destination_namespace)
+            if skill is not None:
+                staged.append(skill)
         try:
             conn.execute("BEGIN IMMEDIATE")
             _ensure_mapping_table(conn)
@@ -1064,10 +1082,10 @@ def import_semantic_bundle(
         except Exception:
             conn.rollback()
             raise
+        if staged:
+            _publish_staged_skills(staged)
     for record in accepted_records:
-        if record["type"] == "skill":
-            _materialize_skill(record, destination_namespace)
-        elif record["type"] == "lesson":
+        if record["type"] == "lesson":
             _materialize_lesson(record, destination_namespace)
         elif record["type"] == "task_log":
             _materialize_task_log(record, destination_namespace)

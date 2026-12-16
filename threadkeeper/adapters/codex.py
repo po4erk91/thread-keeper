@@ -507,7 +507,7 @@ class CodexAdapter(CLIAdapter):
         # Expose exactly the granted tools, as --allowedTools does for Claude;
         # approvals alone left every tool the user pre-approved callable.
         granted = _granted_thread_keeper_tools(extra_allowed_tools)
-        if "curator_evaluate_skill" in granted:
+        if "curator_evaluate_skill" in granted or "skill_manage" in granted:
             overrides.append(
                 f"mcp_servers.thread-keeper.tool_timeout_sec={CURATOR_CALIPER_TOOL_TIMEOUT_S}"
             )

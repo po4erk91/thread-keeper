@@ -235,13 +235,15 @@ def _read_result(path: Path) -> dict:
 
 def read_arm(
     path: Path, cases: tuple[str, ...], name: str, *, control: bool = False,
+    repetitions: int = ATTEMPTS, result: dict | None = None,
 ) -> tuple[tuple[int, ...], tuple[int, ...], tuple]:
     try:
-        result = _read_result(path)
+        if result is None:
+            result = _read_result(path)
         run = result["run"]
         tasks = {task["task_name"]: task["attempts"] for task in result["task_results"]}
         if (
-            run["backend"] != "codex" or run["k"] != ATTEMPTS
+            run["backend"] != "codex" or run["k"] != repetitions
             or run.get("interrupted") or run.get("hook_failures")
             or run.get("user_customizations") is not False
             or len(result["task_results"]) != len(cases) or set(tasks) != set(cases)
@@ -250,7 +252,7 @@ def read_arm(
             raise ValueError("incomplete Caliper run")
         outcomes = tuple(tuple(attempt["outcome"] for attempt in tasks[case]) for case in cases)
         if any(
-            len(attempts) != ATTEMPTS or set(attempts) - {"pass", "task_fail"}
+            len(attempts) != repetitions or set(attempts) - {"pass", "task_fail"}
             for attempts in outcomes
         ):
             raise ValueError("incomplete Caliper attempts")
@@ -378,6 +380,7 @@ def mutation_refusal(
 
 def _docker_run(
     auth: Path, inputs: Path, outputs: Path, arm: str, name: str, model: str,
+    *, repetitions: int = ATTEMPTS, attempt_timeout: int = CURATOR_CALIPER_ATTEMPT_TIMEOUT_S,
 ) -> None:
     docker = find_cli_executable("docker")
     if not docker:
@@ -401,8 +404,8 @@ def _docker_run(
         "--mount", f"type=bind,src={inputs},dst={PRIVATE_ROOT}/input,readonly",
         "--mount", f"type=bind,src={outputs},dst={PRIVATE_ROOT}/output",
         IMAGE, "run", f"{PRIVATE_ROOT}/input/{arm}.eval.yaml", "--model", f"codex:{model}",
-        "--no-user-customizations", "--k", str(ATTEMPTS), "--workers", "6",
-        "--timeout", str(CURATOR_CALIPER_ATTEMPT_TIMEOUT_S),
+        "--no-user-customizations", "--k", str(repetitions), "--workers", "6",
+        "--timeout", str(attempt_timeout),
         "--fail-fast", "1", "--output", f"{PRIVATE_ROOT}/output/run.json",
     ]
     if arm == "control":

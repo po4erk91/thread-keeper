@@ -738,7 +738,15 @@ marker, or `accept_candidate` on its id), those proposals are rejected; two
 such passes in a row pause it until `candidate_review_run(force=True)`.
 Rejecting a canary is the right answer and never counts.
 
-With `THREADKEEPER_SKILL_VALUE_CHECK=1` and Caliper configured (see
+To require a measured improvement **before publishing a skill**, configure
+[Caliper with historical tasks](docs/CURATOR_CALIPER.md#require-real-tasks-before-publication)
+and set `THREADKEEPER_SKILL_HISTORY_GATE=1`. This applies to every production
+skill writer, including Curator and approved proposals. A tie, missing
+history or a failed check leaves the current library intact. This option is
+off by default because it sends selected user requests to the configured
+model and uses additional quota.
+
+Separately, with `THREADKEEPER_SKILL_VALUE_CHECK=1` and Caliper configured (see
 [Test skill behaviour during Curator passes](#test-skill-behaviour-during-curator-passes)),
 Curator checks new learning-loop skills first, with and without the skill. A
 skill the model already handles without it is removed. Each check costs one

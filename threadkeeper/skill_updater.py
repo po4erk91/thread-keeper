@@ -40,6 +40,7 @@ from .config import (
 from .db import get_db
 from .helpers import daemon_sleep, single_flight_lock
 from .skill_provenance import verify_publisher
+from .skill_publication import publication_refusal
 
 logger = logging.getLogger(__name__)
 
@@ -360,6 +361,9 @@ def _sync_local_roots() -> dict[str, int]:
             continue
 
         winner = newest[0]
+        if publication_refusal(get_db(), name, winner.path):
+            counts["conflicts"] += 1
+            continue
         if primary and primary.tree_sha256 == winner.tree_sha256:
             if err := _validate_skill_dir(primary.path, name):
                 logger.debug("skill_updater: not mirroring %s: %s", name, err)
@@ -637,6 +641,8 @@ def _apply_remote_update(
         _mirror_skill(name)
         return "no_update", verification
 
+    if publication_refusal(get_db(), name, remote.path):
+        return "error_verification", "skill_history_gate"
     _backup_skill_dir(skill_dir)
     _replace_skill_tree(remote.path, skill_dir)
     _write_source_file(skill_dir, remote, inferred=inferred,
