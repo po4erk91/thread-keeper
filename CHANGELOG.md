@@ -7,6 +7,15 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.31.17 — 2026-12-16
+
+### Fixed
+
+- Shadow Observer skips reviews when there is no new user message.
+  It sends up to eight matching skills with each review, reducing the
+  amount of text sent to the model. Duplicate checks still cover the
+  full skill library.
+
 ## v0.31.16 — 2026-12-16
 
 ### Fixed

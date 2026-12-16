@@ -69,6 +69,67 @@ def test_no_embeddings_means_no_duplicate_verdict(tmp_path, monkeypatch):
     assert skill_catalog.duplicate_pairs(entries * 2, 0.5) is None
 
 
+def test_matching_skills_rank_semantically_without_caching_dialog(tmp_path, monkeypatch):
+    _bootstrap_skills(tmp_path, monkeypatch)
+    from threadkeeper import embeddings, skill_catalog
+
+    entries = [
+        skill_catalog.CatalogEntry("build-ios", "Compile Swift", "local", True, 0),
+        skill_catalog.CatalogEntry("translate", "Translate text", "plugin", True, 0),
+        skill_catalog.CatalogEntry("sql", "Query a database", "local", False, 100),
+    ]
+    request = "Собери приложение для телефона"
+
+    def encode(texts):
+        return np.array([
+            [1.0, 0.0] if text == request or "Compile Swift" in text else [0.0, 1.0]
+            for text in texts
+        ])
+
+    monkeypatch.setattr(embeddings, "_encode", encode)
+    monkeypatch.setattr(skill_catalog, "load_catalog", lambda _: entries)
+    block = skill_catalog.matching_catalog_prompt_block(None, [request])
+    assert "build-ios [PROTECTED]" in block
+    assert "translate [PLUGIN]" not in block
+    assert "sql " not in block
+    assert all(request not in text for text in skill_catalog._vector_cache)
+
+
+def test_matching_skills_offline_is_bounded_and_can_be_empty(tmp_path, monkeypatch):
+    _bootstrap_skills(tmp_path, monkeypatch)
+    from threadkeeper import embeddings, skill_catalog
+
+    entries = [
+        skill_catalog.CatalogEntry(f"skill-{i:02}", "Audit database migrations", "local", False, i)
+        for i in range(20)
+    ]
+    monkeypatch.setattr(embeddings, "_encode", lambda texts: None)
+    monkeypatch.setattr(skill_catalog, "load_catalog", lambda _: entries)
+    match = skill_catalog.matching_catalog_prompt_block
+    assert match(None, ["Write a poem about winter"]) == ""
+    block = match(None, ["Audit database migrations with skill-19"])
+    assert block.count("  - ") == 8
+    assert "skill-19 " in block
+    assert "skill-18 " not in block
+    assert "all 20" not in block
+    assert skill_catalog.catalog_prompt_block(None).count("  - ") == 20
+
+
+def test_matching_skills_use_shared_terms_within_the_same_turn(tmp_path, monkeypatch):
+    _bootstrap_skills(tmp_path, monkeypatch)
+    from threadkeeper import skill_catalog
+
+    entries = [
+        skill_catalog.CatalogEntry("release-check", "Verify PyPI uploads", "local", False, 0),
+        skill_catalog.CatalogEntry("make-pdf", "Export PDF", "local", False, 0),
+    ]
+    monkeypatch.setattr(skill_catalog, "load_catalog", lambda _: entries)
+    monkeypatch.setattr(skill_catalog, "_semantic_scores", lambda *_: [[0.45, 0.45], [0.1, 0.1]])
+    block = skill_catalog.matching_catalog_prompt_block(None, ["PDF", "Проверь пакет на PyPI"])
+    assert "release-check" in block
+    assert "make-pdf" not in block
+
+
 def test_review_routing_requires_readable_source_and_validated_recovery(tmp_path, monkeypatch):
     pkg = _bootstrap_skills(tmp_path, monkeypatch)
     from threadkeeper import skill_audit, skill_catalog

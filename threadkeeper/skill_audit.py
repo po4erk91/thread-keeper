@@ -183,6 +183,13 @@ def _normalized_body(body: str) -> str:
     return " ".join(_TOKEN_RE.findall(body.lower()))
 
 
+def skill_terms(text: str) -> Counter[str]:
+    return Counter(
+        token for token in _TOKEN_RE.findall(text.lower())
+        if token not in _STOPWORDS
+    )
+
+
 def _tokens(record: dict) -> Counter[str]:
     text = f"{record.get('name', '')} {record.get('description', '')} "
     source = record.get("source_path")
@@ -193,10 +200,7 @@ def _tokens(record: dict) -> Counter[str]:
             text += body
         except OSError:
             pass
-    return Counter(
-        token for token in _TOKEN_RE.findall(text.lower())
-        if token not in _STOPWORDS
-    )
+    return skill_terms(text)
 
 
 def _candidate_pairs(records: list[dict], limit: int = 200) -> list[dict]:

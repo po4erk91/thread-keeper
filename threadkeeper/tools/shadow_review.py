@@ -31,6 +31,7 @@ from ..shadow_review import (
     _collect_window,
     _last_shadow_rowid,
     _record_shadow_pass,
+    _window_skip_reason,
     run_shadow_pass,
     shadow_telemetry,
 )
@@ -57,17 +58,19 @@ def shadow_review_run(force: bool = False, dry_run: bool = False) -> str:
     _ensure_session(conn)
     if dry_run:
         floor = _last_shadow_rowid(conn)
-        dump, high_water, n_chars, _oldest_ts = _collect_window(
-            conn, floor, SHADOW_REVIEW_WINDOW_S,
+        user_turns: list[str] = []
+        dump, high_water, n_chars, oldest_ts = _collect_window(
+            conn, floor, SHADOW_REVIEW_WINDOW_S, user_turns=user_turns,
         )
-        if n_chars == 0:
-            return "dry_run: no_window (nothing new since last cursor)"
+        skip = _window_skip_reason(user_turns, n_chars, oldest_ts)
+        if skip.startswith("no_window"):
+            return f"dry_run: {skip} high_water_rowid={high_water} would_spawn=no"
         head = dump[:2000]
         suffix = "…(truncated for display)" if len(dump) > 2000 else ""
         return (
             f"dry_run: n_chars={n_chars} high_water_rowid={high_water} "
             f"min_chars={SHADOW_REVIEW_MIN_CHARS} "
-            f"would_spawn={'yes' if n_chars >= SHADOW_REVIEW_MIN_CHARS else 'no'}\n\n"
+            f"would_spawn={'no' if skip else 'yes'}\n\n"
             f"--- prompt preview ---\n"
             f"{SHADOW_REVIEW_PROMPT[:400]}…\n\n"
             f"--- dialog window head ---\n{head}{suffix}"
