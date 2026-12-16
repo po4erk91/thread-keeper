@@ -519,7 +519,6 @@ def test_install_app_builds_from_task_log_scratch_without_executable_bit(
 
     task_logs = tmp_path / "tasks"
     monkeypatch.setattr(menubar_app, "TASK_LOG_DIR", task_logs)
-    monkeypatch.setattr(menubar_app, "_app_is_current", lambda src, app: False)
     calls = []
 
     def fake_run(args, timeout=60, cwd=None):
@@ -532,6 +531,9 @@ def test_install_app_builds_from_task_log_scratch_without_executable_bit(
             encoding="utf-8",
         )
         (bin_dir / menubar_app.APP_NAME).write_text("binary\n", encoding="utf-8")
+        marker = menubar_app._source_fingerprint_path(app_dir)
+        marker.parent.mkdir()
+        marker.write_text(args[2] + "\n", encoding="utf-8")
         return SimpleNamespace(returncode=0, stdout=f"{app_dir}\n")
 
     monkeypatch.setattr(menubar_app, "_run", fake_run)
@@ -550,6 +552,18 @@ def test_install_app_builds_from_task_log_scratch_without_executable_bit(
         src
     )
     assert not (src / "build").exists()
+
+
+@pytest.mark.skipif(sys.platform != "darwin" or not shutil.which("swiftc"), reason="macOS build")
+def test_installed_app_keeps_its_signature(fresh_mp, tmp_path, monkeypatch):
+    from threadkeeper import menubar_app
+
+    monkeypatch.setattr(menubar_app, "TASK_LOG_DIR", tmp_path / "tasks")
+    installed = tmp_path / "Applications" / menubar_app.APP_BUNDLE
+    src = menubar_app._package_source_dir()
+    assert menubar_app._install_app(src, installed)
+    assert menubar_app._app_is_current(src, installed)
+    subprocess.run(["codesign", "--verify", "--strict", str(installed)], check=True)
 
 
 def test_running_app_is_stale_when_process_started_before_binary(tmp_path, monkeypatch):

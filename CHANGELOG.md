@@ -21,6 +21,8 @@ version bumps follow semver per the policy in
   `xhigh` effort. Saved manual choices stay available when Auto takes over.
   Settings that need attention have a separate, expandable list.
 - You can turn off memory-based stops while keeping warnings enabled.
+- The macOS installer now includes its version marker before signing the
+  app, so the installed copy passes the macOS signature check.
 - Pausing background work stops the active host. Changes to import and
   monitoring schedules now reach the running service.
 
