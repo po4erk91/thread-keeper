@@ -92,6 +92,7 @@ def isolated_cli_homes(tmp_path, monkeypatch):
     # Skill quality gates, the session proposal queue and reviewer canaries
     # have dedicated tests that switch them on. Other tests write free-form
     # fixture skills directly and run fixed reviewer prompts.
+    monkeypatch.setenv("THREADKEEPER_SKILL_HISTORY_GATE", "0")
     monkeypatch.setenv("THREADKEEPER_SKILL_QUALITY_GATES", "0")
     monkeypatch.setenv("THREADKEEPER_SESSION_SKILL_WRITES", "direct")
     monkeypatch.setenv("THREADKEEPER_CANDIDATE_REVIEW_CANARY_EVERY", "0")
@@ -144,6 +145,7 @@ def _force_clean_env(tmp_root: Path) -> dict[str, str]:
     return {
         "THREADKEEPER_DB": str(tmp_root / "db.sqlite"),
         "THREADKEEPER_ISOLATED_DB": "1",
+        "THREADKEEPER_SKILL_HISTORY_GATE": "0",
         "CLAUDE_PROJECTS_DIR": str(tmp_root / "fake_claude_projects"),
         # A suite run from a host-spawned child inherits THREADKEEPER_ROLE=host;
         # tests must start as an ordinary server unless they opt in.

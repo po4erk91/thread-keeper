@@ -1,52 +1,41 @@
-# Caliper for Curator
+# Skill checks with Caliper
 
-Caliper measures whether a skill helps Codex complete a task. Curator's
-independent verifier builds cases from the skill's purpose and runs them without the skill and with
-the current skill. It can also test an exact proposed replacement. It
-keeps these checks separate from `skill_validate`'s format and mirror checks.
+ThreadKeeper checks new skills and updates by default. Each revision has
+to improve answers to at least one real past request and make none worse.
+The check applies on new installs and upgrades. A failed check keeps the
+current version. It never deletes an existing skill.
 
-Without this setup Curator still works: its verifier decides promotions and
-skill repairs by reading the lessons, skills and cited sources, and no
-proposal waits for a benchmark.
+## Use your existing login
 
-## Enable it
+Caliper is included with ThreadKeeper. Run `thread-keeper-setup --dry-run`
+to see which client is signed in. If needed, install a current Codex CLI
+or Claude Code on the machine running ThreadKeeper and run `codex login`
+or `claude auth login` as the same user. You can continue using memory
+while publishing is blocked. No separate Caliper login or Docker image is
+needed. Old Caliper credentials are left untouched.
 
-Build the isolated runtime from this checkout and sign Caliper in to your
-ChatGPT subscription in a separate private directory.
+ThreadKeeper checks the active client first. If it cannot identify one, it
+tries Codex first. It can select the other signed-in client before the run
+if the memory sharing policy allows it. To pin an exact model, set
+`THREADKEEPER_CURATOR_CALIPER_MODEL`. IDs beginning with `claude-` select
+Claude Code. Other IDs select Codex. A pin prevents fallback. A run never
+switches accounts to retry a low score. A different model, client or CLI
+version between steps invalidates the comparison.
 
-```sh
-docker build -f docker/caliper.Dockerfile -t threadkeeper-caliper .
-caliper_dir="$HOME/.threadkeeper/caliper"
-install -d -m 700 "$caliper_dir" "$caliper_dir/auth"
-XDG_CONFIG_HOME="$caliper_dir/auth" CALIPER_TELEMETRY_DISABLED=1 \
-  uvx --from caliper-eval caliper login chatgpt
-chmod 700 "$caliper_dir/auth/caliper"
-```
-
-Set `THREADKEEPER_CURATOR_CALIPER_DIR` to that absolute directory in
-ThreadKeeper's configuration. Set `THREADKEEPER_CURATOR_CALIPER_MODEL`
-to the exact Codex model you want to use from that subscription. The model
-must work with Caliper's signed-in Codex runner. The regular Curator pass
-selects managed skills for verification. Advisory passes continue to produce
-reports only.
-
-The runner mounts the dedicated Caliper session, staged skill and cases, and
-a temporary results directory. Codex runs as an unprivileged user inside
-the container. It has its attempt workspace and a short-lived subscription
-token. The live ThreadKeeper database, installed skills, checkout, and personal
-Codex settings are outside the container. Keep suite prompts, fixtures and
-skill content suitable for the model provider. The cases below use synthetic data.
-The container allows six concurrent attempts within 2 GiB of memory and a
-512-process/thread limit, which includes Codex runtime worker threads.
-Each attempt has 75 seconds; one comparison arm is stopped after 285 seconds.
+The CLI manages its own login. The test runs in a temporary directory.
+ThreadKeeper sends the model text through standard input. It disables
+the host skill list and limits tool access. It does not copy tokens into
+the test, run skill scripts or use a personal Caliper credential store.
+The comparison supplies the skill text explicitly. It measures the effect
+of loading a skill, not how often a client would discover it on its own.
 
 ## Require real tasks before publication
 
-After setting up the model, container and login above, set
-`THREADKEEPER_SKILL_HISTORY_GATE=1` in the host configuration. Starting
-with the next write, every production skill needs evidence of improvement.
-This option is independent of `THREADKEEPER_SKILL_VALUE_CHECK`, which
-allows Curator to retire existing skills during a later review.
+`THREADKEEPER_SKILL_HISTORY_GATE` defaults to `1`. Set it to `0` to opt out
+if this account must not send requests to a provider. The active history
+scope and `THREADKEEPER_MEMORY_EGRESS` policy still apply. The separate
+`THREADKEEPER_SKILL_VALUE_CHECK` option for retiring existing skills stays off
+by default.
 
 The check runs before a production create, change to the main file or
 support files, restore, import or explicit republication. A proposal is
@@ -75,14 +64,23 @@ ThreadKeeper cannot intercept edits made directly by other programs.
    record hashes, scores and votes. Temporary inputs and answers are
    cleaned up after the run. A receipt cannot authorize another write.
 
-Allow several minutes and subscription quota for each revision. Filtering
-cannot guarantee removal of all private content. Enable only where sending
-these requests and skill files to the configured provider is permitted.
+A full run uses 10 model calls for one request or 19 for two. Allow several
+minutes and enough quota. Filtering cannot guarantee removal of all private
+content. The provider receives selected requests and the skill files.
+The runner accepts UTF-8 text bundles up to 100,000 characters as JSON.
+A suspected credential in a skill or support file blocks the check before
+any paid request. Review the files if you see `possible_secret_in_skill`.
+Receipts default to `<database directory>/caliper/publication/`.
 Missing tasks, unavailable Caliper, a busy runner, invalid results or
 changed files during the test block publication. Resolve the cause and
 submit the change again. A refusal does not remove a previous version.
 
 ## Where Curator review scenarios come from
+
+These additional reviews are optional. Set `THREADKEEPER_CURATOR_CALIPER_DIR`
+to a private directory to enable them and store publication receipts there.
+They use the same CLI login. They are separate from the real tasks required
+for publication.
 
 Curator uses the recorded reason the skill was created or added when it can
 find one. A skill created via ThreadKeeper can link to a source note, user
@@ -107,14 +105,14 @@ context or the skill itself. At least three cases must represent mutually
 exclusive values of one decision condition. For the example above, a request can be open, closed or
 draft. The remaining cases can cover missing status and a batch of requests.
 Curator writes synthetic fixtures and exact expected outcomes. ThreadKeeper
-builds deterministic file checks from those values. The original note or
+compares the returned text with the expected answer. The original note or
 message is kept out of the Caliper scenario inputs. A skill stays unscored
 for that behavioural check if the source cannot support distinct cases.
 
 Curator proposes a check for eligible managed skills and runs a bounded
 number per pass, prioritising skills that have waited longest. Each arm runs
 the same cases three times. A repair requires a
-passing replacement on every attempt and evidence that Codex loaded it.
+passing replacement on every attempt and evidence that the runner supplied it.
 Standalone removal requires the baseline to pass every case, the loaded
 current skill to fail every case, and any attempted repair to fail every case.
 The verifier also checks for unique value and a viable repair before removing

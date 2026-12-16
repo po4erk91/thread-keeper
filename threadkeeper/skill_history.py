@@ -85,8 +85,10 @@ def _turn(conn, uid, where, params, excluded):
     return Turn(digest(uid + "\0" + row[1]), digest(sid), text)
 
 
-def candidate_turns(conn: sqlite3.Connection, trigger: str, source: str, sessions: str) -> list[Turn]:
-    if not dialogs_allowed() or not egress.personal_allowed("codex"):
+def candidate_turns(
+    conn: sqlite3.Connection, trigger: str, source: str, sessions: str, cli: str,
+) -> list[Turn]:
+    if not dialogs_allowed() or not egress.personal_allowed(cli):
         return []
     where, params = candidate_where(conn, "dialog", "d")
     turns = {}

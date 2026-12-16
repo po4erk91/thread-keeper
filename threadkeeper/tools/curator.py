@@ -320,7 +320,7 @@ def curator_evaluate_skill(
     Pass JSON scenarios with exclusive_axis and cases. Each case needs name,
     prompt, input, expected and a verbatim context_excerpt. At least three
     cases need distinct exclusive_value strings on the same condition.
-    The runner creates input.txt and condition.json and checks result.txt.
+    The runner supplies the input and condition as JSON and checks the exact answer.
 
     Optionally supply the complete candidate SKILL.md. To try a candidate
     after a baseline run, omit scenarios to reuse the original cases.

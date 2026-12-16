@@ -3,7 +3,6 @@ import json
 import time
 
 import pytest
-import yaml
 
 from tests.test_skills import _bootstrap_skills, _tool
 from tests.test_skill_write_gates import _decide
@@ -19,10 +18,9 @@ def setup_gate(monkeypatch, tmp_path):
     pkg = _bootstrap_skills(tmp_path, monkeypatch)
     from threadkeeper import config, skill_history
     root = tmp_path / "private"
-    login = root / "auth" / "caliper"
-    login.mkdir(parents=True, mode=0o700)
-    login.chmod(0o700)
-    (login / "chatgpt.json").write_text("{}")
+    from threadkeeper import caliper_client
+    client = caliper_client.Client("codex", "codex", "judge-model")
+    monkeypatch.setattr(caliper_client, "select_client", lambda model: client)
     monkeypatch.setattr(config, "SKILL_HISTORY_GATE", True)
     monkeypatch.setattr(config, "CURATOR_CALIPER_DIR", root)
     monkeypatch.setattr(config, "CURATOR_CALIPER_MODEL", "judge-model")
@@ -45,34 +43,37 @@ def create(pkg, **args):
 
 
 def fake_caliper(monkeypatch, failure=""):
-    from threadkeeper import curator_skill_eval
+    from threadkeeper import caliper_runner, history_caliper
     calls = []
 
-    def run(auth, inputs, outputs, arm, name, model, *, repetitions, attempt_timeout):
-        phase = outputs.name
+    def run(client, skill, tasks, *, control, repetitions, attempt_timeout):
+        name, model = skill.name, client.model
+        phase = "without" if control else "with"
+        if tasks[0]["prompt"].startswith(history_caliper.SELECT):
+            phase = "plan"
+        if tasks[0]["prompt"].startswith(history_caliper.GRADE):
+            phase = "grade"
         calls.append(phase)
         if failure == "offline":
             raise OSError("private connection details")
-        tasks = yaml.safe_load((inputs / f"{arm}.eval.yaml").read_text())["tasks"]
         results = []
         for entry in tasks:
             attempts = [_attempt(entry, phase, failure) for _ in range(repetitions)]
             results.append({"task_name": entry["name"], "attempts": attempts})
         meta = dict(
             backend="codex", model=model, cli_version="1", user_customizations=False,
-            k=repetitions, ablated=[name] if arm == "control" else [],
+            k=repetitions, ablated=[name] if control else [],
         )
         if failure == "model" and phase == "with":
             meta["model"] = "other"
-        (outputs / "run.json").write_text(json.dumps({"run": meta, "task_results": results}))
+        return {"run": meta, "task_results": results}
 
-    monkeypatch.setattr(curator_skill_eval, "_docker_run", run)
+    monkeypatch.setattr(caliper_runner, "run_arm", run)
     return calls
 
 
 def _attempt(entry, phase, failure):
-    import shlex
-    data = json.loads(shlex.split(entry["setup"])[2])
+    data = json.loads(entry["prompt"].rsplit("\n\n", 1)[1])
     if phase == "plan":
         assert data["requests"] == {"0": REQUEST}
         index = 77 if failure == "made_up" else 0
@@ -129,14 +130,11 @@ def test_proposal_acceptance_does_not_skip_replay(setup_gate, monkeypatch):
     assert not setup_gate["md"].exists()
 
 
-def test_no_history_or_config_never_runs_model(setup_gate, monkeypatch):
-    from threadkeeper import config
+def test_no_history_never_runs_model(setup_gate, monkeypatch):
     calls = fake_caliper(monkeypatch)
     setup_gate["conn"].execute("UPDATE dialog_messages SET deleted=1")
     setup_gate["conn"].commit()
     assert "no_eligible_history" in create(setup_gate)
-    monkeypatch.setattr(config, "CURATOR_CALIPER_DIR", None)
-    assert "caliper_not_configured" in create(setup_gate)
     assert not calls
 
 
@@ -163,10 +161,10 @@ def test_user_only_and_sanitized(setup_gate, monkeypatch):
     assert "somebody@" not in h.clean_request(REQUEST + " somebody@example.org")
     conn = setup_gate["conn"]
     conn.execute("UPDATE dialog_messages SET role='assistant'")
-    assert not h.candidate_turns(conn, DESCRIPTION, "dialog:task", "")
+    assert not h.candidate_turns(conn, DESCRIPTION, "dialog:task", "", "codex")
     conn.execute("UPDATE dialog_messages SET role='user'")
     monkeypatch.setattr(h, "is_harvest_excluded_session", lambda *_: True)
-    assert not h.candidate_turns(conn, DESCRIPTION, "dialog:task", "")
+    assert not h.candidate_turns(conn, DESCRIPTION, "dialog:task", "", "codex")
     conn.rollback()
 
 
@@ -204,7 +202,7 @@ def test_stale_tree_is_rejected(setup_gate, monkeypatch):
 
 def test_import_refusal_precedes_database_commit(setup_gate, tmp_path, monkeypatch):
     from tests.test_semantic_bundle import _copy_empty_store
-    from threadkeeper import config
+    from threadkeeper import caliper_client
     from threadkeeper.semantic_bundle import (
         SemanticBundleError, export_semantic_bundle, import_semantic_bundle,
     )
@@ -218,7 +216,41 @@ def test_import_refusal_precedes_database_commit(setup_gate, tmp_path, monkeypat
     source.execute("DELETE FROM skill_usage")
     source.commit()
     dest = _copy_empty_store(source, tmp_path / "other.sqlite")
-    monkeypatch.setattr(config, "CURATOR_CALIPER_DIR", None)
-    with pytest.raises(SemanticBundleError, match="caliper_not_configured"):
+    def offline(model):
+        raise caliper_client.ClientUnavailable(caliper_client.LOGIN_HINT)
+
+    monkeypatch.setattr(caliper_client, "select_client", offline)
+    with pytest.raises(SemanticBundleError, match="cli_login_required"):
         import_semantic_bundle(bundle, destination=dest, dry_run=False)
     assert not dest.execute("SELECT 1 FROM skill_usage").fetchone()
+
+
+def test_possible_secret_in_support_file_stops_before_first_request(setup_gate, monkeypatch):
+    from threadkeeper.skill_publication import publication_refusal
+
+    calls = fake_caliper(monkeypatch)
+    md = setup_gate["md"]
+    md.parent.mkdir(parents=True, exist_ok=True)
+    md.write_text(f"---\nname: {NAME}\ndescription: {DESCRIPTION}\n---\nCheck navigation.")
+    private = "private-example-only"
+    refusal = publication_refusal(
+        setup_gate["conn"], NAME, md.parent,
+        change=("guide.md", "Authorization: Bearer " + private),
+    )
+    assert "possible_secret_in_skill" in refusal
+    assert private not in refusal and not calls
+    assert not list(setup_gate["root"].glob("assessment-*"))
+
+
+def test_default_proof_path_uses_database_directory(setup_gate, monkeypatch, tmp_path):
+    from threadkeeper import config
+
+    monkeypatch.setattr(config, "CURATOR_CALIPER_DIR", None)
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "store" / "db.sqlite")
+    fake_caliper(monkeypatch)
+    assert create(setup_gate).startswith("ok")
+    root = config.DB_PATH.parent / "caliper"
+    assert not (root / "auth").exists()
+    receipt, = (root / "publication").glob("*.json")
+    assert receipt.stat().st_mode & 0o077 == 0
+    assert json.loads(receipt.read_text())["runtime"][-1] == "codex"

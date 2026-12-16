@@ -9,7 +9,7 @@ import tempfile
 import time
 import uuid
 
-from . import config, curator_skill_eval as ce
+from . import caliper_client, config, curator_skill_eval as ce
 from .helpers import single_flight_lock
 from .history_caliper import Replay
 from .skill_audit import _frontmatter, _tree_hash
@@ -58,20 +58,21 @@ def improved(results):
     )
 
 
-def _compare(conn, name, folder, change, source, sessions, root, model):
-    auth = root / "auth" / "caliper"
-    if (auth.is_symlink() or not auth.is_dir() or auth.stat().st_mode & 0o077
-            or not (auth / "chatgpt.json").is_file()):
-        return "ERR skill_history_gate private_caliper_login_required"
+def _compare(conn, name, folder, change, source, sessions, root):
+    from .caliper_runner import skill_text
+
+    client = caliper_client.select_client(config.CURATOR_CALIPER_MODEL)
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
     original = _revision(folder)
     with tempfile.TemporaryDirectory(dir=root, prefix="assessment-") as work:
         base = Path(work)
         staged, trigger = _stage(base, name, folder, change)
         revision = _revision(staged)
-        turns = candidate_turns(conn, trigger, source, sessions)
+        skill_text(staged)
+        turns = candidate_turns(conn, trigger, source, sessions, client.cli)
         if not turns:
             return "ERR skill_history_gate no_eligible_history"
-        replay = Replay(base, auth, model, name)
+        replay = Replay(base, client, name)
         cases = replay.plan(turns, trigger)
         if not cases:
             return "ERR skill_history_gate no_relevant_task"
@@ -102,14 +103,14 @@ def publication_refusal(
     """Evaluate the exact resulting tree. No verdict is reusable by a later write."""
     if not config.SKILL_HISTORY_GATE or classification == "fixture":
         return ""
-    root, model = config.CURATOR_CALIPER_DIR, config.CURATOR_CALIPER_MODEL
-    if not root or not model:
-        return "ERR skill_history_gate caliper_not_configured"
+    root = config.CURATOR_CALIPER_DIR or config.DB_PATH.parent / "caliper"
     try:
         with single_flight_lock("curator-caliper") as acquired:
             if not acquired:
                 return "ERR skill_history_gate evaluation_running"
-            return _compare(conn, name, folder, change, source, sessions, root, model)
+            return _compare(conn, name, folder, change, source, sessions, root)
+    except caliper_client.ClientUnavailable as exc:
+        return f"ERR skill_history_gate {exc}"
     except Exception as exc:
         # Never put dialog excerpts, provider errors or model output in a tool result.
         return f"ERR skill_history_gate evaluation_failed type={type(exc).__name__}"

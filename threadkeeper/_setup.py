@@ -296,6 +296,8 @@ def main(argv: list[str] | None = None) -> int:
     for line in install_hooks(args.dry_run):
         print(f"  [hooks] {line}")
     print()
+    from .caliper_client import setup_status
+    print(f"  [Caliper] {setup_status()}")
     print("Done. Restart connected CLIs for instructions + MCP changes to take effect.")
     return 0
 

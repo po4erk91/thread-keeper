@@ -7,6 +7,18 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.33.0 — 2026-12-16
+
+### Changed
+
+- ThreadKeeper now checks new and updated skills on real past requests by
+  default. It publishes only when the skill improves the answers. Caliper
+  uses the existing Codex or Claude Code login. Setup shows which account
+  type is available or how to sign in. The check sends selected requests
+  and skill text to that model and uses the account's quota.
+- Curator's optional review of installed skills uses the same clients.
+  The separate Caliper login and Docker image are no longer needed.
+
 ## v0.32.0 — 2026-12-16
 
 ### Added

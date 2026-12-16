@@ -514,7 +514,7 @@ class Settings(BaseSettings):
     # Curator verifier pass and retire those the model already handles.
     skill_value_check: bool = False
     # Pre-publication replay is separate from Curator's retrospective retirement policy.
-    skill_history_gate: bool = False
+    skill_history_gate: bool = True
     # Every Nth candidate-review pass carries known-bad canary candidates.
     candidate_review_canary_every: int = Field(default=5, ge=0)
 
