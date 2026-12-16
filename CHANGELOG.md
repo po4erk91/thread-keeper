@@ -7,6 +7,13 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.31.15 — 2026-12-16
+
+### Fixed
+
+- Keep repository audits available when public research lacks credentials or
+  isolated launch support, and retry research after the next review interval.
+
 ## v0.31.14 — 2026-12-16
 
 ### Fixed

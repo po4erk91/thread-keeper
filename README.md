@@ -1611,7 +1611,11 @@ shell/`bypassPermissions` to the same child:
   worker receives only the listed native tools and a strict, narrowed
   thread-keeper MCP server; Curator research receives web tools and its
   handoff only. Both research roles lack repository reads. Configure them to
-  use a compatible Claude installation.
+  use a compatible Claude installation. If public research is unavailable for
+  these reasons, the next guarded repository audit runs without a research
+  digest. The reviewer retries research after the next review interval; status
+  reports the reason while audits remain available. Temporary capacity refusals
+  keep the research slot and retry on the short retry cadence.
 - **audit phase** — the privileged child (`bypassPermissions` + `Bash`/`Edit`/
   `Write`) that audits the repo, opens the `docs/ROADMAP.md` PR, and creates or
   updates GitHub issues. It holds **no web tools**; it consumes the research
