@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 import sqlite3
 
-from .agent_metadata import AGENT_ROLE_NAMES
+from .agent_outcomes import usage_by_role
 from .db import legacy_connection_stats
 
 DAY = 86400
@@ -56,29 +56,6 @@ def _counts(conn, query, *params):
     return {col[0]: int(value or 0) for col, value in zip(cursor.description, cursor.fetchone())}
 
 
-def _usage(conn, since):
-    rows = conn.execute(
-        "SELECT role, COUNT(*), COUNT(tokens_total), SUM(tokens_total), "
-        "SUM(return_code=0), SUM(return_code<>0) FROM tasks "
-        "WHERE COALESCE(ended_at,started_at)>=? GROUP BY role", (since,),
-    )
-    roles = {}
-    for role, runs, known, tokens, completed, errors in rows:
-        key = role if role in AGENT_ROLE_NAMES else "other"
-        totals = roles.setdefault(key, dict(runs=0, missing=0, tokens=0, completed=0, errors=0))
-        totals["runs"] += runs
-        totals["missing"] += runs - known
-        totals["tokens"] += tokens or 0
-        totals["completed"] += completed or 0
-        totals["errors"] += errors or 0
-    roles["caliper"] = _counts(conn, """
-        SELECT COUNT(*) AS runs, COUNT(*)-COUNT(tokens_total) AS missing,
-               SUM(tokens_total) AS tokens, SUM(succeeded) AS completed,
-               SUM(succeeded=0) AS errors
-        FROM caliper_usage WHERE recorded_at>=?""", since)
-    return roles
-
-
 def _tokens(conn, since, now):
     passes = _counts(conn, """
         SELECT COUNT(*) AS passes, MAX(expected_batches) AS largest_pass_batches,
@@ -92,7 +69,7 @@ def _tokens(conn, since, now):
                SUM(kind IN ('skill_materialized','skill_create')) AS skill_writes,
                SUM(kind='lesson_append') AS lesson_writes
         FROM events WHERE created_at>=?""", since)
-    return {"24h": _usage(conn, now - DAY), "7d": _usage(conn, since),
+    return {"24h": usage_by_role(conn, now - DAY, now), "7d": usage_by_role(conn, since, now),
             "curator_7d": passes, "outcomes_7d": outcomes}
 
 

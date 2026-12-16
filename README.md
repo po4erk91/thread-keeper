@@ -537,8 +537,11 @@ current spend before it starts. A call in progress can cross a limit.
 `spawn_budget_status()` shows recorded Caliper tokens, calls with missing
 counts and the combined total. The local ledger keeps only the time, client,
 success flag and reported usage. Missing prices and counts are unknown.
-Claude totals include reported cache reads and writes. Codex uses the CLI
-token total. These figures do not predict how long a subscription will last.
+Claude calls made by Caliper include reported cache reads and writes.
+For background workers, Codex uses the CLI token total. Claude uses the
+final result's new input, cache writes and output. Repeated cache reads
+appear separately. Older Claude worker counts without a final usage record
+are marked unverified. These figures do not predict subscription limits.
 
 Claude children keep their positional prompt argv under a conservative
 96 KiB byte ceiling; larger prompts are written to
@@ -1628,6 +1631,19 @@ local totals for the last seven days, with an additional 24-hour breakdown
 of model use. A count is a reason to investigate. Confirm the cause and
 user impact before filing an issue. Missing evidence is recorded as unknown.
 An audit that exits without reporting all five checks is marked incomplete.
+
+Open `audit_checks.tokens` for the last `24h` and `7d`. Each active role
+shows recorded spend, missing counts, retries where present and results.
+`linked` follows a task or its child through to a recorded outcome.
+`window` counts activity during the period, such as issues that reached a
+merged pull request. These counts can include work that started earlier.
+The reviewer checks the largest consumers and its own work first.
+
+For example, Shadow shows proposals, accepted changes and whether an
+updated lesson was used later. The cost per accepted proposal includes
+runs that proposed nothing. A rejection can prevent a bad change. A review
+can confirm an existing issue. Check the underlying work before treating
+a low acceptance rate as waste. No extra model call is needed for the counts.
 
 Before filing new issues, the privileged audit phase routes candidates through
 `evolve_issue_create(...)`, which checks a paginated oldest-first GitHub REST

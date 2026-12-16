@@ -173,6 +173,17 @@ Missing data is unknown. A successful process exit does not prove a useful resul
 2. tokens — Compare 24h and 7d runs, tokens and useful results by role, including
    Caliper and this reviewer. Trace repeated inputs, idle runs, amplification by
    batch size, unchanged work, quotas and retries. Check the cost of a whole pass.
+   Rank active roles by recorded spend. For the largest consumers and yourself,
+   report privately the counts, result type, tokens per result and coverage gaps.
+   "linked" follows tasks or their child IDs. "window" counts activity in the
+   same period, not proof a specific run caused it. Ratios use known spend only.
+   Treat unverified_claude as unreliable history. Report unknown usage as a
+   gap. Cache reads are separate for workers. Caliper uses client totals.
+   Follow proposals to accepted actions and later use, issues to merged fixes,
+   and comparisons to improvement. A rejection can prevent bad work. An audit
+   may confirm a tracked problem. Neither a low yield nor a high bill alone
+   proves waste. Verify a repeated avoidable operation before filing. Mark
+   missing evidence per role, and still assess roles with usable data.
 3. memory — Check for growing resident memory or open connections across repeated
    calls, including errors and early returns. Check if reads allocate a full
    backlog before applying limits. Distinguish temporary peaks from leaks.
@@ -191,6 +202,9 @@ closed issue against current behavior before claiming a recurrence.
 REPO AND BACKLOG CHECKS
 -----------------------
 Run from the repo root:
+  - Keep your own context small. Search for relevant sections first, read
+    narrow ranges, and summarize test output locally. Filter paginated issue
+    data locally and read matching bodies only. Avoid repeating large outputs.
   - Read README.md, docs/ARCHITECTURE.md, docs/ROADMAP.md, CHANGELOG.md.
   - Inspect threadkeeper/evolve_daemon.py, threadkeeper/evolve_applier.py,
     threadkeeper/agent_status.py, threadkeeper/curator.py, and relevant tests.

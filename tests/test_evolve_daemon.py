@@ -917,6 +917,14 @@ def test_run_evolve_pass_audit_phase_no_web_consumes_fenced_research(
     _add_evolve(conn, "suggestion alpha", rationale="friction A")
     _add_evolve(conn, "suggestion beta")
     _seed_research(pkg, conn, text="- idea: adopt thing Z\n  sources: https://z\n")
+    now = int(time.time())
+    conn.execute(
+        "INSERT INTO tasks(id,pid,cwd,prompt,role,started_at,ended_at,tokens_total,return_code) "
+        "VALUES('example',0,'','PRIVATE-TASK','evolve_reviewer',?,?,180,0)", (now, now),
+    )
+    conn.execute("INSERT INTO events(session_id,kind,target,created_at) "
+                 "VALUES('','evolve_issue_filed','9',?)", (now,))
+    conn.commit()
     calls = {}
     import threadkeeper.tools.spawn as spawn_mod
     monkeypatch.setattr(spawn_mod, "_spawn_impl",
@@ -928,6 +936,9 @@ def test_run_evolve_pass_audit_phase_no_web_consumes_fenced_research(
     counters = json.loads(calls["prompt"].split("numeric evidence only)\n")[1].splitlines()[0])
     assert set(counters) == {"system", "tokens", "memory", "security", "coordination"}
     assert "caliper" in counters["tokens"]["24h"]
+    assert counters["tokens"]["24h"]["evolve_reviewer"]["known_tokens_per_filed"] == 180
+    assert "PRIVATE-TASK" not in calls["prompt"]
+    assert "largest consumers and yourself" in calls["prompt"]
     assert calls["write_origin"] == "evolve"
     assert calls["role"] == "evolve_reviewer"
     assert calls["permission_mode"] == "bypassPermissions"
