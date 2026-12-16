@@ -1631,7 +1631,13 @@ a missing or oversized overview refuse dispatch before reservation. The web-free
 audit reads local source and checks whether research is already tracked. The
 handoff tools must be available under both the parent and configured child profiles. Unsupported
 adapters and older Claude versions are refused before task reservation;
-implementation and audit workers retain their existing policy.
+implementation and audit workers retain their existing policy. A persistent
+Evolve research isolation or credential refusal records its reason and selects
+an empty-digest audit on the next short retry. The audit still passes single-flight,
+backlog, current-base and required-tool gates. After a successful audit the next
+review interval rechecks research, so restored credentials resume alternation.
+Transient admission failures retain the research phase and use the short retry.
+The fallback never consumes an older digest or records a successful researcher.
 
 ### Git worktree isolation (#164)
 

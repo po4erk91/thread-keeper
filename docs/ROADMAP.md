@@ -105,7 +105,7 @@ threshold; this is a reproduced scale boundary, not an observed public
 duplicate. The probe verified checkout-source identity, used temporary data
 with background daemons disabled, and launched no worker or external request.
 
-**Keep repository audits available without public-research credentials
+**Completed in v0.31.15: keep repository audits available without public-research credentials
 ([#566](https://github.com/po4erk91/thread-keeper/issues/566)).**
 
 People using subscription authentication can lose automatic repository reviews
@@ -115,6 +115,9 @@ audit. Give persistent research-unavailable outcomes a bounded route to an audit
 with no external digest, while preserving transient retries, backlog limits,
 current-base preparation, and the research privacy boundary. Recheck research
 eligibility on a bounded schedule so a compatible setup can restore the cycle.
+The completed fallback records the refusal, runs the guarded audit without a
+digest, and retries research at the next review interval. Temporary capacity
+refusals continue to retry research without consuming the review slot.
 
 A disposable probe ran the real reviewer and research preflight three times
 without an API key. It recorded three failed handoffs, no task reservations,

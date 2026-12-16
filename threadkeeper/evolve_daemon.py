@@ -1443,6 +1443,26 @@ def _last_spawn_phase(conn: sqlite3.Connection) -> str:
     return ""
 
 
+def _pending_research_unavailable(conn: sqlite3.Connection) -> str:
+    """Return the refusal awaiting an audit, without inventing a research spawn."""
+    row = conn.execute(
+        "SELECT summary FROM events WHERE kind='evolve_review_pass' "
+        "AND (summary LIKE 'research_unavailable %' "
+        "OR summary LIKE 'spawned research %' OR summary LIKE 'spawned audit %') "
+        "ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    summary = (row["summary"] or "") if row else ""
+    return summary if summary.startswith("research_unavailable ") else ""
+
+
+def _research_refusal_is_persistent(reason: str) -> bool:
+    return reason.startswith((
+        "research_restriction_unsupported ",
+        "research_restriction_missing_handoff_tool",
+        "research_restriction_requires_slim_read_only",
+    ))
+
+
 def _fence_research(text: str) -> str:
     """Sanitize the digest for embedding in the audit prompt's data fence: cap
     length and neutralize any literal fence delimiter the (untrusted) text might
@@ -1503,6 +1523,8 @@ def _spawn_research(repo_root: Path, now_t: int) -> str:
         spawn_result = parse_spawn_result(result)
         if not spawn_result.ok:
             _fail_research_handoff(conn, pass_id, spawn_result.reason)
+            if _research_refusal_is_persistent(spawn_result.reason):
+                return f"research_unavailable reason={spawn_result.reason[:160]}"
             return (
                 f"research_handoff_failed pass={pass_id} "
                 f"{spawn_result.text[:120]}"
@@ -1653,7 +1675,8 @@ def run_evolve_pass(force: bool = False) -> str:
             # Alternate: audit follows a research pass; otherwise (re)research.
             # The audit runs even when the digest is empty — auditing the repo is
             # the valuable half and must not depend on web research succeeding.
-            do_audit = _last_spawn_phase(conn) == "research"
+            unavailable = _pending_research_unavailable(conn)
+            do_audit = bool(unavailable) or _last_spawn_phase(conn) == "research"
             if do_audit and EVOLVE_REVIEW_BACKLOG_MAX > 0:
                 open_backlog, backlog_err = _open_roadmap_backlog_count(
                     conn, repo_root
@@ -1677,13 +1700,18 @@ def run_evolve_pass(force: bool = False) -> str:
                     if guard:
                         _record_transient_evolve_pass(conn, guard)
                         return guard
-                    research_path, research_text = _latest_research(now_t)
+                    if unavailable:
+                        research_path, research_text = None, ""
+                    else:
+                        research_path, research_text = _latest_research(now_t)
                     out = _spawn_audit(
                         repo_root,
                         pending,
                         research_text,
                         research_path.name if research_path else "",
                     )
+                    if out.startswith("spawned audit") and unavailable:
+                        out += f" {unavailable}"
                     if out.startswith("spawned audit") and research_path is not None:
                         record_research_consumed(
                             conn,
@@ -1693,6 +1721,8 @@ def run_evolve_pass(force: bool = False) -> str:
                         )
                 else:
                     out = _spawn_research(repo_root, now_t)
+                    if out == "research_safe_context_unavailable":
+                        out = f"research_unavailable reason={out}"
             except Exception as e:  # noqa: BLE001 — never crash the daemon
                 out = f"spawn_error: {e}"
                 return _finish_evolve_spawn(conn, now_t, out)

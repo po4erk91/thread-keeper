@@ -1614,3 +1614,119 @@ def test_issue_create_releases_lock_after_failure(tmp_path, monkeypatch, failure
     assert pkg['ed'].create_reviewer_issue(**kwargs).startswith('ERR ')
     assert pkg['ed'].create_reviewer_issue(**kwargs).startswith('created #123')
     assert len(calls) == (1 if failure == 'history' else 2)
+
+
+def _configure_real_research_preflight(pkg, tmp_path, monkeypatch, cli="claude"):
+    import threadkeeper.tools.spawn as spawn
+    import threadkeeper.spawn_config as config
+    import threadkeeper.spawn_budget as budget
+
+    repo = tmp_path / "real-preflight-repo"
+    repo.mkdir()
+    monkeypatch.setattr(pkg["ed"], "_ensure_repo_ready", lambda: (repo, ""))
+    monkeypatch.setattr(pkg["ed"], "_running_evolve_children", lambda conn: [])
+    monkeypatch.setattr(pkg["identity"], "_active_cli", cli)
+    monkeypatch.setattr(spawn, "_claude_bin", lambda: "/fake/claude")
+    monkeypatch.setattr(spawn, "_claude_supports_restricted", lambda _: True)
+    monkeypatch.setattr(spawn, "_claude_supports_bare", lambda _: True)
+    monkeypatch.setattr(config, "resolve_agent", lambda role, active_cli=None: cli)
+    monkeypatch.setattr(config, "resolve_model", lambda cli, role="": "")
+    monkeypatch.setattr(config, "resolve_effort", lambda cli, role="": "")
+    monkeypatch.setattr(budget, "check_budget", lambda conn, amount: (True, ""))
+    monkeypatch.setattr(spawn.subprocess, "Popen", lambda *a, **k: pytest.fail("worker launched"))
+    return spawn
+
+
+def _make_review_due(conn):
+    conn.execute("UPDATE events SET target='1' WHERE kind='evolve_review_pass'")
+    conn.commit()
+
+
+@pytest.mark.parametrize("missing", ["key", "adapter", "bare"])
+def test_research_unavailable_falls_back_and_recovers(tmp_path, monkeypatch, missing):
+    pkg = _bootstrap(tmp_path, monkeypatch, interval="604800")
+    spawn = _configure_real_research_preflight(
+        pkg, tmp_path, monkeypatch, cli="codex" if missing == "adapter" else "claude"
+    )
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "synthetic-test-key")
+    if missing == "key":
+        monkeypatch.delenv("ANTHROPIC_API_KEY")
+    if missing == "bare":
+        monkeypatch.setattr(spawn, "_claude_supports_bare", lambda _: False)
+    conn = pkg["db"].get_db()
+    # A previous accepted digest must not leak into a fallback audit.
+    _seed_research(pkg, conn, text="- idea: old accepted digest\n  sources: https://example.com\n")
+    conn.execute("UPDATE evolve_research_handoffs SET completed_at=completed_at-1")
+    conn.commit()
+    pkg["ed"]._record_evolve_pass(conn, 1, "spawned audit pending=0 ok")
+    prompts = []
+    monkeypatch.setattr(spawn, "_spawn_evolve_reviewer", lambda **kw: prompts.append(kw) or "ok task=tk_audit pid=1")
+
+    refusal = pkg["ed"].run_evolve_pass()
+    assert refusal.startswith("research_unavailable reason=research_restriction_unsupported")
+    assert pkg["ed"]._last_evolve_ts(conn) == 1
+    monkeypatch.setattr(pkg["ed"], "_open_roadmap_backlog_count", lambda conn, repo: (25, ""))
+    assert pkg["ed"].run_evolve_pass().startswith("backlog_saturated")
+    assert not prompts
+    monkeypatch.setattr(pkg["ed"], "_open_roadmap_backlog_count", lambda conn, repo: (0, ""))
+    monkeypatch.setattr(pkg["ed"], "_git_worktree_precondition", lambda *args: "repo_dirty")
+    assert pkg["ed"].run_evolve_pass() == "repo_dirty"
+    assert not prompts
+    monkeypatch.setattr(pkg["ed"], "_git_worktree_precondition", lambda *args: "")
+    assert pkg["ed"].run_evolve_pass().startswith("spawned audit")
+    assert len(prompts) == 1
+    assert "no research digest available this cycle" in prompts[0]["prompt"]
+    assert "old accepted digest" not in prompts[0]["prompt"]
+    assert "WebSearch" not in prompts[0]["extra_allowed_tools"]
+    assert pkg["ed"].run_evolve_pass() == "not_due"
+    assert conn.execute("SELECT COUNT(*) FROM evolve_research_handoffs WHERE status='failed'").fetchone()[0] == 1
+    from threadkeeper.agent_status import _human_summary
+    assert "public research unavailable" in _human_summary(pkg["ed"]._last_evolve_pass_summary(conn), "").lower()
+
+    _make_review_due(conn)
+    assert pkg["ed"].run_evolve_pass().startswith("research_unavailable")
+    assert pkg["ed"].run_evolve_pass().startswith("spawned audit")
+    assert len(prompts) == 2
+    _make_review_due(conn)
+    import threadkeeper.spawn_config as config
+    monkeypatch.setattr(config, "resolve_agent", lambda role, active_cli=None: "claude")
+    monkeypatch.setattr(spawn, "_claude_supports_bare", lambda _: True)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "synthetic-test-key")
+    class FakePopen:
+        pid = 12345
+        def __init__(self, *args, **kwargs):
+            pass
+    monkeypatch.setattr(spawn.subprocess, "Popen", FakePopen)
+    assert pkg["ed"].run_evolve_pass().startswith("spawned research")
+    handoff = conn.execute(
+        "SELECT pass_id, owner_cid FROM evolve_research_handoffs WHERE status='pending'"
+    ).fetchone()
+    monkeypatch.setenv("THREADKEEPER_SPAWNED_CHILD", "1")
+    monkeypatch.setenv("THREADKEEPER_WRITE_ORIGIN", "evolve")
+    monkeypatch.setattr(pkg["identity"], "_detect_self_cid", lambda: handoff["owner_cid"])
+    digest = "- idea: verified research\n  sources: https://example.com"
+    assert pkg["ed"].submit_research_handoff(handoff["pass_id"], digest).startswith("ok pass_id=")
+    _make_review_due(conn)
+    assert pkg["ed"].run_evolve_pass().startswith("spawned audit")
+    assert digest in prompts[-1]["prompt"]
+
+
+def test_real_preflight_transient_capacity_retries_research(tmp_path, monkeypatch):
+    pkg = _bootstrap(tmp_path, monkeypatch, interval="604800")
+    spawn = _configure_real_research_preflight(pkg, tmp_path, monkeypatch)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "synthetic-test-key")
+    import threadkeeper.spawn_budget as budget
+    responses = iter([(False, "budget_full"), (True, "")])
+    monkeypatch.setattr(budget, "check_budget", lambda conn, amount: next(responses))
+    audits = []
+    monkeypatch.setattr(spawn, "_spawn_evolve_reviewer", lambda **kw: audits.append(kw) or "ok task=tk_audit pid=1")
+    class FakePopen:
+        pid = 12345
+        def __init__(self, *args, **kwargs):
+            pass
+    monkeypatch.setattr(spawn.subprocess, "Popen", FakePopen)
+    conn = pkg["db"].get_db()
+    assert pkg["ed"].run_evolve_pass().startswith("research_handoff_failed")
+    assert pkg["ed"]._last_evolve_ts(conn) == 0
+    assert pkg["ed"].run_evolve_pass().startswith("spawned research")
+    assert not audits

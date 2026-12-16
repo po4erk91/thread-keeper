@@ -761,6 +761,10 @@ def _human_summary(summary: str, fallback: str) -> str:
     s = (summary or "").strip()
     if not s:
         return fallback
+    if "research_unavailable reason=" in s:
+        if s.startswith("spawned audit"):
+            return "Repository audit started; public research unavailable"
+        return "Public research unavailable; repository audit remains available"
     if s.startswith("spawn_error"):
         if budget := budget_refusal_kind(s):
             return _BUDGET_BLOCK_LABELS[budget]
