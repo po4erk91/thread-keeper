@@ -7,6 +7,18 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.34.0 — 2026-12-16
+
+### Changed
+
+- Every Evolve audit now checks system failures, token use, memory growth,
+  security and work passed between agents. Missing reports appear as failures.
+- Approved issues are handled by category, impact and age. Existing approval,
+  trust and retry rules still apply.
+- Skill checks now count toward the same daily limits as background workers.
+  Budget status includes Caliper usage and shows missing counts separately.
+  Automatic GitHub activity still requires setup.
+
 ## v0.33.0 — 2026-12-16
 
 ### Changed

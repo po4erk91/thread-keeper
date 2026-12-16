@@ -923,6 +923,11 @@ def test_run_evolve_pass_audit_phase_no_web_consumes_fenced_research(
                         lambda **kw: calls.update(kw) or "ok task=tk_ev pid=1")
     out = pkg["ed"].run_evolve_pass(force=True)
     assert out.startswith("spawned audit pending=2")
+    assert "PRIVATE LOCAL COUNTERS" in calls["prompt"]
+    assert "EVOLVE_CHECKS <checks>" in calls["prompt"]
+    counters = json.loads(calls["prompt"].split("numeric evidence only)\n")[1].splitlines()[0])
+    assert set(counters) == {"system", "tokens", "memory", "security", "coordination"}
+    assert "caliper" in counters["tokens"]["24h"]
     assert calls["write_origin"] == "evolve"
     assert calls["role"] == "evolve_reviewer"
     assert calls["permission_mode"] == "bypassPermissions"

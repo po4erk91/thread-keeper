@@ -1073,8 +1073,14 @@ moving the high-water forward; `force=True` bypasses this due gate.
   therefore make no capped delete calls.
 - **evolve_reviewer** (`evolve_daemon.start_evolve_daemon`) — once per
   `EVOLVE_REVIEW_INTERVAL_S` (default 0 = off) it reviews thread-keeper itself
-  for security/privacy risks, memory leaks, runaway daemons, cost waste,
-  reliability gaps, optimizations, and current agent/MCP/memory tooling ideas. It
+  for system failures, token waste, retained resources, security risks and
+  broken handoffs, in that order. The parent runs all five local checks in
+  `evolve_checks.audit_snapshot` and sends only counts under fixed keys. A
+  failed query reports unavailable evidence. The issue tool requires a
+  verdict for each check from the reviewer. It appends priority metadata
+  after deduplication so changes in priority do not create new issues.
+  The exit recorder checks the final report independently of the process
+  exit code. Missing or invalid reports emit `evolve_audit_incomplete`. It
   may update `docs/ROADMAP.md` through a PR and create/update GitHub issues with
   acceptance criteria and research sources. It does not implement roadmap issues.
   To avoid completing the lethal trifecta (private data + untrusted web content +
@@ -1185,7 +1191,7 @@ moving the high-water forward; `force=True` bypasses this due gate.
   list --json` cannot return `author_association`; pull requests in the
   response are filtered out). The fetch is explicit `--include --paginate`,
   `sort=created&direction=asc`, so the subsequent local priority
-  (approved `roadmap`-labeled issues in FIFO order by issue number) applies across
+  (approved `roadmap` issues by category, impact and then issue number) applies across
   the open backlog rather than only the newest page. A generous local candidate
   window is retained as a runaway guard; if exceeded, a warning logs the number
   of open issues outside the window. Each pass reuses that one candidate
@@ -1801,11 +1807,16 @@ if no parent is found — the request goes broadcast to any peer with embeddings
 
 `spawn_budget.py` enforces a cap on the **combined RSS of all running spawned
 children** (the parent itself is not counted). Default 3 GB. It also checks
-optional 24h spawned-child token and dollar ceilings when
+optional 24h child and Caliper token and dollar ceilings when
 `THREADKEEPER_SPAWN_TOKEN_BUDGET` or
 `THREADKEEPER_SPAWN_COST_BUDGET_USD` is configured; both default to `0`
 (disabled), so unset budgets preserve prior behavior.
 
+- Caliper checks the same daily totals before each model call. The native
+  client records one local `caliper_usage` row per attempt, including failures.
+  Sign-in and version probes are excluded. The ledger contains no prompts,
+  answers, account details or file paths. Unknown usage stays null. Caliper
+  does not add a synthetic background task. Status includes these calls once.
 - `spawn()` admission control: inside one short `run_write` transaction,
   `check_budget()` sums `rss_kb` of all running tasks (NULL = conservative
   full-estimate placeholder) and the recorded 24h

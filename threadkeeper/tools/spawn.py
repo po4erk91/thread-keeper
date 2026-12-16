@@ -2186,6 +2186,7 @@ def spawn_budget_status() -> SpawnBudgetStatus:
         SPAWN_COST_BUDGET_USD,
     )
     from ..spawn_budget import _daily_spawn_usage
+    from ..evolve_checks import audit_snapshot
     now_t = int(time.time())
     conn = get_db()
     try:
@@ -2196,6 +2197,8 @@ def spawn_budget_status() -> SpawnBudgetStatus:
             "ORDER BY started_at DESC LIMIT 20"
         ).fetchall()
         tokens_24h, cost_24h = _daily_spawn_usage(conn, now_t)
+        checks = audit_snapshot(conn, now_t)
+        caliper = checks["tokens"].get("24h", {}).get("caliper", {})
     finally:
         conn.close()
     used_kb = sum(
@@ -2214,6 +2217,8 @@ def spawn_budget_status() -> SpawnBudgetStatus:
     spend_suffix = (
         f" tokens_24h={tokens_24h}"
         + (f"/{SPAWN_TOKEN_BUDGET}" if token_enabled else "")
+        + f" caliper_tokens_24h={caliper.get('tokens', 'unknown')}"
+        + f" caliper_missing_24h={caliper.get('missing', 'unknown')}"
         + f" cost_24h=${cost_24h:.4f}"
         + (f"/${SPAWN_COST_BUDGET_USD:.4f}" if cost_enabled else "")
     )
@@ -2256,6 +2261,8 @@ def spawn_budget_status() -> SpawnBudgetStatus:
         token_budget_enabled=token_enabled,
         token_budget=SPAWN_TOKEN_BUDGET if token_enabled else None,
         tokens_24h=tokens_24h,
+        caliper_tokens_24h=caliper.get("tokens"),
+        audit_checks=checks,
         tokens_free=tokens_free,
         cost_budget_enabled=cost_enabled,
         cost_budget_usd=SPAWN_COST_BUDGET_USD if cost_enabled else None,

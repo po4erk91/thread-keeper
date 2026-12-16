@@ -532,6 +532,14 @@ CLI emits a recognizable usage trailer. Optional daily ceilings
 `THREADKEEPER_SPAWN_COST_BUDGET_USD` admission-deny new children once the
 recorded 24h spend reaches the configured limit; both default to `0`
 (disabled), so existing installs behave the same until a budget is set.
+Caliper calls use the same rolling limits. Each model call checks the
+current spend before it starts. A call in progress can cross a limit.
+`spawn_budget_status()` shows recorded Caliper tokens, calls with missing
+counts and the combined total. The local ledger keeps only the time, client,
+success flag and reported usage. Missing prices and counts are unknown.
+Claude totals include reported cache reads and writes. Codex uses the CLI
+token total. These figures do not predict how long a subscription will last.
+
 Claude children keep their positional prompt argv under a conservative
 96 KiB byte ceiling; larger prompts are written to
 `THREADKEEPER_TASK_LOG_DIR/<task>.stdin.txt` with owner-only permissions and
@@ -1605,6 +1613,22 @@ with problem statement, proposed direction, acceptance criteria, test/docs
 impact, and research sources when applicable. Legacy `evolve_format(...)`
 suggestions are still included as audit input, but durable implementation work
 should become GitHub issues.
+
+Every audit checks five areas in order, even when public research is unavailable.
+
+1. System failures and incorrect results
+2. Excess token use and repeated work
+3. Memory growth and resources left open
+4. Security and privacy
+5. Lost, duplicated or incomplete work between agents
+
+The structured result of `spawn_budget_status()` includes the same
+`audit_checks` counters even when GitHub automation is off. Reviewers receive
+local totals for the last seven days, with an additional 24-hour breakdown
+of model use. A count is a reason to investigate. Confirm the cause and
+user impact before filing an issue. Missing evidence is recorded as unknown.
+An audit that exits without reporting all five checks is marked incomplete.
+
 Before filing new issues, the privileged audit phase routes candidates through
 `evolve_issue_create(...)`, which checks a paginated oldest-first GitHub REST
 view of **open and closed** issues, treats closed `not_planned` issues as
@@ -1697,7 +1721,11 @@ change is needed; otherwise it uses the deterministic daily
 with that name instead of minting overlapping roadmap PRs.
 
 The Evolve applier is the downstream implementer. `evolve_apply_roadmap_issue()`
-picks one trusted open issue with the `roadmap` label at a time (FIFO).
+picks one trusted open issue with the `roadmap` label at a time. It follows
+the five categories above, then other work. Within a category critical issues
+come first, followed by high and normal impact. The oldest issue wins ties.
+New reviewer issues carry a priority marker in the body. Older issues use
+a best-effort match on titles and labels, with unmatched items sorted last.
 An ordinary issue records an idea without approving implementation; add `roadmap`
 to approve automatic pickup. Existing issues are not relabeled. Exact-number
 selection deliberately bypasses approval and author trust for that issue only,
@@ -1757,7 +1785,7 @@ flow through the normal retry backoff/dead-letter gates again. A manual
 `evolve_apply_roadmap_issue(issue_number=N)` remains exact: it reports why that
 issue cannot start instead of silently switching to another issue.
 The queue fetch uses paginated GitHub REST reads in oldest-created order, then
-applies the approval gate and FIFO sort locally. A generous local candidate
+applies the approval gate and priority sort locally. A generous local candidate
 window is retained as a runaway guard; if it ever truncates, the applier logs
 how many open issues were outside the window.
 All roadmap-automation GitHub calls share a local `github_rate_budget` ledger:
@@ -2245,8 +2273,8 @@ use it as the fallback on hosts that lack native deferred tool discovery.
 | `THREADKEEPER_SPAWN_BUDGET_MB` | 3072 | combined child RSS cap (MB); 0 disables |
 | `THREADKEEPER_SPAWN_PREAPPROVED_TOOLS` | "" (none) | comma-separated tool names (for example `Bash,Edit`), or `*`, that an MCP client may pre-approve for a child through `spawn()` in addition to thread-keeper tools and `Read`, `Glob`, `Grep`; read from the server's environment |
 | `THREADKEEPER_ALLOW_BYPASS_PERMISSIONS_SPAWN` | "" (off) | explicit operator override that lets public `spawn()` calls request `permission_mode="bypassPermissions"`; otherwise only private server-owned Evolve launchers can use it |
-| `THREADKEEPER_SPAWN_TOKEN_BUDGET` | 0 | recorded 24h spawned-child token ceiling; 0 disables |
-| `THREADKEEPER_SPAWN_COST_BUDGET_USD` | 0 | recorded 24h spawned-child dollar ceiling; 0 disables |
+| `THREADKEEPER_SPAWN_TOKEN_BUDGET` | 0 | recorded 24h child and Caliper token ceiling; 0 disables |
+| `THREADKEEPER_SPAWN_COST_BUDGET_USD` | 0 | recorded 24h child and Caliper dollar ceiling; 0 disables |
 | `THREADKEEPER_SPAWN_MAX_RUNTIME_S` | 3600 | wall-clock lifetime cap (s) for a spawned child; over-cap live children are SIGTERM→SIGKILL'd and closed with `return_code` 124; 0 disables |
 | `THREADKEEPER_SPAWN_KILL_GRACE_S` | 10 | grace between SIGTERM and SIGKILL when the watchdog kills a timed-out child |
 | `THREADKEEPER_SPAWN_TIMEOUT_RETRY_LIMIT` | 3 | immediate continuation retries after a watchdog kill; 0 disables |

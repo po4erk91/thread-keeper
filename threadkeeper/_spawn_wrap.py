@@ -235,6 +235,47 @@ def parse_usage(text: str) -> Usage:
     return usage
 
 
+def _review_text(output):
+    for line in reversed(output.splitlines()):
+        if not line.startswith("{") or '"result"' not in line:
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "result":
+            result = event.get("result")
+            return result if isinstance(result, str) and not event.get("is_error") else ""
+    return output
+
+
+def _record_reviewer_outcome(conn, task_id, output, ended_at):
+    task = conn.execute(
+        "SELECT return_code FROM tasks WHERE id=? AND role='evolve_reviewer' "
+        "AND instr(prompt,'EVOLVE_CHECKS <checks>')>0", (task_id,),
+    ).fetchone()
+    if task is None:
+        return
+    from threadkeeper.evolve_checks import valid_checks
+
+    tail = _review_text(output).rsplit("EVOLVE_CHECKS ", 1)
+    lines = tail[-1].strip().splitlines() if len(tail) == 2 else []
+    complete = (
+        task[0] == 0 and len(lines) >= 2 and valid_checks(lines[0])
+        and re.fullmatch(r"EVOLVE_REVIEW_COMPLETE created=\d+ updated=\d+ roadmap_pr=\S+",
+                         lines[1].strip())
+        and "EVOLVE_REVIEW_ABORTED" not in tail[-1]
+    )
+    kind = "evolve_audit_complete" if complete else "evolve_audit_incomplete"
+    summary = " ".join(lines[0].split()) if complete else "ERR incomplete five-check audit"
+    conn.execute(
+        "INSERT INTO events(session_id,kind,target,summary,created_at) "
+        "SELECT '',?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM events WHERE target=? "
+        "AND kind IN ('evolve_audit_complete','evolve_audit_incomplete'))",
+        (kind, task_id, summary, ended_at, task_id),
+    )
+
+
 def _record(db_path: str, task_id: str, rc: int, usage_text: str = "") -> None:
     """Best-effort persist of the child's exit code. Never raises.
 
@@ -292,6 +333,8 @@ def _record(db_path: str, task_id: str, rc: int, usage_text: str = "") -> None:
                     "ended_at=COALESCE(ended_at, ?) WHERE id=?",
                     (rc, ended_at, task_id),
                 )
+            conn.commit()
+            _record_reviewer_outcome(conn, task_id, usage_text, ended_at)
             conn.commit()
         finally:
             conn.close()
