@@ -540,6 +540,8 @@ def restore_skill(pass_id: str, name: str, conn: sqlite3.Connection) -> str:
     if src is None or not src.is_dir():
         return f"ERR skill_not_in_snapshot name={name} pass_id={pass_id}"
 
+    if refusal := skill_tools.publication_refusal(conn, name, src):
+        return refusal
     dst = skill_tools._skill_dir(name)
     if dst.exists():
         shutil.rmtree(dst)

@@ -40,7 +40,49 @@ The container allows six concurrent attempts within 2 GiB of memory and a
 512-process/thread limit, which includes Codex runtime worker threads.
 Each attempt has 75 seconds; one comparison arm is stopped after 285 seconds.
 
-## Where scenarios come from
+## Require real tasks before publication
+
+After setting up the model, container and login above, set
+`THREADKEEPER_SKILL_HISTORY_GATE=1` in the host configuration. Starting
+with the next write, every production skill needs evidence of improvement.
+This option is independent of `THREADKEEPER_SKILL_VALUE_CHECK`, which
+allows Curator to retire existing skills during a later review.
+
+The check runs before a production create, change to the main file or
+support files, restore, import or explicit republication. A proposal is
+checked when applied. The same rule covers Curator promotions and direct
+writes, including forced writes. Hidden test fixtures stay outside the
+production library. Existing installations are left in place. Copying an
+unchanged approved revision to its mirrors needs no second comparison.
+ThreadKeeper cannot intercept edits made directly by other programs.
+
+1. The server searches visible user messages. A `source=dialog:<uuid>`
+   and `evidence_sessions` give it starting points. It filters out tool
+   output, internal sessions and sensitive patterns. The model receives
+   the skill description and up to ten candidate requests to select one or
+   two relevant tasks that can be answered offline. It returns indices and
+   three criteria per task. The server takes the actual request text from
+   the selected records. It never substitutes generated scenarios.
+2. Caliper replays each request three times without the skill and three
+   times with the staged files, using the same model and command-line
+   version. Every attempt must finish and show the expected skill loading.
+   The test compares proposed answers and procedures. It does not repeat
+   the original actions against live services.
+3. A grader sees the request, frozen criteria and six anonymous answers in
+   three orders. Each criterion earns one point by majority vote. A task
+   has up to nine points per side. At least one task must improve and
+   none may score lower. Results in the private `publication/` directory
+   record hashes, scores and votes. Temporary inputs and answers are
+   cleaned up after the run. A receipt cannot authorize another write.
+
+Allow several minutes and subscription quota for each revision. Filtering
+cannot guarantee removal of all private content. Enable only where sending
+these requests and skill files to the configured provider is permitted.
+Missing tasks, unavailable Caliper, a busy runner, invalid results or
+changed files during the test block publication. Resolve the cause and
+submit the change again. A refusal does not remove a previous version.
+
+## Where Curator review scenarios come from
 
 Curator uses the recorded reason the skill was created or added when it can
 find one. A skill created via ThreadKeeper can link to a source note, user

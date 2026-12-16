@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 CURATOR_CALIPER_ATTEMPT_TIMEOUT_S = 75
 CURATOR_CALIPER_ARM_TIMEOUT_S = 300
 CURATOR_CALIPER_CLEANUP_TIMEOUT_S = 10
-CURATOR_CALIPER_TOOL_TIMEOUT_S = 3 * (
+CURATOR_CALIPER_TOOL_TIMEOUT_S = 4 * (
     CURATOR_CALIPER_ARM_TIMEOUT_S + CURATOR_CALIPER_CLEANUP_TIMEOUT_S
 ) + 30
 
@@ -513,6 +513,8 @@ class Settings(BaseSettings):
     # Run Caliper's with/without-skill check on new loop skills during the
     # Curator verifier pass and retire those the model already handles.
     skill_value_check: bool = False
+    # Pre-publication replay is separate from Curator's retrospective retirement policy.
+    skill_history_gate: bool = False
     # Every Nth candidate-review pass carries known-bad canary candidates.
     candidate_review_canary_every: int = Field(default=5, ge=0)
 
@@ -1079,6 +1081,7 @@ def _derive_constants(s: "Settings") -> dict:
         "SKILL_ACTIVE_CAP": int(s.skill_active_cap),
         "SKILL_RETIRE_MIN_HARMFUL": int(s.skill_retire_min_harmful),
         "SKILL_VALUE_CHECK": bool(s.skill_value_check),
+        "SKILL_HISTORY_GATE": bool(s.skill_history_gate),
         "CANDIDATE_REVIEW_CANARY_EVERY": int(s.candidate_review_canary_every),
         "PROBE_INTERVAL_S": s.probe_interval_s,
         "PROBE_COOLDOWN_S": s.probe_cooldown_s,

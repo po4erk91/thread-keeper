@@ -7,6 +7,15 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.32.0 — 2026-12-16
+
+### Added
+
+- Users can require a skill to improve answers on real past requests before
+  it enters their library. The check compares answers with and without the
+  skill. A tie, a lower score or an incomplete check keeps the current
+  version in place.
+
 ## v0.31.16 — 2026-12-16
 
 ### Fixed

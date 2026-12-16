@@ -77,6 +77,7 @@ from ..curator_snapshots import (
 )
 from ..db import get_db, read_db
 from ..skill_lifecycle import skill_classification, skill_directory
+from ..skill_publication import publication_refusal
 from ..helpers import q, single_flight_lock
 from .. import identity
 from ..identity import _ensure_session, _detect_self_cid, _emit
@@ -612,6 +613,8 @@ def mirror_skill_from_path(skill_path: str) -> Optional[str]:
         _record_event(name, "create")
         conn.execute("UPDATE skill_usage SET classification='fixture' WHERE name=?", (name,))
         conn.commit()
+    if publication_refusal(conn, name, src, classification=classification):
+        return None
     try:
         _copy_skill_tree(src, _skill_dir(name))
     except Exception:
@@ -1226,6 +1229,9 @@ def skill_manage(action: str,
         used_corrected | contradicted) and a one-line `evidence`.
     Session-agent writes are queued as proposals (SESSION_SKILL_WRITES=propose);
     the proposal reviewer accepts or rejects each one.
+    With SKILL_HISTORY_GATE enabled, publishing requires positive Caliper
+    results on real dialog tasks. Supply source=dialog:<uuid> or matching
+    evidence_sessions when available. Force cannot override this check.
     """
     action = action.strip()
     name = name.strip()
@@ -1498,6 +1504,17 @@ def _frontmatter_for(name: str, description: str, project: str) -> str:
     return "---\n" + "\n".join(lines) + "\n---\n\n"
 
 
+def _check_revision(name: str, content: str | None, source: str = "",
+                    request: SkillWriteRequest | None = None, path: str = "SKILL.md",
+                    classification: str | None = None) -> str:
+    classification = classification or _classification_for(name)
+    return publication_refusal(
+        get_db(), name, skill_directory(CLAUDE_SKILLS_DIR, name, classification),
+        change=(path, content), source=source, classification=classification,
+        sessions=request.evidence_sessions if request else "",
+    )
+
+
 def _action_create(name: str, content: str, description: str, source: str = "",
                    classification: str = "production",
                    request: SkillWriteRequest | None = None) -> str:
@@ -1545,6 +1562,8 @@ def _action_create(name: str, content: str, description: str, source: str = "",
         return "ERR authority_source_unknown"
     if reason := _skill_create_limit_error(conn):
         return f"ERR {reason}"
+    if refusal := _check_revision(name, body, source, request, classification=classification):
+        return refusal
     sdir.mkdir(parents=True, exist_ok=True)
     md.write_text(body, encoding="utf-8")
     _record_event(name, "create")
@@ -1594,6 +1613,8 @@ def _action_edit(name: str, content: str, source: str = "",
     conn = get_db()
     if not _authority_write_allowed(conn, name, source):
         return "ERR authority_source_unknown"
+    if refusal := _check_revision(name, content, source, request):
+        return refusal
     md.write_text(content, encoding="utf-8")
     _record_event(name, "patch")
     if not _stamp_skill_authority(conn, name, source):
@@ -1653,6 +1674,8 @@ def _action_patch(name: str, old_string: str, new_string: str, source: str = "",
     conn = get_db()
     if not _authority_write_allowed(conn, name, source):
         return "ERR authority_source_unknown"
+    if refusal := _check_revision(name, updated, source, request):
+        return refusal
     md.write_text(updated, encoding="utf-8")
     _record_event(name, "patch")
     if not _stamp_skill_authority(conn, name, source):
@@ -1713,6 +1736,8 @@ def _action_write_file(name: str, sub_path: str, content: str, source: str = "",
     conn = get_db()
     if not _authority_write_allowed(conn, name, source):
         return "ERR authority_source_unknown"
+    if refusal := _check_revision(name, content, source, request, sub_path):
+        return refusal
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(content, encoding="utf-8")
     _record_event(name, "patch")
@@ -1749,6 +1774,8 @@ def _action_remove_file(name: str, sub_path: str) -> str:
     target = sdir / sub_path
     if not target.exists():
         return f"ERR file_not_found={sub_path}"
+    if refusal := _check_revision(name, None, path=sub_path):
+        return refusal
     target.unlink()
     _record_event(name, "patch")
     conn = get_db()
@@ -2035,6 +2062,8 @@ def _action_restore(name: str) -> str:
         return f"ERR validate_failed_from_trash: {err}"
     if _writer_origin() != FOREGROUND_ORIGIN and (categories := skill_review_categories(src)):
         return f"ERR owner_review_required {review_warning(categories)}"
+    if refusal := publication_refusal(get_db(), name, src, classification=classification):
+        return refusal
     sdir.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(src, sdir, copy_function=shutil.copy2)
     conn = get_db()
@@ -2052,6 +2081,10 @@ def _action_reconcile(name: str) -> str:
 
     require_write()
     remove = not _skill_dir(name).exists()
+    if not remove and (refusal := publication_refusal(
+        get_db(), name, _skill_dir(name), classification=_classification_for(name),
+    )):
+        return refusal
     outcome = _mirror_outcome(name, remove=remove)
     mode = "removal" if remove else "copy"
     return _result_with_mirror_outcome(f"ok mirror_reconciled={mode}", outcome)

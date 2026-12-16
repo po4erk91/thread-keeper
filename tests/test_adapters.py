@@ -974,6 +974,9 @@ def test_codex_curator_caliper_grant_has_time_to_finish(tmp_path, monkeypatch):
     )
     timeout = f"mcp_servers.thread-keeper.tool_timeout_sec={codex_mod.CURATOR_CALIPER_TOOL_TIMEOUT_S}"
     assert timeout in argv
+    assert timeout in pkg["codex"].spawn_argv(
+        "publish", extra_allowed_tools="mcp__thread-keeper__skill_manage",
+    )
     forwarded = next(arg for arg in argv if arg.startswith("mcp_servers.thread-keeper.env_vars="))
     assert "THREADKEEPER_MEMORY_TOKEN" in forwarded
     assert timeout not in pkg["codex"].spawn_argv("audit")
