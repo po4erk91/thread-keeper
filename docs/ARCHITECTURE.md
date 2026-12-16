@@ -1936,7 +1936,9 @@ every SHADOW_REVIEW_INTERVAL_S (default 0=off, typical prod 900s):
    `threadkeeper.harvest`. The rendered window stops before the turn that would
    pass SHADOW_REVIEW_MAX_CHARS (default 300,000); the returned high-water is the
    last included turn, so a backlog drains over the next passes.
-3. if n_chars < MIN_CHARS (default 500): KEEP the cursor and exit ('too_short',
+3. If there is no new user message after filtering, advance the cursor and
+   return `no_window` before loading skills or launching a review. Otherwise,
+   if n_chars < MIN_CHARS (default 500), KEEP the cursor and exit ('too_short',
    edge-triggered event) so sparse dialog ACCUMULATES across ticks instead of
    being dropped one under-sized window at a time; once the window's oldest
    message ages past SHADOW_REVIEW_FLUSH_AGE_S (default 6h, 0 = never) the
@@ -1944,7 +1946,8 @@ every SHADOW_REVIEW_INTERVAL_S (default 0=off, typical prod 900s):
    'no_window'.
 4. if a shadow observer task is already running, return `shadow_child_running`
    without advancing the cursor; retry the same window next tick.
-5. spawn a slim child with SHADOW_REVIEW_PROMPT + window dump; write_origin='shadow_review',
+5. Spawn a slim child with SHADOW_REVIEW_PROMPT, the window and up to eight
+   matching skills. write_origin='shadow_review',
    allowed_tools = lesson_append + lesson_list + lesson_get + lesson_patch + skill_manage
    + skill_list + mark_skill_materialized.
 6. The child IS the LLM evaluator. Decides class-vs-incident, on materialization
@@ -2161,9 +2164,13 @@ belongs to the `memory-admin` profile; autonomous aging never touches fixtures.
 
 - **Skill catalog** (`skill_catalog.py`) — every local skill root plus
   read-only plugin skills, with name, description, protection and uses. The
-  candidate, shadow and thread reviewers receive the whole catalog instead of
-  recently active skills, and the duplicate gate and `skill_validate`'s
-  `semantic_duplicates` use it. Catalog and fallback routing exclude unreadable
+  candidate and thread reviewers receive the whole catalog. Shadow prioritizes
+  exact names across the user turns in the window. It ranks skills against
+  the last 16 distinct user messages separately using local embeddings and
+  shared terms, then keeps up to eight strong matches. If embeddings are
+  unavailable, exact names and keyword overlap still work. Only catalog
+  vectors are cached. The duplicate gate and `skill_validate`'s
+  `semantic_duplicates` still use the full catalog. Catalog and fallback routing exclude unreadable
   sources and records marked unavailable until validation restores them; these
   checks do not change saved availability. `skill_recurrence.py` lists other real
   sessions whose user turns match a reviewed thread, so a thread review can
