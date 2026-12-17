@@ -8,6 +8,48 @@ question. Below is the current work and the history behind it.
 
 ---
 
+## 2026-12-17 reviewer audit
+
+The remaining gaps below already have open issues. This audit adds their
+roadmap links without filing another request for the same work.
+
+- **Keep waiting reviews small
+  ([#597](https://github.com/po4erk91/thread-keeper/issues/597)).** People with
+  many older format suggestions can make each waiting check read the whole
+  queue. Check whether a review is due before reading suggestion text, and
+  bound the text before building the review input. The reproduced allocation
+  was temporary; it did not establish a growing memory leak. The completed
+  polling-connection cleanup in #556 remains effective.
+- **Mask sensitive text in successful skill notices
+  ([#588](https://github.com/po4erk91/thread-keeper/issues/588)).** A skill's
+  heading can reach the status feed without the display protection used by
+  other notices. Apply the same protection before returning the success
+  result, while preserving the original skill and useful heading text.
+- **Respect another machine's claim before assigning work
+  ([#596](https://github.com/po4erk91/thread-keeper/issues/596)).** The applier
+  can start a second worker when its claim recheck sees only another owner's
+  active claim. Check ownership before accepting that response. Keep the
+  existing handling of empty responses, competing claims, and failed reads.
+
+Failure reporting remains tracked in #577 and #580. Isolated checks confirmed
+the missed error classification and the failure-history limit, with healthy
+controls. Research isolation, failed-handoff recovery, required-tool checks,
+and the completed Curator scheduling and quota-pause work also passed their
+focused checks. No external research digest or legacy suggestions were
+available for this pass.
+
+Token accounting was checked separately from useful outcomes. Fresh dialog
+windows and completed, unchanged Curator work did not cause duplicate model
+dispatch in the isolated controls. Some historical usage and the links from
+whole passes and skill comparisons to useful results remain unknown; a low
+acceptance rate or a high token total alone did not justify another issue.
+Private usage figures stay outside this roadmap.
+
+Verification used disposable databases with background daemons disabled and
+intercepted worker and external calls. It establishes local behavior, not
+production model quality or delivered notifications. This update changes only
+roadmap documentation.
+
 ## 2026-12-16 reviewer audit
 
 **Keep failure history visible during normal activity
