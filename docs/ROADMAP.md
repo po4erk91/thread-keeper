@@ -10,9 +10,18 @@ question. Below is the current work and the history behind it.
 
 ## 2026-12-17 reviewer audit
 
-The remaining gaps below already have open issues. This audit adds their
-roadmap links without filing another request for the same work.
+The audit adds the remaining Shadow review cleanup and links the existing
+follow-ups below.
 
+- **Release database resources after Shadow review checks
+  ([#598](https://github.com/po4erk91/thread-keeper/issues/598)).** People who
+  leave background review running can retain unused database connections
+  between checks, even when there is no new conversation text. Close the
+  owned connection on waiting, empty, failed, and other exits before the
+  observer sleeps. Paired checks showed delayed release until garbage
+  collection, without a held writer lock or evidence of a permanent leak or
+  growing process memory. The completed Evolve and Curator cleanup in #556
+  remains effective; Shadow was outside that fix.
 - **Keep waiting reviews small
   ([#597](https://github.com/po4erk91/thread-keeper/issues/597)).** People with
   many older format suggestions can make each waiting check read the whole
