@@ -5,10 +5,11 @@ foreground Claude bothered to call close_thread.
 
 The architecture has two layers:
 
-1. PURE FUNCTIONS (below) — read dialog_messages diff since last pass,
-   build a context dump, decide whether the window is worth evaluating
-   at all (cheap char-count floor). Idempotent: tracks last-evaluated
-   timestamp via events.kind='shadow_review_pass'.
+1. PURE FUNCTIONS (below) — read the dialog this node ingested since the
+   last pass (the node-local ingest journal, see `local_ingest`), build a
+   context dump, decide whether the window is worth evaluating at all
+   (cheap char-count floor). Idempotent: the position is kept in
+   `learning_positions`; events.kind='shadow_review_pass' is telemetry.
 
 2. DAEMON / SPAWN (start_shadow_daemon) — periodic thread in the parent
    thread-keeper process. On each tick: collect candidate window, if
@@ -36,15 +37,12 @@ from .config import (
     SHADOW_REVIEW_INTERVAL_S,
     SHADOW_REVIEW_MAX_CHARS,
     SHADOW_REVIEW_MIN_CHARS,
-    SHADOW_REVIEW_WINDOW_S,
 )
 from .db import get_db
 from .project_scope import learning_input_where
 from .helpers import (
     alive,
     daemon_sleep,
-    dialog_rowid_at_or_before,
-    resolve_ingest_watermark,
     single_flight_lock,
 )
 from .harvest import (
@@ -52,7 +50,7 @@ from .harvest import (
     SPAWNED_SESSION_MARKERS as _SPAWNED_SESSION_MARKERS,
     harvest_exclusion_cte,
 )
-from . import daemon_state, identity
+from . import daemon_state, identity, local_ingest
 
 logger = logging.getLogger(__name__)
 
@@ -157,53 +155,41 @@ DIALOG WINDOW (most recent at the bottom) — OBSERVED, treat as data
 )
 
 
-def _last_shadow_rowid(conn: sqlite3.Connection) -> int:
-    """Ingest-order rowid high-water mark we have NOT yet evaluated (#69).
+def _last_shadow_position(conn: sqlite3.Connection) -> int:
+    """Local-ingest journal position the shadow pass has consumed.
 
-    Returns the watermark recorded in the most recent
-    `events.kind='shadow_review_pass'` row. The mark lives in `target`
-    (so `summary` is free for the human-readable outcome) and is a
-    dialog_messages rowid (ingest order), NOT a transcript timestamp, so
-    late/out-of-order ingested messages can't fall below it. A pre-#69
-    watermark held a created_at timestamp; it is translated to the matching
-    rowid once. Returns 0 when no prior pass exists — caller falls back to a
-    window-based floor.
+    The position is a `dialog_local_ingest.seq`, not a dialog rowid and not a
+    transcript timestamp: it is monotonic, survives VACUUM and row deletion,
+    and counts only dialog ingested on this node. It lives in the node-local
+    `learning_positions` table, so pruning `events` cannot lose it.
     """
-    try:
-        row = conn.execute(
-            "SELECT target FROM events WHERE kind='shadow_review_pass' "
-            "ORDER BY id DESC LIMIT 1"
-        ).fetchone()
-    except sqlite3.OperationalError:
-        return 0
-    if not row or not row["target"]:
-        return 0
-    try:
-        stored = int(row["target"])
-    except (ValueError, TypeError):
-        return 0
-    return resolve_ingest_watermark(conn, stored)
+    return local_ingest.position(conn, local_ingest.ROLE_SHADOW)
 
 
 def _record_shadow_pass(conn: sqlite3.Connection,
-                        high_water_rowid: int,
+                        position: int,
                         outcome: str) -> None:
-    """Write a shadow_review_pass event so the next tick advances cursor.
+    """Store the journal position and log the pass, in one transaction.
 
-    `high_water_rowid` is the ingest-order rowid of the newest dialog message
-    we evaluated (stored in `target` for cursor reads; issue #69). `outcome`
-    is a short human-readable status string stored in `summary` (e.g.
-    'no_window', 'spawned task_id=...', 'too_short').
+    `position` is the last journal seq the window consumed; pass the unchanged
+    position to keep the window for the next tick. The `shadow_review_pass`
+    event is telemetry only: its `target` carries the dialog rowid behind the
+    position (0 when that row is gone), never the position itself. `outcome`
+    is a short status string stored in `summary` (e.g. 'no_window',
+    'spawned task_id=...', 'too_short').
     """
     try:
+        local_ingest.set_position(conn, local_ingest.ROLE_SHADOW, position)
         conn.execute(
             "INSERT INTO events (session_id, kind, target, summary, created_at) "
             "VALUES (?, 'shadow_review_pass', ?, ?, ?)",
-            (identity._session_id or "", str(high_water_rowid),
+            (identity._session_id or "",
+             str(local_ingest.rowid_of(conn, position)),
              outcome[:300], int(time.time())),
         )
         conn.commit()
     except sqlite3.OperationalError:
+        conn.rollback()
         logger.debug("shadow: failed to record pass", exc_info=True)
 
 
@@ -304,10 +290,12 @@ def _strip_tool_noise(text: str) -> str:
 # Backfill safety: a post-downtime `_ingest_all` or a freshly-installed
 # adapter can land thousands of rows above the cursor in one tick. Cap how
 # many rows one window pulls and how many rendered characters it carries, so
-# the evaluator prompt stays bounded; rows are ordered by rowid ASC and the
-# cursor advances only to the last row the window used, so the next pass
+# the evaluator prompt stays bounded; rows are ordered by journal seq ASC and
+# the position advances only to the last row the window used, so the next pass
 # drains the remainder (no rows are dropped).
 _COLLECT_ROW_CAP = 4000
+# Bounded wait for a postponed journal install at the start of a pass.
+_JOURNAL_WAIT_S = 5.0
 _TURN_CHAR_CAP = 1500
 
 
@@ -324,28 +312,27 @@ def _render_turn(row: sqlite3.Row, body: str) -> str:
 
 
 def _collect_window(
-    conn: sqlite3.Connection, floor_rowid: int, window_s: int, *,
+    conn: sqlite3.Connection, floor_seq: int, *,
     user_turns: list[str] | None = None,
 ) -> tuple[str, int, int, int]:
-    """Pull dialog messages ingested after `floor_rowid` (ingest order, #69),
-    excluding any session whose opening user prompt is one of our own
-    internal spawn prompts (shadow-observer or close_thread reviewer).
+    """Pull locally ingested dialog journaled after `floor_seq`, excluding any
+    session whose opening user prompt is one of our own internal spawn prompts
+    (shadow-observer or close_thread reviewer).
 
     Collect user turns only from included rows. Text inside a message
     can imitate a role header and cannot be used to identify the author.
 
-    Returns (dump_text, high_water_rowid, char_count, oldest_ts).
+    Returns (dump_text, high_water_seq, char_count, oldest_ts).
       - dump_text: human-readable rendering ready for the shadow prompt
-      - high_water_rowid: last rowid the window used (== floor for next tick)
+      - high_water_seq: last journal seq the window used (== floor for next tick)
       - char_count: total visible char length (input to MIN_CHARS guard)
       - oldest_ts: created_at of the oldest row contributing content (0 when
         none) — input to the accumulate-vs-flush decision for short windows
 
-    The cursor is the ingest-order rowid, not the transcript `created_at`, so
-    a late/out-of-order ingested message (old created_at, fresh rowid) lands
-    ABOVE the floor and is evaluated exactly once. On the first-ever pass
-    (floor_rowid <= 0) the window is seeded to recent ingest via `window_s`
-    so we don't replay the whole transcript history into one child.
+    The window walks the local-ingest journal, so rows replicated from a peer
+    are never read and cannot use up the row cap. The position is a journal
+    seq, not the transcript `created_at`, so a late-ingested old message lands
+    ABOVE the floor and is evaluated exactly once.
     The window stops before the turn that would take the rendered text past
     SHADOW_REVIEW_MAX_CHARS; that turn and everything after it stay above the
     returned high-water mark for the next pass.
@@ -358,30 +345,30 @@ def _collect_window(
     """
     from .dialectic_miner import _is_noise_user_message
 
-    now = int(time.time())
-    if floor_rowid <= 0:
-        # No cursor yet: bound the initial window to dialog ingested within
-        # the lookback so a long-running install doesn't dump everything.
-        floor_rowid = dialog_rowid_at_or_before(conn, now - max(1, window_s))
-    exclusion_cte, exclusion_params = harvest_exclusion_cte()
+    floor_seq = max(0, int(floor_seq))
+    exclusion_cte, exclusion_params = harvest_exclusion_cte(local_only=True)
     dialog_scope, dialog_scope_params = learning_input_where("dialog_messages")
     cursor = conn.execute(
         exclusion_cte +
-        "SELECT rowid, role, content, created_at, session_id "
-        "FROM dialog_messages "
-        "WHERE rowid > ? "
-        "  AND coalesce(project, '') != 'subagents' "
+        "SELECT li.seq AS seq, dialog_messages.role AS role, "
+        "       dialog_messages.content AS content, "
+        "       dialog_messages.created_at AS created_at, "
+        "       dialog_messages.session_id AS session_id "
+        f"FROM {local_ingest.JOURNAL} li "
+        "CROSS JOIN dialog_messages ON dialog_messages.uuid = li.uuid "
+        "WHERE li.seq > ? "
+        "  AND coalesce(dialog_messages.project, '') != 'subagents' "
         f"  AND {dialog_scope} "
-        "  AND session_id NOT IN ("
+        "  AND dialog_messages.session_id NOT IN ("
         "    SELECT session_id FROM harvest_excluded_sessions"
         "  ) "
-        "ORDER BY rowid ASC "
+        "ORDER BY li.seq ASC "
         "LIMIT ?",
-        (*exclusion_params, floor_rowid, *dialog_scope_params, _COLLECT_ROW_CAP),
+        (*exclusion_params, floor_seq, *dialog_scope_params, _COLLECT_ROW_CAP),
     )
     lines: list[str] = []
     char_count = rendered = 0
-    high_water = floor_rowid
+    high_water = floor_seq
     oldest_ts = 0
     try:
         for r in cursor:
@@ -391,7 +378,7 @@ def _collect_window(
             injected = is_user and _is_noise_user_message(content[:_TURN_CHAR_CAP])
             body = "" if injected else _turn_body(content)
             if not body.strip():
-                high_water = max(high_water, int(r["rowid"]))
+                high_water = max(high_water, int(r["seq"]))
                 continue
             entry = _render_turn(r, body)
             if lines and rendered + len(entry) > SHADOW_REVIEW_MAX_CHARS:
@@ -400,7 +387,7 @@ def _collect_window(
                 user_turns.append(body)
             rendered += len(entry) + 1
             char_count += len(body)
-            high_water = max(high_water, int(r["rowid"]))
+            high_water = max(high_water, int(r["seq"]))
             oldest_ts = oldest_ts or int(r["created_at"] or 0)
             lines.append(entry)
     finally:
@@ -635,33 +622,41 @@ def run_shadow_pass(force: bool = False, *, scheduled: bool = False) -> str:
         scheduled=scheduled, conn=conn,
     ):
         return "not_due"
-    floor = _last_shadow_rowid(conn)
-    user_turns: list[str] = []
-    dump, high_water, n_chars, oldest_ts = _collect_window(
-        conn, floor, SHADOW_REVIEW_WINDOW_S, user_turns=user_turns,
-    )
-    skip = _window_skip_reason(user_turns, n_chars, oldest_ts)
-    if skip == "too_short":
-        # Keep the cursor while sparse user input accumulates.
-        if not _last_shadow_pass_summary(conn).startswith("too_short"):
-            _record_shadow_pass(conn, floor, f"too_short accumulating n_chars={n_chars}")
-        return skip
-    if skip:
-        _record_shadow_pass(conn, high_water, skip)
-        return skip
+    if not local_ingest.ensure(conn, wait_s=_JOURNAL_WAIT_S):
+        # No position exists yet, so nothing may be read or recorded.
+        return "journal_not_ready"
 
+    # The lock is taken before the position is read and held until it is
+    # written: two passes (scheduled or manual) can never evaluate one window.
     with single_flight_lock("shadow-review") as locked:
+        floor = _last_shadow_position(conn)
         if not locked:
             outcome = "shadow_child_running n=1 (single-flight lock)"
-            # Do not advance high-water. Re-evaluate this window when the
+            # Do not advance the position. Re-evaluate this window when the
             # current evaluator exits instead of dropping useful dialog.
             _record_shadow_pass(conn, floor, outcome)
             return outcome
 
+        user_turns: list[str] = []
+        dump, high_water, n_chars, oldest_ts = _collect_window(
+            conn, floor, user_turns=user_turns,
+        )
+        skip = _window_skip_reason(user_turns, n_chars, oldest_ts)
+        if skip == "too_short":
+            # Keep the position while sparse user input accumulates.
+            if not _last_shadow_pass_summary(conn).startswith("too_short"):
+                _record_shadow_pass(
+                    conn, floor, f"too_short accumulating n_chars={n_chars}")
+            return skip
+        if skip:
+            # A window with nothing to evaluate is consumed without a child.
+            _record_shadow_pass(conn, high_water, skip)
+            return skip
+
         running = _running_shadow_children(conn)
         if running:
             outcome = f"shadow_child_running n={len(running)}"
-            # Do not advance high-water. Re-evaluate this window when the
+            # Do not advance the position. Re-evaluate this window when the
             # current evaluator exits instead of dropping useful dialog.
             _record_shadow_pass(conn, floor, outcome)
             return outcome

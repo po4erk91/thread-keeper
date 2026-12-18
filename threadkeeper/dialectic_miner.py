@@ -16,14 +16,16 @@ import time
 
 from .config import DIALECTIC_MINE_INTERVAL_S
 from .db import get_db
-from .helpers import daemon_sleep, resolve_ingest_watermark
-from . import daemon_state, identity
+from .helpers import daemon_sleep
+from . import daemon_state, identity, local_ingest
 from .identity import _ensure_session, _emit
 from .project_scope import learning_input_where
 
 logger = logging.getLogger(__name__)
 
 _started = False
+# Bounded wait for a postponed journal install at the start of a pass.
+_JOURNAL_WAIT_S = 5.0
 _CONTEXT_MAX = 600
 _NOISE_CONTENT_PREFIXES: tuple[str, ...] = (
     "# AGENTS.md instructions",
@@ -296,48 +298,49 @@ def _is_low_value_observation(content: str) -> bool:
     return _dialectic_signal_score(content) <= 0
 
 
-def _last_mine_rowid(conn: sqlite3.Connection) -> int:
-    """Ingest-order rowid high-water mark for the miner (issue #69).
+def _last_mine_position(conn: sqlite3.Connection) -> int:
+    """Local-ingest journal position the miner has consumed.
 
-    The watermark in the latest `events.kind='dialectic_mine_pass'.target` is
-    a dialog_messages rowid (ingest order), not a transcript timestamp, so a
-    late/out-of-order ingested user turn can't fall below it. A pre-#69
-    watermark held a created_at timestamp; it is translated to the matching
-    rowid once. Returns 0 when no prior pass exists."""
-    try:
-        row = conn.execute(
-            "SELECT target FROM events WHERE kind='dialectic_mine_pass' "
-            "ORDER BY id DESC LIMIT 1"
-        ).fetchone()
-    except sqlite3.OperationalError:
-        return 0
-    if not row or not row["target"]:
-        return 0
-    try:
-        stored = int(row["target"])
-    except (ValueError, TypeError):
-        return 0
-    return resolve_ingest_watermark(conn, stored)
+    A `dialog_local_ingest.seq`: monotonic, untouched by VACUUM and row
+    deletion, and counting only dialog ingested on this node. Stored in the
+    node-local `learning_positions` table rather than in `events`, which
+    retention prunes."""
+    return local_ingest.position(conn, local_ingest.ROLE_MINER)
 
 
-def _record_pass(conn: sqlite3.Connection, ts: int, outcome: str) -> None:
+def _write_pass(conn: sqlite3.Connection, position: int, outcome: str) -> None:
+    """Position + `dialectic_mine_pass` telemetry event, without committing.
+
+    `events.target` carries the dialog rowid behind the position (0 when that
+    row is gone), never the position itself."""
+    local_ingest.set_position(conn, local_ingest.ROLE_MINER, position)
+    conn.execute(
+        "INSERT INTO events (session_id, kind, target, summary, created_at) "
+        "VALUES (?, 'dialectic_mine_pass', ?, ?, ?)",
+        (identity._session_id or "",
+         str(local_ingest.rowid_of(conn, position)), outcome[:300],
+         int(time.time())),
+    )
+
+
+def _record_pass(conn: sqlite3.Connection, position: int, outcome: str) -> None:
+    """Store the position and log the pass as one committed transaction."""
     try:
-        conn.execute(
-            "INSERT INTO events (session_id, kind, target, summary, created_at) "
-            "VALUES (?, 'dialectic_mine_pass', ?, ?, ?)",
-            (identity._session_id or "", str(ts), outcome[:300], int(time.time())),
-        )
+        _write_pass(conn, position, outcome)
         conn.commit()
     except sqlite3.OperationalError:
+        conn.rollback()
         logger.debug("dialectic_miner: record_pass failed", exc_info=True)
 
 
 def _preceding_context(conn: sqlite3.Connection, session_id: str,
                        before_ts: int) -> str:
-    """Most recent assistant turn in this session before before_ts."""
+    """Most recent locally ingested assistant turn in this session before
+    before_ts. A peer's replicated turn never becomes local context."""
     row = conn.execute(
         "SELECT content FROM dialog_messages WHERE session_id=? "
         "AND role='assistant' AND created_at <= ? "
+        f"AND {local_ingest.owned_sql('dialog_messages.uuid')} "
         "ORDER BY created_at DESC LIMIT 1",
         (session_id, before_ts),
     ).fetchone()
@@ -346,61 +349,59 @@ def _preceding_context(conn: sqlite3.Connection, session_id: str,
     return row["content"][:_CONTEXT_MAX]
 
 
-def run_mine_pass(force: bool = False, *, scheduled: bool = False) -> str:
-    """Capture new user replies since the cursor. Returns
-    'ok captured=N skipped=M' / 'no_user_dialog' / 'disabled' / 'not_due'
-    (scheduled tick, another server ran this loop within the interval)."""
-    if DIALECTIC_MINE_INTERVAL_S <= 0 and not force:
-        return "disabled"
-    conn = get_db()
-    if not daemon_state.claim_pass(
-        "dialectic_mine", DIALECTIC_MINE_INTERVAL_S,
-        scheduled=scheduled, conn=conn,
-    ):
-        return "not_due"
-    _ensure_session(conn)
-    now = int(time.time())
-    cursor = _last_mine_rowid(conn)
+def _mine(conn: sqlite3.Connection, floor: int, now: int) -> tuple[str, int]:
+    """Capture from the journal above `floor`. Never commits.
 
+    Returns (status, new_position)."""
     from .harvest import harvest_exclusion_cte
 
-    exclusion_cte, exclusion_params = harvest_exclusion_cte()
+    exclusion_cte, exclusion_params = harvest_exclusion_cte(local_only=True)
     dialog_scope, dialog_scope_params = learning_input_where("dialog_messages")
 
     rows = conn.execute(
         exclusion_cte +
-        "SELECT rowid, uuid, session_id, content, created_at, project_id, memory_scope "
-        "FROM dialog_messages "
-        "WHERE role='user' AND rowid > ? "
-        "AND coalesce(project, '') != 'subagents' "
+        "SELECT li.seq AS seq, dialog_messages.uuid AS uuid, "
+        "       dialog_messages.session_id AS session_id, "
+        "       dialog_messages.content AS content, "
+        "       dialog_messages.created_at AS created_at, "
+        "       dialog_messages.project_id AS project_id, "
+        "       dialog_messages.memory_scope AS memory_scope "
+        f"FROM {local_ingest.JOURNAL} li "
+        "CROSS JOIN dialog_messages ON dialog_messages.uuid = li.uuid "
+        "WHERE dialog_messages.role='user' AND li.seq > ? "
+        "AND coalesce(dialog_messages.project, '') != 'subagents' "
         f"AND {dialog_scope} "
-        "AND content NOT LIKE '[tool_result]%' AND content NOT LIKE '[Image%' "
-        "AND length(content) >= 1 "
-        "AND session_id NOT IN ("
+        "AND dialog_messages.content NOT LIKE '[tool_result]%' "
+        "AND dialog_messages.content NOT LIKE '[Image%' "
+        "AND length(dialog_messages.content) >= 1 "
+        "AND dialog_messages.session_id NOT IN ("
         "  SELECT session_id FROM harvest_excluded_sessions"
         ") "
-        "ORDER BY rowid ASC",
-        (*exclusion_params, cursor, *dialog_scope_params),
+        "ORDER BY li.seq ASC",
+        (*exclusion_params, floor, *dialog_scope_params),
     ).fetchall()
 
     if not rows:
-        # Nothing new above the ingest-order cursor — keep it where it is.
-        # (Pre-#69 this recorded `now`, a transcript timestamp, which pushed
-        # the created_at cursor into the future and dropped late arrivals.)
-        _record_pass(conn, cursor, "no_user_dialog")
-        return "no_user_dialog"
+        # Nothing new above the position — keep it where it is.
+        return ("no_user_dialog", floor)
 
     captured = skipped = 0
+    # Dedup against this node's own pending observations only: a duplicate a
+    # peer owns must not suppress a local one.
+    owned = (
+        f" AND {local_ingest.owned_sql('dialectic_observations.dialog_uuid')}"
+        if local_ingest.enforced(conn) else ""
+    )
     seen_keys = {
         _observation_compaction_key(r["user_quote"] or "")
         for r in conn.execute(
             "SELECT user_quote FROM dialectic_observations "
-            "WHERE status='pending'"
+            f"WHERE status='pending'{owned}"
         ).fetchall()
     }
-    max_rowid = cursor
+    position = floor
     for r in rows:
-        max_rowid = max(max_rowid, r["rowid"])
+        position = max(position, r["seq"])
         if _is_noise_user_message(r["content"] or ""):
             skipped += 1
             continue
@@ -425,9 +426,44 @@ def run_mine_pass(force: bool = False, *, scheduled: bool = False) -> str:
         else:
             skipped += 1
     _emit(conn, "dialectic_mine_capture", summary=f"captured={captured}")
-    conn.commit()
-    _record_pass(conn, max_rowid, f"ok captured={captured} skipped={skipped}")
-    return f"ok captured={captured} skipped={skipped}"
+    return (f"ok captured={captured} skipped={skipped}", position)
+
+
+def run_mine_pass(force: bool = False, *, scheduled: bool = False) -> str:
+    """Capture new locally ingested user replies above the position. Returns
+    'ok captured=N skipped=M' / 'no_user_dialog' / 'disabled' / 'not_due'
+    (scheduled tick, another server ran this loop within the interval) /
+    'journal_not_ready' (the local-ingest journal is not installed yet).
+
+    The captured observations and the new position are one transaction:
+    either both are stored or neither is."""
+    if DIALECTIC_MINE_INTERVAL_S <= 0 and not force:
+        return "disabled"
+    conn = get_db()
+    # claim_pass and _ensure_session commit on their own, so they run before
+    # the pass transaction: nothing inside it may end it early.
+    if not daemon_state.claim_pass(
+        "dialectic_mine", DIALECTIC_MINE_INTERVAL_S,
+        scheduled=scheduled, conn=conn,
+    ):
+        return "not_due"
+    _ensure_session(conn)
+    if not local_ingest.ensure(conn, wait_s=_JOURNAL_WAIT_S):
+        return "journal_not_ready"
+    now = int(time.time())
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+    except sqlite3.OperationalError as e:
+        return f"error: {e}"
+    try:
+        floor = _last_mine_position(conn)
+        status, position = _mine(conn, floor, now)
+        _write_pass(conn, position, status)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return status
 
 
 def _serve_loop() -> None:

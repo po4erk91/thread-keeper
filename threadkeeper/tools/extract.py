@@ -141,15 +141,25 @@ def _fetch_extract_rows(
     where_params: tuple,
     order_sql: str,
     max_messages: int,
+    *,
+    local_only: bool = False,
 ):
     """Fetch heuristic-eligible dialog rows for one extract scan.
 
-    Shared by the wall-clock (created_at) MCP path and the ingest-order
-    (rowid) daemon path — only the predicate and ordering differ."""
+    Shared by the wall-clock (created_at) MCP path and the daemon path — only
+    the source, predicate and ordering differ. `local_only` walks the
+    local-ingest journal (`li.seq` is selectable and orderable), so rows a
+    peer replicated here are never read; the manual path reads every row."""
     # Exclude autonomous review/audit lineage before applying heuristics.
     from ..harvest import harvest_exclusion_cte
+    from .. import local_ingest
 
-    exclusion_cte, exclusion_params = harvest_exclusion_cte()
+    exclusion_cte, exclusion_params = harvest_exclusion_cte(local_only=local_only)
+    source = "dialog_messages d"
+    seq_sql = "0"
+    if local_only:
+        source = f"{local_ingest.JOURNAL} li CROSS JOIN dialog_messages d ON d.uuid = li.uuid"
+        seq_sql = "li.seq"
     # Message-level filter — drop individual noise messages (compaction
     # summaries, SKILL injections, subagent prompts) inside otherwise
     # valid sessions. SQL LIKE with '%' suffix on user-controlled prefix
@@ -162,10 +172,10 @@ def _fetch_extract_rows(
     dialog_scope, dialog_scope_params = learning_input_where("d")
     return conn.execute(
         exclusion_cte +
-        "SELECT d.rowid AS rowid, d.uuid, d.role, d.content, d.session_id, "
-        "       d.created_at, d.project_id, d.memory_scope, "
+        f"SELECT d.rowid AS rowid, {seq_sql} AS seq, d.uuid, d.role, d.content, "
+        "       d.session_id, d.created_at, d.project_id, d.memory_scope, "
         f"       {dialog_embedding} AS embedding "
-        f"FROM dialog_messages d {dialog_join} WHERE {where_sql} "
+        f"FROM {source} {dialog_join} WHERE {where_sql} "
         "AND coalesce(d.project, '') != 'subagents' "
         "AND d.role IN ('user','assistant') "
         "AND d.content NOT LIKE '[tool_result]%' AND d.content NOT LIKE '[Image%' "
@@ -205,33 +215,44 @@ def _extract_recent_from_cutoff(
     return _apply_extract_heuristics(conn, rows, window_min)
 
 
-def _extract_from_rowid(
-    floor_rowid: int,
+def _extract_from_seq(
+    conn,
+    floor_seq: int,
     *,
     window_min: int = 60,
     max_messages: int = 500,
 ) -> tuple[str, int]:
-    """Ingest-order extract scan for the daemon cursor (issue #69).
+    """Journal-order extract scan for the daemon position.
 
-    Scans dialog rows with rowid > `floor_rowid` so a late/out-of-order
-    ingested message (old created_at, fresh rowid) is harvested exactly once
-    instead of falling below a wall-clock cutoff. Returns
-    (status, high_water_rowid); a capped batch drains on the next pass —
-    unfetched rows all sit above the returned high-water mark."""
-    conn = get_db()
-    _ensure_session(conn)
+    Scans locally ingested dialog journaled after `floor_seq`, so a
+    late-ingested old message is harvested exactly once and a peer's
+    replicated rows are never read. Returns (status, high_water_seq); a
+    capped batch drains on the next pass — unfetched rows all sit above the
+    returned mark.
+
+    Runs on the caller's connection inside the caller's transaction and never
+    commits: the daemon pass commits the candidates and the position together.
+    The session must be initialised before that transaction starts."""
     window_min = max(1, int(window_min))
     rows = _fetch_extract_rows(
-        conn, "d.rowid > ?", (int(floor_rowid),), "d.rowid ASC", max_messages,
+        conn, "li.seq > ?", (int(floor_seq),), "li.seq ASC", max_messages,
+        local_only=True,
     )
     if not rows:
-        return (f"no_dialog window={window_min}m", int(floor_rowid))
-    high_water = max(int(r["rowid"]) for r in rows)
-    return (_apply_extract_heuristics(conn, rows, window_min), high_water)
+        return (f"no_dialog window={window_min}m", int(floor_seq))
+    high_water = max(int(r["seq"]) for r in rows)
+    return (
+        _apply_extract_heuristics(conn, rows, window_min, commit=False),
+        high_water,
+    )
 
 
-def _apply_extract_heuristics(conn, rows, window_min: int) -> str:
-    """Run H1-H4 over fetched rows, enqueue candidates, emit telemetry."""
+def _apply_extract_heuristics(
+    conn, rows, window_min: int, *, commit: bool = True,
+) -> str:
+    """Run H1-H4 over fetched rows, enqueue candidates, emit telemetry.
+
+    `commit=False` leaves the transaction to the caller (the daemon pass)."""
     counts = {"verbatim": 0, "distill": 0, "concept": 0, "note": 0}
     skipped = 0
     for r in rows:
@@ -328,7 +349,8 @@ def _apply_extract_heuristics(conn, rows, window_min: int) -> str:
                             skipped += 1
     _emit(conn, "extract_recent",
           summary=" ".join(f"{k}={v}" for k, v in counts.items()))
-    conn.commit()
+    if commit:
+        conn.commit()
     return (
         f"ok window={window_min}m scanned={len(rows)} "
         f"verbatim={counts['verbatim']} distill={counts['distill']} "

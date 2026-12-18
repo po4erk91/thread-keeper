@@ -297,6 +297,35 @@ def apply(db_path: Path, do_apply: bool) -> int:
         print("\n--dry-run: no changes written. Re-run with --apply to migrate.")
         return 0
 
+    # The later phases (bootstrap_db, get_db) work on the configured database,
+    # so another path would be migrated only halfway. Refuse before the backup
+    # and before any write.
+    from .. import db as _db
+    from .. import local_ingest
+    if Path(db_path).resolve() != Path(_db.DB_PATH).resolve():
+        print(f"error: --db {db_path} is not the configured database "
+              f"({_db.DB_PATH}); point THREADKEEPER_DB at it and re-run. "
+              f"Nothing was written.", file=sys.stderr)
+        return 2
+
+    # First write, as its own transaction, while the database is still
+    # single-node: install the local-ingest journal. Every existing dialog row
+    # is local by definition, so the journal takes the whole history and the
+    # learning-loop positions keep each loop's unprocessed tail. Whatever the
+    # outcome of the migration below, later ingests are journaled.
+    journal = open_storage_connection(
+        db_path, profile=STORAGE_PROFILE, create=False
+    )
+    try:
+        installed = local_ingest.ensure(journal, wait_s=30.0)
+    finally:
+        journal.close()
+    if not installed:
+        print("error: database is busy — could not install the local-ingest "
+              "journal. Stop every thread-keeper process and re-run. "
+              "Nothing was migrated.", file=sys.stderr)
+        return 2
+
     backup = db_path.with_name(db_path.name + f".bak-{int(time.time())}.sqlite")
     # The profile-aware backup path keeps an encrypted profile encrypted. It
     # reads committed WAL frames through SQLite instead of creating a raw copy.

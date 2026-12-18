@@ -7,6 +7,30 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.36.1 — 2026-12-18
+
+### Fixed
+
+- With sync on, each machine now reviews only the conversations it
+  imported itself. Before, every machine reviewed the same synced
+  conversations again, multiplying the model time spent on them.
+- The dialectic validator works on a synced database again. It had stopped
+  there: it could not read the observation ids sync uses.
+- A machine no longer returns another machine's validator batch to the queue.
+- A validator batch that timed out is no longer started a second time by the
+  watchdog.
+
+### Changed
+
+- On a database that already syncs, conversations imported before this
+  update and not yet reviewed, and the backlog of pending dialectic
+  observations, are not reviewed automatically. Everything imported after
+  the update is.
+- `tk-sync-migrate --apply` refuses a `--db` path that is not the configured
+  database.
+- Upgrading machines that sync with each other needs the exchange stopped
+  first. See "Upgrading a syncing pair" in `docs/sync.md`.
+
 ## v0.36.0 — 2026-12-16
 
 ### Added

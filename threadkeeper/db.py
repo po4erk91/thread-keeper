@@ -1184,6 +1184,22 @@ END;
 # an incompatible global schema version and breaking still-running clients.
 # Keep this block strictly backward-compatible: CREATE ... IF NOT EXISTS only.
 ADDITIVE_RUNTIME_SCHEMA = """
+-- Node-local journal of dialog rows ingested on this node, the learning-loop
+-- positions over it, and the exact composition of a dispatched validator
+-- batch. Never replicated, never pruned. See threadkeeper/local_ingest.py.
+CREATE TABLE IF NOT EXISTS dialog_local_ingest (
+    seq   INTEGER PRIMARY KEY AUTOINCREMENT,
+    uuid  TEXT NOT NULL UNIQUE
+);
+CREATE TABLE IF NOT EXISTS learning_positions (
+    role  TEXT PRIMARY KEY,
+    seq   INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS dialectic_batch_items (
+    task_id      TEXT NOT NULL,
+    dialog_uuid  TEXT NOT NULL,
+    PRIMARY KEY (task_id, dialog_uuid)
+);
 -- Node-local progress of bounded vector maintenance (recovery-scan position,
 -- vec0 mirror position). Never replicated. See threadkeeper/vector_maintenance.py.
 CREATE TABLE IF NOT EXISTS vector_maintenance_state (
@@ -1371,6 +1387,11 @@ ADDITIVE_RUNTIME_COLUMN_MIGRATIONS = (
     "ALTER TABLE skill_usage ADD COLUMN unavailable_prior_state TEXT",
     "ALTER TABLE tasks ADD COLUMN trace_queue_wait_ms INTEGER",
     "ALTER TABLE tasks ADD COLUMN trace_exported_at INTEGER",
+    # Replicated column: it must exist on every node before the first exchange,
+    # whether or not the validator ever runs there. A peer that lacks it
+    # rejects the whole sync batch carrying an observation.
+    "ALTER TABLE dialectic_observations ADD COLUMN requeue_count "
+    "INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE curator_batches ADD COLUMN workflow_batch_sha256 TEXT",
     "ALTER TABLE curator_batches ADD COLUMN workflow_batch_summary TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE curator_batches ADD COLUMN workflow_compacted_at INTEGER",
@@ -2162,6 +2183,12 @@ def bootstrap_db(force: bool = False) -> None:
             _ensure_vec_tables(conn, vec_loaded=vec_loaded)
             _ensure_sync_capture(conn)
             conn.commit()
+            # Fix the local-ingest journal and the learning-loop positions
+            # before any ingest of this process can write a dialog row. A busy
+            # database postpones it: the writers and loops re-try and stand
+            # down until it is installed.
+            from . import local_ingest
+            local_ingest.ensure(conn)
             _BOOTSTRAPPED = True
         finally:
             if conn is not None:

@@ -70,7 +70,7 @@ def test_denylisted_messages_never_persist_or_reach_shadow_window(
     assert conn.execute(
         "SELECT 1 FROM dialog_fts WHERE dialog_fts MATCH 'client secret'"
     ).fetchone() is None
-    dump, _, _, _ = shadow_review._collect_window(conn, 0, 3600)
+    dump, _, _, _ = shadow_review._collect_window(conn, 0)
     assert "ordinary project can persist" in dump
     assert "client secret must not persist" not in dump
 
