@@ -232,26 +232,26 @@ stored data. No model worker, notification, or external request ran. The probe
 used temporary data with background daemons disabled and does not establish a
 production disclosure.
 
-**Keep public research reporting inside its checked handoff
+**Completed in v0.31.13: keep public research reporting inside its checked handoff
 ([#560](https://github.com/po4erk91/thread-keeper/issues/560)).**
 
-People using automatic roadmap research can receive unreviewed web-derived
-messages in every active conversation before the audit checks the research.
-The Evolve researcher still has `broadcast` in its tool catalog and
-preapproval. Its read-only memory grant permits operational signals. Remove
-general peer reporting from this role and make its instructions request only
-the authenticated digest handoff. Preserve ordinary child coordination,
-handoff ownership, bounded content, and watchdog recovery. The separate
-local-reader restriction is complete in v0.31.6 (#545).
+People using automatic roadmap research previously could receive unreviewed
+web-derived messages in active conversations. Research now reports only through
+its checked digest handoff, so the audit can review findings before they reach
+other work. The researcher's tool catalog and launch permissions exclude
+general peer reporting, and worker recovery preserves those restrictions.
+Ordinary child coordination, handoff ownership, and content limits remain in
+place. The separate local-reader restriction is complete in v0.31.6 (#545).
 
-A disposable paired probe intercepted the real launch path. The current
+A disposable paired probe intercepted the original launch path. The then-current
 read-only research grant allowed the registered broadcast tool to store a
 synthetic all-session signal. A handoff-only policy control launched with no
 broadcast capability and still submitted its digest; both digest controls
 were accepted. No worker, live peer message, or web request ran. Existing
 inbox fencing remains in place; this check does not show message-driven
-action execution. The October 1 entry below now links the remaining work
-instead of leaving it only against closed #263.
+action execution. Current launch-policy checks cover restricted research,
+accepted and rejected handoffs, and recovery without widening permissions.
+The October 1 entry below also records the completed reporting restriction.
 
 **Existing follow-ups now visible here**
 
