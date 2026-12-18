@@ -70,7 +70,7 @@ def _seed_dialog(conn, role, content, ts, session_id="user-sess",
 def test_cursor_initial_is_zero(tmp_path, monkeypatch):
     pkg = _bootstrap(tmp_path, monkeypatch)
     conn = pkg["db"].get_db()
-    assert pkg["extract_daemon"]._last_extract_rowid(conn) == 0
+    assert pkg["extract_daemon"]._last_extract_position(conn) == 0
 
 
 def test_cursor_advances_after_pass(tmp_path, monkeypatch):
@@ -78,12 +78,14 @@ def test_cursor_advances_after_pass(tmp_path, monkeypatch):
     conn = pkg["db"].get_db()
     pkg["extract_daemon"]._record_extract_pass(conn, 12345, "no_dialog window=30m")
     pkg["extract_daemon"]._record_extract_pass(conn, 67890, "ok scanned=5")
-    assert pkg["extract_daemon"]._last_extract_rowid(conn) == 67890
+    assert pkg["extract_daemon"]._last_extract_position(conn) == 67890
 
 
-def test_cursor_translates_legacy_created_at_watermark(tmp_path, monkeypatch):
-    """A pre-migration created_at watermark maps to the matching rowid once."""
+def test_install_translates_legacy_created_at_watermark(tmp_path, monkeypatch):
+    """A pre-journal created_at watermark left in `events` becomes the journal
+    position of the matching row when the journal is installed."""
     pkg = _bootstrap(tmp_path, monkeypatch)
+    from threadkeeper import local_ingest
     conn = pkg["db"].get_db()
     now = int(time.time())
     uid = _seed_dialog(
@@ -92,16 +94,26 @@ def test_cursor_translates_legacy_created_at_watermark(tmp_path, monkeypatch):
         "migration, without replaying history.",
         now - 600, session_id="old-sess",
     )
-    conn.commit()
-    rowid = conn.execute(
-        "SELECT rowid FROM dialog_messages WHERE uuid=?", (uid,)
-    ).fetchone()[0]
     # Legacy watermark: a wall-clock timestamp above the seeded row's
     # created_at (>= LEGACY_TS_FLOOR, so it is translated, not used as-is).
-    pkg["extract_daemon"]._record_extract_pass(
-        conn, now - 300, "ok window=30m scanned=1",
+    conn.execute(
+        "INSERT INTO events (session_id, kind, target, summary, created_at) "
+        "VALUES ('', 'extract_pass', ?, 'ok window=30m scanned=1', ?)",
+        (str(now - 300), now),
     )
-    assert pkg["extract_daemon"]._last_extract_rowid(conn) == rowid
+    # Put the database back to its pre-journal state and install again.
+    conn.execute(f"DROP TRIGGER IF EXISTS {local_ingest.TRIGGER}")
+    conn.execute(f"DELETE FROM {local_ingest.JOURNAL}")
+    conn.execute(f"DELETE FROM {local_ingest.POSITIONS}")
+    conn.execute(
+        "DELETE FROM vector_maintenance_state WHERE name='local_ingest_install'")
+    conn.commit()
+    assert local_ingest.ensure(conn)
+    seq = conn.execute(
+        f"SELECT seq FROM {local_ingest.JOURNAL} WHERE uuid=?", (uid,)
+    ).fetchone()[0]
+    assert pkg["extract_daemon"]._last_extract_position(conn) == seq
+    assert "no_dialog" in pkg["extract_daemon"].run_extract_pass(force=True)
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -200,7 +212,7 @@ def test_run_extract_pass_covers_gap_and_late_ingest(tmp_path, monkeypatch):
     conn.commit()
     out1 = pkg["extract_daemon"].run_extract_pass(force=True)
     assert "ok" in out1
-    assert pkg["extract_daemon"]._last_extract_rowid(conn) > 0
+    assert pkg["extract_daemon"]._last_extract_position(conn) > 0
 
     # Late arrival: created_at hours below the 1-minute window AND below the
     # cursor's wall-clock — only a fresh rowid keeps it visible.

@@ -20,6 +20,10 @@ The reset keeps the DB's existing HLC high-water mark and changes only the
 writer id, so a post-reset local write still dominates anything already
 observed (including a future-skewed remote HLC). Historical rows keep their
 `origin_node` — that history already lives in the copied DB.
+
+The reset also empties the clone's local-ingest journal and zeroes its
+learning-loop positions: the copied dialog was ingested (and reviewed) by the
+source machine, so the clone's loops start from its own first ingest.
 """
 from __future__ import annotations
 
@@ -32,6 +36,7 @@ from pathlib import Path
 from ..config import DB_PATH, STORAGE_PROFILE
 from ..helpers import gen_global_id
 from ..storage import connect as open_storage_connection
+from .. import local_ingest
 from . import identity as sync_identity
 from .capture import is_migrated
 
@@ -109,6 +114,12 @@ def reset_node(db_path: Path, do_apply: bool) -> int:
                 "UPDATE sync_state SET node_id=? WHERE id=1", (new,)
             )
             conn.execute("DELETE FROM sync_peer_vv")
+            # The copied history was ingested by the source machine, not by
+            # this clone: start its local-ingest journal empty and its
+            # learning-loop positions at zero, and mark the journal installed
+            # so the first bootstrap does not claim the copied rows. The
+            # trigger goes in here too — the first local ingest is journaled.
+            local_ingest.reset(conn)
             conn.execute("COMMIT")
         except Exception:
             conn.rollback()

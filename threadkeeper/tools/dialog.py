@@ -168,6 +168,10 @@ def ingest(max_msgs: int = 5000) -> str:
     `max_msgs` bounds the new messages taken from each CLI."""
     conn = get_db()
     _ensure_session(conn)
+    from .. import local_ingest
+    if not local_ingest.ensure(conn, wait_s=5.0):
+        return ("ERR: ingest deferred — the local-ingest journal is not "
+                "installed yet (database busy); nothing was written, retry")
     new_msgs, files = _ingest_all(conn, max_msgs=max_msgs)
     total = conn.execute(
         "SELECT COUNT(*) c FROM dialog_messages"

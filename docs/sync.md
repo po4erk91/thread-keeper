@@ -234,6 +234,23 @@ captured — a plain file copy could miss them), then migrates in a transaction,
 and is idempotent. Installing the feature without migrating leaves an existing
 user completely unaffected (sync stays off).
 
+### Operator order for `--apply`
+
+`--apply` migrates the configured database only: a `--db` path that is not the
+configured one is refused before the backup and before any write (point
+`THREADKEEPER_DB` at it instead). Its first write, in its own transaction,
+installs the local-ingest journal while the database is still single-node, so
+the whole history is journaled and each loop keeps its unprocessed tail.
+
+1. Before the backup is taken: stop the exchange, the hosts, ingest and every
+   other process that writes to the database.
+2. Run `tk-sync-migrate --apply`.
+3. Resume only after checking `sync_state.sync_schema_version`, the capture
+   triggers (`<table>__sync_ai/au/ad`) and the journal trigger
+   (`dialog_messages__local_ingest_ai`).
+4. If it fails after its first commit, do not run `--apply` again on the
+   half-migrated database: restore the backup, check it, then retry.
+
 ## Cloning a DB / replica identity
 
 The `node_id` lives inside the DB (`sync_state`), so **copying a migrated
@@ -266,15 +283,103 @@ history is already present in the copied DB. An identity file/DB mismatch check
 is defense-in-depth but cannot detect a full state-dir copy, so this explicit
 reset is the required path.
 
+The reset also empties the clone's local-ingest journal and zeroes its
+learning-loop positions (see below): the copied dialog was ingested by the
+source machine, so the clone's loops start from its own first ingest.
+
+## Learning loops and replicated dialog
+
+`dialog_messages` replicates; the marks that say "this row was reviewed" do
+not. Left alone, every node's shadow reviewer, extract daemon and dialectic
+miner would process the same synced rows (N machines ≈ N× LLM spend on one
+window). They do not, because each loop reads only dialog **this node ingested
+itself**.
+
+`origin_node` cannot tell that: the capture trigger rewrites it on every local
+`UPDATE`, so it names the last writer. Instead each database keeps a
+node-local, never-replicated, never-pruned journal:
+
+| Table | Holds |
+| --- | --- |
+| `dialog_local_ingest(seq, uuid)` | one row per dialog message inserted on this node outside a sync apply; `seq` is monotonic and survives `VACUUM` and row deletion |
+| `learning_positions(role, seq)` | how far `shadow_review`, `extract` and `dialectic_mine` have read |
+| `dialectic_batch_items(task_id, dialog_uuid)` | the exact rows a validator child was shown |
+
+An `AFTER INSERT` trigger on `dialog_messages` fills the journal unless the
+insert is a sync apply. Journal rows are never deleted, so the proof of local
+ingest outlives the dialog row. The three loops read
+`dialog_local_ingest JOIN dialog_messages WHERE seq > position`: a peer's rows
+are not scanned and do not use up a pass's row limit. The `*_pass` events are
+still written for status and telemetry, but they are no longer cursors, and
+`events.target` is informational.
+
+What this guarantees: **a row that reached a node only through sync is never
+processed there.** It does not make one node the single owner of a `uuid`: if
+a dialog is deleted and the same transcript is then ingested independently on
+another node, both consider it theirs.
+
+Consequences to plan for:
+
+- A node whose loops are switched off has nobody reviewing its dialog. Peers
+  do not pick it up.
+- The journal is installed once, in one transaction, by the first start of a
+  version that has it. On a database that never synced, every existing row is
+  journaled (all of it is local) and each loop continues after its old cursor;
+  a row that reused a freed rowid at or below that cursor counts as read. On a
+  database that **already syncs** there is no reliable way to tell which
+  historical rows were ingested here, so the journal starts empty and the
+  positions at zero: dialog ingested before the upgrade and not yet reviewed,
+  and the backlog of pending dialectic observations, are not processed
+  automatically. Everything ingested afterwards is.
+- Until the journal is installed (a busy database can postpone it), ingest and
+  bundle import write nothing and the loops stand down; all of them retry.
+
+### Dialectic validator
+
+Observations and their leases replicate, `tasks` do not. On a synced database
+the validator therefore works only on observations whose `dialog_uuid` is in
+the local journal, on every read and every write:
+
+| Observation | Handled by this node |
+| --- | --- |
+| dialog in the journal, dialog row present | fully |
+| dialog in the journal, dialog row deleted | never batched; closed by the 30-day stale rule |
+| dialog not in the journal | never changed, whatever its lease or age |
+
+A batch is leased under a task id chosen up front, and its composition is
+stored with the lease. When the task ends, rows it was shown are settled by
+its exit code; rows that carry the lease but were not shown go back to the
+queue. A database that never synced treats every observation as its own.
+
+### Upgrading a syncing pair
+
+`dialectic_observations.requeue_count` is a replicated column, added at start
+by any version that has this change. A peer that lacks it rejects a whole
+batch that carries an observation, whether or not the validator runs anywhere.
+
+1. Stop the exchange (`THREADKEEPER_SYNC_INTERVAL_S=0`, or stop the hosts)
+   before upgrading the first node.
+2. Upgrade and start every node once.
+3. Check the column exists on each database
+   (`PRAGMA table_info(dialectic_observations)`), then resume the exchange.
+
+Rolling back:
+
+- Rolling back **the program only** keeps the upgraded schema, which older
+  versions accept. Their cursors in `events` are stale, though: keep all four
+  loops off (`THREADKEEPER_SHADOW_REVIEW_INTERVAL_S`,
+  `THREADKEEPER_EXTRACT_INTERVAL_S`, `THREADKEEPER_DIALECTIC_MINE_INTERVAL_S`,
+  `THREADKEEPER_DIALECTIC_VALIDATE_INTERVAL_S` = 0) and run no manual passes
+  until the fixed version is back.
+- Restoring **a database backup** taken before the upgrade brings back a
+  database without the column: keep the exchange stopped until that node has
+  started on the new version again.
+
+Turning the validator on is a separate decision: it spends model time on the
+node's own pending observations.
+
 ## Status / follow-ups
 
-- **Learning-loop double-processing.** Once `dialog_messages` replicates, each
-  machine's shadow_review / extract / dialectic miners will independently
-  process the *same* synced rows → the same lessons/claims minted on every node
-  (N machines ≈ N× LLM spend on one window; write-time dedup soaks some of it).
-  Planned fix: scope those loops to locally-ingested rows (`origin_node = self`),
-  or replicate the loop cursors/claims so work is done once. The cursor/claim
-  bookkeeping already lives in node-local tables, so this is additive.
 - Counter columns (`skill_usage.*_count`) merge by LWW for now (an increment on
   the losing side is dropped); a per-node partial-count CRDT summed at read
   (G-Counter style) fits the schema as a follow-up.

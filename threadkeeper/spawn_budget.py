@@ -510,7 +510,11 @@ def _parse_spawned_task_id(result: str) -> Optional[str]:
 
 # Roles whose loop re-runs a failed child itself (with the pass identity a
 # blind continuation would lack); a watchdog continuation would double-spawn.
-_SELF_RETRYING_ROLES = frozenset({"model_router", "proposal_verifier"})
+# dialectic_validator: its batch is leased under the task id it started with;
+# only the next validator pass may re-select the rows and record a new batch.
+_SELF_RETRYING_ROLES = frozenset({
+    "model_router", "proposal_verifier", "dialectic_validator",
+})
 
 
 def _record_retry_skipped(conn, task_id: str, summary: str, *, terminal: bool = False) -> None:

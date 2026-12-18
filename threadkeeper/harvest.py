@@ -78,6 +78,8 @@ def _native_agent_predicate(column: str) -> tuple[str, list]:
 
 def harvest_exclusion_cte(
     cte_name: str = "harvest_excluded_sessions",
+    *,
+    local_only: bool = False,
 ) -> tuple[str, list]:
     """Return a recursive CTE listing sessions excluded from harvest.
 
@@ -89,7 +91,22 @@ def harvest_exclusion_cte(
     through tasks.parent_cid -> tasks.spawned_cid, so descendants of the
     autonomous review tree stay excluded even when their own prompt lacks the
     daemon spawn marker.
+
+    `local_only` limits the dialog-marker scan to rows this node ingested
+    (see `local_ingest`). The automatic learning loops read only such rows,
+    so a peer's replicated history must neither cost them a scan nor exclude
+    a local session that happens to share a session id. The task-based roots
+    are node-local already and stay as they are.
     """
+    dialog_source = "dialog_messages"
+    if local_only:
+        from .local_ingest import JOURNAL
+        # Driven from the journal (CROSS JOIN pins the order), so the scan
+        # costs this node's own rows and never walks replicated history.
+        dialog_source = (
+            f"{JOURNAL} li CROSS JOIN dialog_messages "
+            "ON dialog_messages.uuid = li.uuid"
+        )
     dialog_marker_sql, dialog_marker_params = session_marker_predicate("content")
     prompt_prefix_sql, prompt_prefix_params = _internal_prompt_prefix_predicate(
         "prompt"
@@ -99,7 +116,7 @@ def harvest_exclusion_cte(
         f"WITH RECURSIVE {cte_name}(session_id) AS ("
         "  SELECT spawned_cid FROM tasks WHERE spawned_cid IS NOT NULL "
         "  UNION "
-        "  SELECT DISTINCT session_id FROM dialog_messages "
+        f"  SELECT DISTINCT session_id FROM {dialog_source} "
         "  WHERE session_id IS NOT NULL AND role='user' "
         f"  AND ({dialog_marker_sql}) "
         "  UNION "

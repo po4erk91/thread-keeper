@@ -34,6 +34,12 @@ class SemanticBundleError(RuntimeError):
     """Raised when a semantic bundle cannot be safely exported or imported."""
 
 
+class SemanticBundleNotReadyError(SemanticBundleError):
+    """The destination's local-ingest journal is not installed yet.
+
+    Nothing was written; the same import can simply be repeated."""
+
+
 @dataclass(frozen=True)
 class SemanticBundleResult:
     destination: Path
@@ -1073,6 +1079,17 @@ def import_semantic_bundle(
             skill = _stage_skill(conn, stack, record, destination_namespace)
             if skill is not None:
                 staged.append(skill)
+        # A bundle may carry dialog rows, and the destination may be opened
+        # by explicit path without going through bootstrap_db. Imported dialog
+        # must land in the local-ingest journal like any other local ingest.
+        from . import local_ingest
+        if not local_ingest.ensure(conn, wait_s=5.0):
+            # Staged skills live in temporary directories the exit
+            # stack removes; nothing has been published.
+            raise SemanticBundleNotReadyError(
+                "destination is busy: the local-ingest journal is not "
+                "installed yet; nothing was imported, retry"
+            )
         try:
             conn.execute("BEGIN IMMEDIATE")
             _ensure_mapping_table(conn)

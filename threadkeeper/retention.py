@@ -190,9 +190,17 @@ def _rebase_dialog_cursors_to_created_at(conn: sqlite3.Connection) -> int:
     is below the rebased timestamp is skipped once — the same one-time cost
     as the original #69 legacy migration — which is why this runs only around
     an actual VACUUM instead of storing created_at cursors permanently.
-    Returns the number of cursors rebased."""
+    Returns the number of cursors rebased.
+
+    Once the local-ingest journal is installed there is nothing to rebase:
+    the loops keep their positions as journal seqs in `learning_positions`,
+    which VACUUM cannot renumber, and the pass events are telemetry only.
+    Writing a rebased event then would only look like a fresh pass."""
+    from . import local_ingest
     from .helpers import LEGACY_TS_FLOOR, resolve_ingest_watermark
 
+    if local_ingest.ready(conn):
+        return 0
     rebased = 0
     for kind in _DIALOG_CURSOR_EVENT_KINDS:
         try:
@@ -258,11 +266,12 @@ def _vacuum(conn: sqlite3.Connection) -> str:
 
     dialog_messages and (post re-id migration) notes have TEXT primary keys,
     so VACUUM may renumber their implicit rowids once deletions left gaps.
-    Three things depend on those rowids: the shadow/miner/extract ingest
-    cursors and the external-content dialog_fts / notes_fts indexes
-    (`content_rowid='rowid'`). Protocol: rebase the cursors to created_at
-    form first, VACUUM, then rebuild the FTS indexes. Mirrors the manual
-    `db_compact` tool."""
+    The external-content dialog_fts / notes_fts indexes
+    (`content_rowid='rowid'`) depend on those rowids, and so do the legacy
+    shadow/miner/extract cursors of a database whose local-ingest journal is
+    not installed yet. Protocol: rebase such legacy cursors to created_at
+    form (a no-op once the journal holds the positions), VACUUM, then rebuild
+    the FTS indexes. Mirrors the manual `db_compact` tool."""
     rebased = _rebase_dialog_cursors_to_created_at(conn)
     try:
         conn.commit()  # VACUUM cannot run inside a transaction

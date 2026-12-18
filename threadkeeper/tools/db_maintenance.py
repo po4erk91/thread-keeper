@@ -152,10 +152,10 @@ def db_compact() -> str:
             _ensure_session(conn)
             before = DB_PATH.stat().st_size
             t0 = time.time()
-            # Rebase the rowid ingest cursors (shadow/miner/extract) to their
-            # created_at form BEFORE the vacuum: renumbered rowids would
-            # silently invalidate them. Harmless if the vacuum then skips —
-            # the legacy-form watermark translates straight back on next read.
+            # Only for a database whose local-ingest journal is not installed
+            # yet: rebase the legacy rowid cursors (shadow/miner/extract) to
+            # their created_at form BEFORE the vacuum. With the journal the
+            # positions are journal seqs and this is a no-op.
             from ..retention import (
                 _rebase_dialog_cursors_to_created_at,
                 _rebuild_content_fts,

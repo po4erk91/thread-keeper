@@ -40,7 +40,7 @@ def test_shadow_window_headers_carry_session_and_day(fresh_mp):
         ("always rerun the failing check before blaming the code " * 3,),
     )
     conn.commit()
-    dump, *_ = shadow_review._collect_window(conn, 0, 10**10)
+    dump, *_ = shadow_review._collect_window(conn, 0)
     assert "[user @session=abcdef123456 day=2026-11-06]" in dump
 
 

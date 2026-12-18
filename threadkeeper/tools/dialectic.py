@@ -835,14 +835,18 @@ async def dialectic_supersede(old_claim_id: str, new_claim: str,
 
 
 @write_tool(idempotent=True)
-def dialectic_observation_resolve(id: int, note: str = "") -> str:
+def dialectic_observation_resolve(id: int | str, note: str = "") -> str:
     """Mark a dialectic_observations buffer row 'processed' so the validator
     never re-interprets it. Called by the validator child after it has written
-    (or deliberately skipped) the observation's claims/evidence."""
+    (or deliberately skipped) the observation's claims/evidence.
+
+    `id` is an integer on a database that never migrated to sync and a string
+    on a migrated one; both forms are accepted on either."""
     conn = get_db()
     _ensure_session(conn)
+    oid = id.strip() if isinstance(id, str) else id
     r = conn.execute(
-        "SELECT status FROM dialectic_observations WHERE id=?", (int(id),)
+        "SELECT status FROM dialectic_observations WHERE id=?", (oid,)
     ).fetchone()
     if not r:
         return f"ERR observation_not_found={id}"
@@ -852,7 +856,7 @@ def dialectic_observation_resolve(id: int, note: str = "") -> str:
     conn.execute(
         "UPDATE dialectic_observations SET status='processed', processed_at=?, "
         "claimed_at=NULL, claimed_by_task=NULL WHERE id=?",
-        (now_t, int(id)),
+        (now_t, oid),
     )
     _emit(conn, "dialectic_observation_resolve", target=str(id), summary=note[:140])
     conn.commit()

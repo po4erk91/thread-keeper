@@ -68,7 +68,7 @@ def _seed_dialog(conn, role, content, ts, session_id="sess-x"):
 def test_cursor_initial_is_zero(tmp_path, monkeypatch):
     pkg = _bootstrap(tmp_path, monkeypatch)
     conn = pkg["db"].get_db()
-    assert pkg["shadow_review"]._last_shadow_rowid(conn) == 0
+    assert pkg["shadow_review"]._last_shadow_position(conn) == 0
 
 
 def test_cursor_reads_summary_from_events(tmp_path, monkeypatch):
@@ -77,13 +77,13 @@ def test_cursor_reads_summary_from_events(tmp_path, monkeypatch):
     pkg["shadow_review"]._record_shadow_pass(conn, 12345, "no_window")
     pkg["shadow_review"]._record_shadow_pass(conn, 67890, "too_short")
     # most-recent wins
-    assert pkg["shadow_review"]._last_shadow_rowid(conn) == 67890
+    assert pkg["shadow_review"]._last_shadow_position(conn) == 67890
 
 
 def test_collect_window_returns_nothing_when_empty(tmp_path, monkeypatch):
     pkg = _bootstrap(tmp_path, monkeypatch)
     conn = pkg["db"].get_db()
-    dump, hw, n_chars, _ = pkg["shadow_review"]._collect_window(conn, 0, 3600)
+    dump, hw, n_chars, _ = pkg["shadow_review"]._collect_window(conn, 0)
     assert dump == "" and n_chars == 0
 
 
@@ -101,7 +101,7 @@ def test_collect_window_skips_rows_at_or_below_floor_rowid(tmp_path, monkeypatch
     fresh_rowid = conn.execute(
         "SELECT MAX(rowid) FROM dialog_messages"
     ).fetchone()[0]
-    dump, hw, n_chars, _ = pkg["shadow_review"]._collect_window(conn, floor, 3600)
+    dump, hw, n_chars, _ = pkg["shadow_review"]._collect_window(conn, floor)
     assert "fresh message" in dump
     assert "old message" not in dump
     assert hw == fresh_rowid
@@ -119,14 +119,14 @@ def test_collect_window_picks_up_late_out_of_order_ingest(tmp_path, monkeypatch)
     _seed_dialog(conn, "user", "fresh forward message advancing the cursor",
                  now - 10)
     conn.commit()
-    dump1, hw1, n1, _ = pkg["shadow_review"]._collect_window(conn, 0, 3600)
+    dump1, hw1, n1, _ = pkg["shadow_review"]._collect_window(conn, 0)
     assert "fresh forward message" in dump1
     # Now a late/out-of-order row lands: created_at is far BELOW the cursor's
     # transcript time, but its rowid is higher (ingested later).
     _seed_dialog(conn, "user", "late backfilled resumed-session message",
                  now - 5000, session_id="resumed-sess")
     conn.commit()
-    dump2, hw2, n2, _ = pkg["shadow_review"]._collect_window(conn, hw1, 3600)
+    dump2, hw2, n2, _ = pkg["shadow_review"]._collect_window(conn, hw1)
     assert "late backfilled resumed-session message" in dump2
     assert hw2 > hw1
 
@@ -165,7 +165,7 @@ def test_collect_window_excludes_shadow_observer_sessions(
                  now - 14, session_id="review-sess-2")
     conn.commit()
 
-    dump, _, n_chars, _ts = pkg["shadow_review"]._collect_window(conn, 0, 3600)
+    dump, _, n_chars, _ts = pkg["shadow_review"]._collect_window(conn, 0)
     assert "flaky network in WDA" in dump
     assert "WDA start, read networksetup" in dump
     assert "SHADOW LEARNING OBSERVER" not in dump
@@ -211,7 +211,7 @@ def test_collect_window_excludes_codex_spawned_marker_sessions(
     )
     conn.commit()
 
-    dump, _, n_chars, _ts = pkg["shadow_review"]._collect_window(conn, 0, 3600)
+    dump, _, n_chars, _ts = pkg["shadow_review"]._collect_window(conn, 0)
     assert "foreground English prompt" in dump
     assert "fake-child-learning" not in dump
     assert "You were spawned" not in dump
@@ -257,7 +257,7 @@ def test_collect_window_excludes_native_agent_parent_lineage(
     )
     conn.commit()
 
-    dump, _, n_chars, _ts = pkg["shadow_review"]._collect_window(conn, 0, 3600)
+    dump, _, n_chars, _ts = pkg["shadow_review"]._collect_window(conn, 0)
     assert "foreground English prompt" in dump
     assert "fake native-agent preference" not in dump
     assert "Native agent analysis" not in dump
@@ -290,7 +290,7 @@ def test_collect_window_strips_tool_results_keeps_thinking(
                  now - 25, session_id="real")
     conn.commit()
 
-    dump, _, n_chars, _ts = pkg["shadow_review"]._collect_window(conn, 0, 3600)
+    dump, _, n_chars, _ts = pkg["shadow_review"]._collect_window(conn, 0)
     # Tool results stripped
     assert "[tool_result]" not in dump
     assert "[tool_call]" not in dump
@@ -312,7 +312,7 @@ def test_collect_window_caps_long_messages(tmp_path, monkeypatch):
     huge = "X" * 5000  # well above the 1500-cap per-turn
     _seed_dialog(conn, "user", huge, int(time.time()) - 5)
     conn.commit()
-    dump, _, n_chars, _ts = pkg["shadow_review"]._collect_window(conn, 0, 3600)
+    dump, _, n_chars, _ts = pkg["shadow_review"]._collect_window(conn, 0)
     # capped to 1500 + ellipsis char ≈ 1501
     assert n_chars <= 1502
     assert "…" in dump
@@ -329,14 +329,14 @@ def test_collect_window_stops_at_char_budget_and_keeps_the_rest(tmp_path, monkey
     conn.commit()
     rowids = [r[0] for r in conn.execute("SELECT rowid FROM dialog_messages ORDER BY rowid")]
 
-    first, high_water, _, _ = shadow._collect_window(conn, 0, 3600)
+    first, high_water, _, _ = shadow._collect_window(conn, 0)
 
     assert len(first) <= 4000
     assert "turn-0" in first and "turn-1" in first and "turn-2" not in first
     assert high_water == rowids[1]
     rest = []
     while high_water < rowids[-1]:
-        dump, high_water, _, _ = shadow._collect_window(conn, high_water, 3600)
+        dump, high_water, _, _ = shadow._collect_window(conn, high_water)
         assert dump and len(dump) <= 4000
         rest.append(dump)
     assert all(f"turn-{index}" in "".join(rest) for index in range(2, 6))
@@ -373,7 +373,7 @@ class _TrackingConnection:
 
     def execute(self, sql, params=()):
         cursor = self.conn.execute(sql, params)
-        if "SELECT rowid, role, content, created_at, session_id" in sql:
+        if "SELECT li.seq AS seq, dialog_messages.role AS role" in sql:
             self.cursor = _TrackingCursor(cursor, self.fail_after)
             return self.cursor
         return cursor
@@ -392,9 +392,9 @@ def test_collect_window_closes_incremental_cursor(tmp_path, monkeypatch, mode):
     tracked = _TrackingConnection(conn, fail_after=1 if mode == "failure" else None)
     if mode == "failure":
         with pytest.raises(RuntimeError, match="cursor read failed"):
-            shadow._collect_window(tracked, 0, 3600)
+            shadow._collect_window(tracked, 0)
     else:
-        dump, high_water, count, oldest = shadow._collect_window(tracked, 0, 3600)
+        dump, high_water, count, oldest = shadow._collect_window(tracked, 0)
         expected_rows = 1 if mode == "budget" else 4
         expected = "\n".join(
             f"[user @session=sess-x day={time.strftime('%Y-%m-%d', time.gmtime(now + i))}]\n"
@@ -420,7 +420,7 @@ def test_collect_window_does_not_allocate_unread_large_bodies(tmp_path, monkeypa
     del body
     tracemalloc.start()
     try:
-        dump, high_water, count, oldest = shadow._collect_window(conn, 0, 3600)
+        dump, high_water, count, oldest = shadow._collect_window(conn, 0)
         _, peak = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
@@ -440,10 +440,10 @@ def test_collect_window_keeps_row_cap(tmp_path, monkeypatch):
     for index in range(4):
         _seed_dialog(conn, "user", f"turn-{index}", now + index)
     conn.commit()
-    dump, high_water, _, _ = shadow._collect_window(conn, 0, 3600)
+    dump, high_water, _, _ = shadow._collect_window(conn, 0)
     assert high_water == 3
     assert "turn-2" in dump and "turn-3" not in dump
-    rest, high_water, _, _ = shadow._collect_window(conn, high_water, 3600)
+    rest, high_water, _, _ = shadow._collect_window(conn, high_water)
     assert high_water == 4 and "turn-3" in rest
 
 def test_collect_window_reads_unresolved_dialog_only_in_the_owner_process(tmp_path, monkeypatch):
@@ -464,14 +464,14 @@ def test_collect_window_reads_unresolved_dialog_only_in_the_owner_process(tmp_pa
     )
     conn.commit()
 
-    owner_dump, _, _, _ = shadow._collect_window(conn, 0, 3600)
+    owner_dump, _, _, _ = shadow._collect_window(conn, 0)
     assert "unresolved dialog turn" in owner_dump
     assert "other project dialog turn" in owner_dump
 
     import threadkeeper.memory_access as memory_access
     monkeypatch.setattr(memory_access, "current_access",
                         lambda: MemoryAccess("propose", "prj_aaaaaaaaaaaaaaaaaaaa"))
-    child_dump, _, _, _ = shadow._collect_window(conn, 0, 3600)
+    child_dump, _, _, _ = shadow._collect_window(conn, 0)
     assert child_dump == ""
 
 
@@ -516,10 +516,10 @@ def test_shadow_skips_assistant_only_and_resumes_with_the_next_user(tmp_path, mo
     monkeypatch.setattr(spawn_mod, "spawn", lambda **kw: calls.append(kw["prompt"]) or "ok task=t")
     preview = mcp._tool_manager._tools["shadow_review_run"].fn(dry_run=True)
     assert "would_spawn=no" in preview
-    assert shadow._last_shadow_rowid(conn) == 0
+    assert shadow._last_shadow_position(conn) == 0
     assert shadow.run_shadow_pass(scheduled=True) == "no_window reason=no_user_message"
     assert not calls
-    assert shadow._last_shadow_rowid(conn) == 4
+    assert shadow._last_shadow_position(conn) == 4
 
     _seed_dialog(conn, "user", "Check the release process", now - 5)
     _seed_dialog(conn, "assistant", "new reply", now - 4)
@@ -632,7 +632,7 @@ def test_run_shadow_pass_spawn_err_does_not_advance_cursor(
 
     out = pkg["shadow_review"].run_shadow_pass(force=True)
     assert out.startswith("ERR spawn budget")
-    assert pkg["shadow_review"]._last_shadow_rowid(conn) == 0
+    assert pkg["shadow_review"]._last_shadow_position(conn) == 0
 
     monkeypatch.setattr(
         spawn_mod, "spawn",
@@ -712,7 +712,7 @@ def test_run_shadow_pass_single_flight_when_child_running(tmp_path, monkeypatch)
     out = pkg["shadow_review"].run_shadow_pass(force=True)
     assert out == "shadow_child_running n=1"
     # Cursor does not advance; retry the same window when the child exits.
-    assert pkg["shadow_review"]._last_shadow_rowid(conn) == 0
+    assert pkg["shadow_review"]._last_shadow_position(conn) == 0
 
 
 def test_run_shadow_pass_single_flight_lock_race(tmp_path, monkeypatch):
@@ -832,7 +832,7 @@ def test_mcp_shadow_review_run_dry_run(tmp_path, monkeypatch):
     assert "would_spawn=yes" in out
     assert "We learned X" in out
     # cursor MUST NOT advance on dry_run
-    assert pkg["shadow_review"]._last_shadow_rowid(conn) == 0
+    assert pkg["shadow_review"]._last_shadow_position(conn) == 0
 
 
 def test_daemon_does_not_start_in_slim_child(tmp_path, monkeypatch):

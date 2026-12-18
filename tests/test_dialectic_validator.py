@@ -612,6 +612,11 @@ def test_finished_task_claims_are_requeued(tmp_path, monkeypatch):
         "UPDATE dialectic_observations SET claimed_at=?, claimed_by_task='tk_done'",
         (now - 60,),
     )
+    # The batch the child was shown, as run_validate_pass records it.
+    conn.execute(
+        "INSERT INTO dialectic_batch_items(task_id, dialog_uuid) "
+        "SELECT 'tk_done', dialog_uuid FROM dialectic_observations"
+    )
     conn.execute(
         "INSERT INTO tasks (id, pid, parent_cid, spawned_cid, cwd, prompt, "
         "started_at, ended_at, return_code) VALUES "
@@ -647,6 +652,11 @@ def test_finished_claims_requeued_even_when_validator_running(tmp_path, monkeypa
     conn.execute(
         "UPDATE dialectic_observations SET claimed_at=?, claimed_by_task='tk_done'",
         (now - 60,),
+    )
+    # The batch the child was shown, as run_validate_pass records it.
+    conn.execute(
+        "INSERT INTO dialectic_batch_items(task_id, dialog_uuid) "
+        "SELECT 'tk_done', dialog_uuid FROM dialectic_observations"
     )
     prompt = "You are a DIALECTIC VALIDATOR for thread-keeper's user model."
     conn.execute(
@@ -772,6 +782,11 @@ def test_requeued_claims_increment_requeue_count(tmp_path, monkeypatch):
         "UPDATE dialectic_observations SET claimed_at=?, claimed_by_task='tk_done'",
         (now - 60,),
     )
+    # The batch the child was shown, as run_validate_pass records it.
+    conn.execute(
+        "INSERT INTO dialectic_batch_items(task_id, dialog_uuid) "
+        "SELECT 'tk_done', dialog_uuid FROM dialectic_observations"
+    )
     conn.execute(
         "INSERT INTO tasks (id, pid, parent_cid, spawned_cid, cwd, prompt, "
         "started_at, ended_at, return_code) VALUES "
@@ -819,12 +834,17 @@ def test_poisoned_observations_terminally_skipped(tmp_path, monkeypatch):
     assert summary == "poison_skip processed=1 max_requeues=3"
 
 
-def test_ensure_requeue_column_idempotent(tmp_path, monkeypatch):
+def test_bootstrap_adds_requeue_column_to_an_older_database(tmp_path, monkeypatch):
+    """The column replicates, so it must exist whether or not the validator
+    ever runs on this node: bootstrap adds it, not the validator pass."""
     pkg = _bootstrap(tmp_path, monkeypatch)
-    dv = pkg["dialectic_validator"]
     conn = pkg["db"].get_db()
-    dv._ensure_requeue_column(conn)
-    dv._ensure_requeue_column(conn)
+    conn.execute("ALTER TABLE dialectic_observations DROP COLUMN requeue_count")
+    conn.commit()
+    conn.close()
+    pkg["db"].bootstrap_db(force=True)
+    pkg["db"].bootstrap_db(force=True)
+    conn = pkg["db"].get_db()
     cols = [
         r["name"] for r in conn.execute(
             "PRAGMA table_info(dialectic_observations)"
@@ -894,6 +914,11 @@ def _claim_for_finished_task(conn, return_code):
     conn.execute(
         "UPDATE dialectic_observations SET claimed_at=?, claimed_by_task='tk_done'",
         (now - 60,),
+    )
+    # The batch the child was shown, as run_validate_pass records it.
+    conn.execute(
+        "INSERT INTO dialectic_batch_items(task_id, dialog_uuid) "
+        "SELECT 'tk_done', dialog_uuid FROM dialectic_observations"
     )
     conn.execute(
         "INSERT INTO tasks (id, pid, parent_cid, spawned_cid, cwd, prompt, "

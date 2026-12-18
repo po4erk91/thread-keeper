@@ -23,13 +23,14 @@ from pathlib import Path
 from typing import Optional
 
 from .._mcp import read_tool, write_tool
+from .. import local_ingest
 from ..db import get_db
 from ..helpers import fmt_age
 from ..identity import _ensure_session
 from ..shadow_review import (
     SHADOW_REVIEW_PROMPT,
     _collect_window,
-    _last_shadow_rowid,
+    _last_shadow_position,
     _record_shadow_pass,
     _window_skip_reason,
     run_shadow_pass,
@@ -51,24 +52,27 @@ def shadow_review_run(force: bool = False, dry_run: bool = False) -> str:
 
     `dry_run=True` short-circuits before the spawn — returns the dialog
     dump that WOULD be evaluated, plus n_chars and high-water cursor. No
-    spawn. No cursor advance. Use this to inspect candidate windows
-    before paying for an evaluator child.
+    spawn. No position advance. It reads the same locally ingested window and
+    applies the same skip rules as a real pass. Use this to inspect candidate
+    windows before paying for an evaluator child.
     """
     conn = get_db()
     _ensure_session(conn)
     if dry_run:
-        floor = _last_shadow_rowid(conn)
+        if not local_ingest.ensure(conn):
+            return "dry_run: journal_not_ready would_spawn=no"
+        floor = _last_shadow_position(conn)
         user_turns: list[str] = []
         dump, high_water, n_chars, oldest_ts = _collect_window(
-            conn, floor, SHADOW_REVIEW_WINDOW_S, user_turns=user_turns,
+            conn, floor, user_turns=user_turns,
         )
         skip = _window_skip_reason(user_turns, n_chars, oldest_ts)
         if skip.startswith("no_window"):
-            return f"dry_run: {skip} high_water_rowid={high_water} would_spawn=no"
+            return f"dry_run: {skip} high_water_seq={high_water} would_spawn=no"
         head = dump[:2000]
         suffix = "…(truncated for display)" if len(dump) > 2000 else ""
         return (
-            f"dry_run: n_chars={n_chars} high_water_rowid={high_water} "
+            f"dry_run: n_chars={n_chars} high_water_seq={high_water} "
             f"min_chars={SHADOW_REVIEW_MIN_CHARS} "
             f"would_spawn={'no' if skip else 'yes'}\n\n"
             f"--- prompt preview ---\n"
@@ -164,24 +168,21 @@ def shadow_review_status(snapshot_path: str = "") -> str:
     this read-only status call never writes it."""
     conn = get_db()
     _ensure_session(conn)
-    floor = _last_shadow_rowid(conn)
+    floor = _last_shadow_position(conn)
     now = int(time.time())
-    # Cursor is an ingest-order rowid (#69); derive a human age from the
-    # transcript timestamp of the row it points at, if that row still exists.
+    # The position is a local-ingest journal seq; derive a human age from the
+    # transcript timestamp of the row behind it, if that row still exists.
     age_s = None
-    if floor:
-        wm = conn.execute(
-            "SELECT created_at FROM dialog_messages WHERE rowid=?", (floor,)
-        ).fetchone()
-        if wm and wm["created_at"]:
-            age_s = now - int(wm["created_at"])
+    created_at = local_ingest.created_at_of(conn, floor)
+    if created_at:
+        age_s = now - created_at
     lines = [
         f"interval_s={SHADOW_REVIEW_INTERVAL_S:.0f} "
         f"window_s={SHADOW_REVIEW_WINDOW_S} "
         f"min_chars={SHADOW_REVIEW_MIN_CHARS}",
-        f"cursor_rowid={floor}" + (f" (watermark age={age_s}s)"
-                                   if age_s is not None else "") if floor
-        else "cursor_rowid=0 (no prior pass)",
+        f"cursor_seq={floor}" + (f" (watermark age={age_s}s)"
+                                 if age_s is not None else "") if floor
+        else "cursor_seq=0 (no prior pass)",
         "",
         "recent passes (newest first):",
     ]

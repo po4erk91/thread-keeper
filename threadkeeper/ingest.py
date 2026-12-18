@@ -30,6 +30,14 @@ from .skill_outcomes import classify_pending_outcomes
 _ingest_thread: Optional[threading.Thread] = None
 _initial_ingest_thread: Optional[threading.Thread] = None
 _ingest_lock = threading.Lock()
+# Set when the startup catch-up could not run because the local-ingest journal
+# was not installed yet. The live loop repeats the full pass once it is: files
+# older than the live window would otherwise stay out of the journal until the
+# next restart.
+_full_ingest_deferred = False
+_full_ingest_deferred_since = 0.0
+# Bounded wait for a postponed journal install before an ingest pass.
+_JOURNAL_WAIT_S = 5.0
 _ingest_recent_window_s = INGEST_RECENT_WINDOW_S
 _last_ingest_event_at = 0
 _INGEST_EVENT_IDLE_THROTTLE_S = 60
@@ -770,8 +778,16 @@ def _ingest_all(conn: sqlite3.Connection, max_msgs: int = 1_000_000) -> tuple[in
     `max_msgs` bounds each adapter separately. A shared budget went to the
     first adapter with a backlog (Claude Code always has one), so the history
     of a CLI that gained a parser later was never reached by the startup
-    catch-up, and live ingest only looks at recently modified files."""
+    catch-up, and live ingest only looks at recently modified files.
+
+    Writes nothing and returns (0, 0) until the local-ingest journal is
+    installed: a dialog row stored without a journal entry would never be
+    seen by the learning loops. `ingest_state` stays untouched, so the same
+    files are read again by the next pass."""
+    from . import local_ingest
     from .adapters import installed_adapters
+    if not local_ingest.ensure(conn, wait_s=_JOURNAL_WAIT_S):
+        return (0, 0)
     total = 0
     skipped = [0]
     files_seen = 0
@@ -814,8 +830,14 @@ def _ingest_recent_only(conn: sqlite3.Connection,
 
     Commits after EACH file so the background tick doesn't hold a long
     write lock — multi-writer contention (parent + children + ingester)
-    deadlocks fast otherwise."""
+    deadlocks fast otherwise.
+
+    Writes nothing and returns (0, 0) until the local-ingest journal is
+    installed (see `_ingest_all`)."""
+    from . import local_ingest
     from .adapters import installed_adapters
+    if not local_ingest.ensure(conn):
+        return (0, 0)
     cutoff = time.time() - max_age_s
     fresh: list[tuple[float, Path, object]] = []
     for adapter in installed_adapters():
@@ -1331,6 +1353,7 @@ def _start_background_ingester() -> None:
                             max_msgs=200,
                             max_age_s=_ingest_recent_window_s,
                         )
+                        _retry_deferred_full_ingest(bg_conn)
                         # Mark settled skill uses helped or corrected from
                         # the user turns that followed them.
                         classify_pending_outcomes(bg_conn)
@@ -1354,6 +1377,43 @@ def _start_background_ingester() -> None:
     _ingest_thread = start_daemon_thread("thread-keeper-live-ingest", _loop)
 
 
+def _run_full_ingest(conn: sqlite3.Connection) -> bool:
+    """The startup catch-up body. False when the journal is not ready and
+    nothing was ingested."""
+    from . import local_ingest
+    if not local_ingest.ensure(conn, wait_s=_JOURNAL_WAIT_S):
+        return False
+    _ingest_all(conn, max_msgs=INGEST_CAP_PER_CALL)
+    _backfill_dialog_fts_if_empty(conn)
+    backfill_cli_skill_signals(conn)
+    classify_pending_outcomes(conn)
+    return True
+
+
+def _retry_deferred_full_ingest(conn: sqlite3.Connection) -> bool:
+    """Repeat a deferred startup catch-up from the live loop. True when it ran."""
+    global _full_ingest_deferred
+    if not _full_ingest_deferred:
+        return False
+    from . import local_ingest
+    from .helpers import single_flight_lock
+    if not local_ingest.ensure(conn):
+        import logging
+        logging.getLogger(__name__).warning(
+            "startup ingest still deferred after %.0fs: the local-ingest "
+            "journal is not installed (database busy)",
+            time.time() - _full_ingest_deferred_since,
+        )
+        return False
+    with single_flight_lock("initial-ingest") as locked:
+        if not locked:
+            return False
+        if not _run_full_ingest(conn):
+            return False
+    _full_ingest_deferred = False
+    return True
+
+
 def _start_initial_ingest() -> None:
     """Run the bounded startup catch-up asynchronously and single-flight.
 
@@ -1374,10 +1434,16 @@ def _start_initial_ingest() -> None:
                 return
             conn = get_db()
             try:
-                _ingest_all(conn, max_msgs=INGEST_CAP_PER_CALL)
-                _backfill_dialog_fts_if_empty(conn)
-                backfill_cli_skill_signals(conn)
-                classify_pending_outcomes(conn)
+                if not _run_full_ingest(conn):
+                    global _full_ingest_deferred, _full_ingest_deferred_since
+                    _full_ingest_deferred = True
+                    _full_ingest_deferred_since = time.time()
+                    import logging
+                    logging.getLogger(__name__).warning(
+                        "startup ingest deferred: the local-ingest journal "
+                        "is not installed yet (database busy); the live "
+                        "ingest loop will repeat it"
+                    )
             finally:
                 conn.close()
 
