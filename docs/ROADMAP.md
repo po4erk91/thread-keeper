@@ -8,6 +8,35 @@ question. Below is the current work and the history behind it.
 
 ---
 
+## 2026-12-18 reviewer audit
+
+**Show confirmed failures when a worker's exit code is missing
+([#599](https://github.com/po4erk91/thread-keeper/issues/599)).**
+
+People checking background work can see an empty failure history after a
+worker stops because its subscription quota is exhausted and its exit code
+was not captured. The notifier already recognizes this case from the captured
+log, but status excludes every task with a missing code. Share the existing
+eligibility rule so both consumers agree. A missing code alone must remain
+unknown; keep clean or unavailable logs out of the failure list and preserve
+redaction, limits, and read-only access. This is remaining status work after
+completed #257, separate from the loop-summary and event-selection gaps in
+#577 and #580.
+
+Disposable paired checks confirmed the missing status entry and the notifier's
+existing detection. A known nonzero code restored the entry; clean-log and
+zero-exit controls stayed out of failures. Stored rows remained unchanged.
+The audit also rechecked the tracked memory, presentation, and claim-ownership
+gaps listed below. Current scheduling controls skipped unchanged work and
+paused after quota failures. Whole-pass cost and comparison outcomes remain
+partly unknown; no new token-waste issue was justified. Private usage figures
+stay outside this roadmap.
+
+Verification on fetched main: 489 focused regression checks and 18 disposable
+probe cases passed with temporary databases and background daemons disabled.
+These checks establish local behavior, not a live failure, model quality, or
+delivered notifications. This update changes only roadmap documentation.
+
 ## 2026-12-17 reviewer audit
 
 The audit adds the remaining Shadow review cleanup and links the existing
@@ -1738,7 +1767,7 @@ Scope: ongoing.
 old telemetry-only archive heuristic. A deterministic parent phase inventories
 every tracked/materialized skill and validates CLI compatibility, resources,
 links, mirrors, exact duplicates, and semantic candidates. The evaluator reads
-every full skill but has no web tools. External lookup requires explicit
+each assigned skill in full and has no web tools. External lookup requires explicit
 `THREADKEEPER_CURATOR_WEB_RESEARCH=1` consent and runs in a separate Claude-only
 researcher with fixed public compatibility queries, no local-memory or
 repository reads, and one parent-authorized handoff writer. Foreground, private,
@@ -1800,8 +1829,8 @@ guard.
 ✅ DONE (#35): Curator hashes the stable lessons / lesson_usage / skills /
 concepts inventory before spawning. Manual repeat requests record an
 `unchanged_inventory` no-op when the hash matches the last endorsed pass.
-Scheduled reviews still assess unchanged content when due because external
-relevance and CLI behavior can change without local edits. The dispatch lock
+Scheduled reviews compare lesson and skill contents with the last endorsed
+audit and skip model calls when nothing needs review. The dispatch lock
 and running-child guard coalesce concurrent foreground wake-ups before they
 re-read the inventory. `curator_review_status()` surfaces the last endorsed
 `inventory_sha256` plus the current hash for quiescence checks.
