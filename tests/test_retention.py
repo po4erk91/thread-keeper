@@ -258,14 +258,13 @@ def test_retention_expires_bounded_action_outcomes(fresh_mp, monkeypatch):
     assert _count(conn, "action_outcome_events") == 0
 
 
-def test_vacuum_rebases_dialog_cursors_and_rebuilds_fts(fresh_mp, monkeypatch):
+def test_vacuum_keeps_loop_positions_and_rebuilds_fts(fresh_mp, monkeypatch):
     """VACUUM may renumber dialog_messages' implicit rowids once dialog rows
-    were pruned. The retention vacuum must rebase the rowid ingest cursors to
-    created_at form (translated back on next read) and rebuild the
-    external-content FTS indexes so search and the shadow/miner/extract loops
-    survive the renumbering."""
-    from threadkeeper import retention
-    from threadkeeper.helpers import LEGACY_TS_FLOOR, resolve_ingest_watermark
+    were pruned. The shadow/miner/extract positions are journal seqs
+    (`local_ingest`), which VACUUM cannot renumber, so the retention vacuum
+    rebases nothing and writes no pass event; it still rebuilds the
+    external-content FTS indexes."""
+    from threadkeeper import local_ingest, retention, shadow_review
 
     conn = fresh_mp["db"].get_db()
     now = int(time.time())
@@ -274,15 +273,13 @@ def test_vacuum_rebases_dialog_cursors_and_rebuilds_fts(fresh_mp, monkeypatch):
         _insert_dialog(conn, f"old-{i}", old + i)
     _insert_dialog(conn, "keep-1", now - 120)
     _insert_dialog(conn, "keep-2", now - 60)
-    keep1_rowid = conn.execute(
-        "SELECT rowid FROM dialog_messages WHERE uuid='keep-1'"
+    keep1_seq = conn.execute(
+        f"SELECT seq FROM {local_ingest.JOURNAL} WHERE uuid='keep-1'"
     ).fetchone()[0]
-    conn.execute(
-        "INSERT INTO events (session_id, kind, target, summary, created_at) "
-        "VALUES ('s', 'shadow_review_pass', ?, 'spawned earlier', ?)",
-        (str(keep1_rowid), now),
-    )
-    conn.commit()
+    shadow_review._record_shadow_pass(conn, keep1_seq, "spawned earlier")
+    passes = conn.execute(
+        "SELECT COUNT(*) FROM events WHERE kind='shadow_review_pass'"
+    ).fetchone()[0]
 
     _retention_config(
         monkeypatch,
@@ -294,26 +291,17 @@ def test_vacuum_rebases_dialog_cursors_and_rebuilds_fts(fresh_mp, monkeypatch):
 
     assert "dialog=3" in out, out
     assert "vacuum=ok" in out, out
-    assert "rebased_cursors=1" in out, out
+    assert "rebased_cursors=0" in out, out
     assert "fts_rebuild=dialog_fts+notes_fts" in out, out
-    # The rebased cursor is stored in legacy created_at form…
-    row = conn.execute(
-        "SELECT target FROM events WHERE kind='shadow_review_pass' "
-        "ORDER BY id DESC LIMIT 1"
-    ).fetchone()
-    assert int(row[0]) >= LEGACY_TS_FLOOR
-    # …and resolves to keep-1's post-vacuum rowid regardless of whether this
-    # build actually renumbered: keep-2 stays above the cursor (unreviewed),
-    # keep-1 and everything below are not re-reviewed.
-    resolved = resolve_ingest_watermark(conn, int(row[0]))
-    new_keep1 = conn.execute(
-        "SELECT rowid FROM dialog_messages WHERE uuid='keep-1'"
-    ).fetchone()[0]
-    new_keep2 = conn.execute(
-        "SELECT rowid FROM dialog_messages WHERE uuid='keep-2'"
-    ).fetchone()[0]
-    assert resolved == new_keep1
-    assert new_keep2 > resolved
+    assert conn.execute(
+        "SELECT COUNT(*) FROM events WHERE kind='shadow_review_pass'"
+    ).fetchone()[0] == passes
+    # keep-2 stays above the position (unreviewed); keep-1 and everything
+    # below are not re-reviewed, whatever rowids the vacuum handed out.
+    assert shadow_review._last_shadow_position(conn) == keep1_seq
+    dump, high_water, _, _ = shadow_review._collect_window(conn, keep1_seq)
+    assert "keep-2" in dump and "keep-1" not in dump
+    assert high_water > keep1_seq
     # FTS still maps the surviving rows correctly after prune+vacuum+rebuild.
     assert _fts_has(conn, "keep-1")
     assert _fts_has(conn, "keep-2")
