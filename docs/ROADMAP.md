@@ -1675,9 +1675,15 @@ memory; they do not provide separate hosted-user accounts.
 for one user's trusted machines, with offline writes, deterministic conflict
 resolution, and deletion tombstones. Setup requires the explicit sync
 migration, a separate identity for each writable replica, and an encrypted
-private network or separate TLS. The [sync design](sync.md) records remaining
-learning-loop duplication, counter-merge, and transport follow-ups; the
-[deployment runbook](sync-deployment.md) covers operation and verification.
+private network or separate TLS. Released in v0.36.1, each machine reviews
+only the conversations it imported itself, so receiving a synced conversation
+does not start another review ([#600](https://github.com/po4erk91/thread-keeper/pull/600)).
+On an already syncing database, older unreviewed conversations and pending
+observations are not reviewed automatically after the upgrade; newly imported
+conversations are. The [sync design](sync.md) explains these limits and the
+remaining counter-merge and transport work. Migration backup and version-check
+safety remains tracked in [#601](https://github.com/po4erk91/thread-keeper/issues/601).
+The [deployment runbook](sync-deployment.md) covers operation and verification.
 This capability is separate from hosted multi-user access control.
 
 **Hot-config reload.** ✅ DONE (#2, #133). Every host can reload the universal
