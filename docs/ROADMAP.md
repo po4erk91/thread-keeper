@@ -8,6 +8,39 @@ question. Below is the current work and the history behind it.
 
 ---
 
+## 2026-12-19 reviewer audit
+
+**Keep completed research visible after its digest expires
+([#602](https://github.com/po4erk91/thread-keeper/issues/602)).**
+
+People comparing background work can see research that an audit already used
+reported as lost once its digest becomes too old to reuse. The same handoff
+then disappears from the researcher's recorded results, making spend comparisons
+less reliable. Preserve the earlier delivery and consumption record while
+continuing to refuse stale research. Keep genuinely failed or undelivered work
+separate, and leave missing evidence unknown.
+
+A disposable paired check followed the real handoff writer, fresh-digest reader,
+consumption recorder, expiry reader, and both reporting consumers. Expiry changed
+the reports from delivered to lost even though the consumption receipt remained.
+A local counting correction preserved that receipt in the reports and still
+refused the stale digest. Fresh accepted, undelivered expiry, and failed-launch
+controls retained their expected outcomes. This proves local reporting behavior;
+it does not identify the cause of any particular production loss count.
+
+The other checks confirmed existing follow-ups for failure visibility (#580),
+waiting queue reads (#597), delayed Shadow connection release (#598), skill
+notice redaction (#588), and claim ownership (#596). Current controls skipped
+unchanged scheduled work, paused after quota failures, restricted research tools,
+and released Evolve and Curator polling connections. Whole-pass cost and some
+later outcomes remain unknown. No additional issue or legacy queue decision was
+warranted.
+
+Verification used focused tests and paired probes on fetched main, with temporary
+databases and background daemons disabled. No worker, web request, or notification
+ran in the probes. Private usage figures remain outside this roadmap. This update
+changes only roadmap documentation; #602 remains implementation work.
+
 ## 2026-12-18 reviewer audit
 
 **Show confirmed failures when a worker's exit code is missing
