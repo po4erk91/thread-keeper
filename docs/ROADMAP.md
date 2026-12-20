@@ -8,6 +8,36 @@ question. Below is the current work and the history behind it.
 
 ---
 
+## 2026-12-20 reviewer audit
+
+**Release database resources after research submissions
+([#603](https://github.com/po4erk91/thread-keeper/issues/603)).**
+
+People submitting or retrying automatic research can keep unused database
+resources alive after the request finishes. The handoff opens its own
+connection and leaves cleanup to later garbage collection. Close that
+connection on successful, refused, and failed submissions while preserving
+ownership checks, one-shot delivery, content limits, and stale-digest refusal.
+This is a separate submission path from the completed polling cleanup in #556
+and the remaining Shadow review cleanup in #598.
+
+A disposable check called the registered handoff tool with synthetic research.
+An accepted submission and refused replays retained owned connections while
+automatic collection was paused. Manual collection released them. An explicit
+cleanup control retained none, returned the same refusal, and left the caller's
+separate connection usable. Invalid identifier preflight opened no connection.
+The probe establishes delayed cleanup; it does not establish a permanent leak,
+sustained resident-memory growth, a held writer, or a live outage.
+
+The five audit areas were checked with healthy and failure controls on fetched
+main. Existing failure-reporting, queue-read, notice-redaction, claim-ownership,
+and research-history findings remain covered by their open issues. Complete
+pass cost and some later outcomes remain unknown, so no additional token-waste
+issue was justified. Focused checks and paired probes passed with temporary
+databases and background daemons disabled. No model worker, external request,
+or notification ran in the probes. This update changes only roadmap
+documentation; #603 remains implementation work.
+
 ## 2026-12-19 reviewer audit
 
 **Keep completed research visible after its digest expires
