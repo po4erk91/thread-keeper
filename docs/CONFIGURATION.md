@@ -171,6 +171,9 @@ use it as the fallback on hosts that lack native deferred tool discovery.
 | `THREADKEEPER_INGEST_INTERVAL_S` | 3 | transcript ingest tick (s) |
 | `THREADKEEPER_INGEST_DENY_GLOBS` | "" | comma/newline-separated project/CWD paths or shell globs to exclude before transcript content is persisted; literal paths also exclude descendants. `~/.threadkeeper/ingest_denylist.txt` adds one pattern per non-comment line; use `THREADKEEPER_INGEST_DENYLIST_FILE` to relocate it. Active patterns and the cumulative skipped count appear in `mp_dashboard()` |
 | `THREADKEEPER_REDACT_DIALOG_SECRETS` | true | scrub common credential-shaped values before transcript text is persisted to `dialog_messages` / `dialog_fts`; set `0` only for rare local debugging where raw transcript fidelity is more important than durable secret protection; the v2 schema migration also scrubs legacy pre-redaction rows in place |
+| `THREADKEEPER_HERMES_DIALOG_SOURCES` | `desktop,telegram,tui` | Hermes session sources imported as whole conversations: user prompts and final answers. `none` clears the list. See [Hermes sessions](CLIENTS.md#hermes-sessions) |
+| `THREADKEEPER_HERMES_SUMMARY_SOURCES` | "" | Hermes session sources from which only the outcome is imported, for example `kanban,cron,oneshot`. A source in both lists is imported whole |
+| `THREADKEEPER_HERMES_SUMMARY_MIN_CHARS` | 200 | skip Hermes outcomes shorter than this many characters |
 | `THREADKEEPER_NO_EMBEDDINGS` | "" | force-disable the embedding model (FTS5 + delegate only) |
 | `THREADKEEPER_EMBED_BACKEND` | `onnx` | embedding runtime: `onnx` (fastembed, no PyTorch) or `sentence-transformers` (legacy fallback) |
 | `THREADKEEPER_EMBED_MODEL` | `paraphrase-multilingual-MiniLM-L12-v2` | 384-dim cross-lingual embedding model |

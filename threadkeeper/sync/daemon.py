@@ -23,7 +23,7 @@ import urllib.request
 from ..config import SYNC_INTERVAL_S, SYNC_PEERS, SYNC_TIMEOUT_S, SYNC_TOKEN
 from ..db import get_db
 from ..helpers import daemon_sleep
-from . import protocol
+from . import lesson_file, protocol
 from .capture import is_migrated
 
 logger = logging.getLogger(__name__)
@@ -64,8 +64,12 @@ def sync_with_peer(peer: str) -> tuple[int, int]:
     try:
         if not is_migrated(conn):
             return (0, 0)
+        # Before the exchange, whether or not the peer answers: an edit of
+        # lessons.md is dated by the file's mtime, so it is picked up soon.
+        lesson_file.refresh(conn)
         pull = _post(peer + "/sync/pull", {"vv": protocol.version_vector(conn)})
         pulled = protocol.apply_changes(conn, pull.get("changes", []))
+        lesson_file.refresh(conn)
         push = protocol.collect_changes(conn, pull.get("vv", {}))
         if not push:
             return (pulled, 0)

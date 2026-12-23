@@ -144,6 +144,11 @@ class CLIAdapter(ABC):
     # Used in dialog_messages.source and elsewhere as a provenance tag.
     name: str = ""
 
+    # memory_scope for dialog that ingest cannot tie to a repository. Search
+    # never returns "unresolved" rows, not even with cross_project=True. A
+    # client whose chats belong to no repository can declare "global".
+    unscoped_dialog_scope: str = "unresolved"
+
     # ------------------------------------------------------------------
     # Detection
     # ------------------------------------------------------------------
@@ -194,6 +199,12 @@ class CLIAdapter(ABC):
         can land in a sidecar first (e.g. a SQLite -wal file)."""
         st = fp.stat()
         return st.st_mtime, st.st_size
+
+    def ingest_state_key(self, fp: Path) -> str:
+        """ingest_state row that holds this file's cursor. Override when a
+        setting decides which messages the file yields: a key that depends on
+        the setting makes ingest reread the file after a change."""
+        return str(fp)
 
     # ------------------------------------------------------------------
     # Optional hooks (default: no-op)

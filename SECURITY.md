@@ -334,8 +334,8 @@ Mitigations:
 - **Pre-ingest project denylist.** Set `THREADKEEPER_INGEST_DENY_GLOBS` to a
   comma- or newline-separated list of project/CWD paths or shell globs, or add
   one pattern per non-comment line to `~/.threadkeeper/ingest_denylist.txt`.
-  Literal paths include descendants. A matching Claude Code, Codex, or Copilot
-  transcript message is skipped before its text is scrubbed, embedded, or
+  Literal paths include descendants. A matching Claude Code, Codex, Copilot, or
+  Hermes transcript message is skipped before its text is scrubbed, embedded, or
   written to `dialog_messages`/FTS/vector stores, so it cannot enter the
   shadow-review, extraction, or dialectic inputs. `mp_dashboard()` displays the
   active patterns and cumulative skipped-message count. This is preventative

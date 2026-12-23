@@ -29,7 +29,7 @@ The production ingest contract targets the three CLI families below.
 Antigravity (``agy``) transcripts are ingested too, but agy is not one of the
 issue-#1 targets, so it is an optional source: its rows count as non-Claude
 evidence for the cross-adapter and learning-loop criteria without becoming a
-required slot that every install would have to fill.
+required slot that every install would have to fill. The same goes for Hermes.
 """
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ SLOT_BY_SOURCE: dict[str, str] = {
 }
 
 # Ingested non-Claude sources that are not required slots (see docstring).
-OPTIONAL_NON_CLAUDE_SOURCES: frozenset[str] = frozenset({"antigravity"})
+OPTIONAL_NON_CLAUDE_SOURCES: frozenset[str] = frozenset({"antigravity", "hermes"})
 
 # A source with at least this many live rows counts as production-verified
 # for its slot. Below it (but >0) is "thin" — present but not yet a

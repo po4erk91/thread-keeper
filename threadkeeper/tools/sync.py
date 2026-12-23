@@ -28,7 +28,7 @@ def sync_status() -> str:
         conn.close()
     peers = daemon.peers()
     return (f"migrated={mig} node={node or '-'} peers={len(peers)} "
-            f"listen={SYNC_LISTEN or '-'} oplog={oplog} origins={len(vv)}")
+            f"listen={SYNC_LISTEN or '-'} oplog={oplog} origins={sum('|' not in key for key in vv)}")
 
 
 @read_tool()

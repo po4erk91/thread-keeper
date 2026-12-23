@@ -491,20 +491,21 @@ def restore_lesson(pass_id: str, slug: str, conn: sqlite3.Connection) -> str:
     block, item = found
 
     target = lessons.get_path()
-    lessons._ensure_file(target)
-    text = target.read_text(encoding="utf-8")
-    begin = f"<!-- LESSON:BEGIN slug={slug} "
-    end = f"<!-- LESSON:END slug={slug} -->"
-    if begin in text and end in text:
-        head, _, rest = text.partition(begin)
-        end_idx = rest.find(end)
-        if end_idx < 0:
-            return f"ERR current_lesson_malformed slug={slug}"
-        tail = rest[end_idx + len(end):]
-        text = head.rstrip() + "\n\n" + block + tail.lstrip("\n")
-    else:
-        text = text.rstrip() + "\n\n" + block
-    target.write_text(text.rstrip() + "\n", encoding="utf-8")
+    with lessons._lessons_file_lock(target):
+        lessons._ensure_file(target)
+        text = target.read_text(encoding="utf-8")
+        begin = f"<!-- LESSON:BEGIN slug={slug} "
+        end = f"<!-- LESSON:END slug={slug} -->"
+        if begin in text and end in text:
+            head, _, rest = text.partition(begin)
+            end_idx = rest.find(end)
+            if end_idx < 0:
+                return f"ERR current_lesson_malformed slug={slug}"
+            tail = rest[end_idx + len(end):]
+            text = head.rstrip() + "\n\n" + block + tail.lstrip("\n")
+        else:
+            text = text.rstrip() + "\n\n" + block
+        target.write_text(text.rstrip() + "\n", encoding="utf-8")
 
     _ensure_session(conn)
     lessons.ensure_lesson_usage(conn, item)

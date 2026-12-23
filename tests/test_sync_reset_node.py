@@ -118,7 +118,8 @@ def test_reset_lets_two_replicas_converge(fresh_mp, tmp_path):
         # both origins appear in each node's version vector
         for conn in (a, b):
             vv = protocol.version_vector(conn)
-            assert len(vv) == 2, vv
+            origins = [key for key in vv if "|" not in key]  # not "lessons|…"
+            assert len(origins) == 2, vv
     finally:
         a.close()
         b.close()

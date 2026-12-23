@@ -1155,6 +1155,30 @@ CREATE TABLE IF NOT EXISTS sync_peer_vv (
     max_hlc      TEXT NOT NULL
 );
 
+-- Replicated mirror of lessons.md, one exact LESSON:BEGIN/END section per row,
+-- and this node's record of what the file last held. Empty while sync is not
+-- enabled. Written only by threadkeeper/sync/lesson_file.py.
+CREATE TABLE IF NOT EXISTS lessons (
+    slug         TEXT PRIMARY KEY,
+    section      TEXT NOT NULL,
+    added_at     INTEGER NOT NULL DEFAULT 0,  -- file order, same on all nodes
+    hlc          TEXT,
+    origin_node  TEXT,
+    deleted      INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS lesson_file_state (
+    slug  TEXT PRIMARY KEY,
+    hlc   TEXT NOT NULL,   -- row version the file holds; '' = an older text
+    sha   TEXT NOT NULL    -- SHA-256 of the section in the file
+);
+CREATE TABLE IF NOT EXISTS lesson_file_meta (
+    id          INTEGER PRIMARY KEY CHECK (id = 1),
+    path        TEXT NOT NULL,
+    node_id     TEXT NOT NULL,
+    file_token  TEXT NOT NULL,   -- mtime:size:inode at the last agreement
+    high_water  TEXT NOT NULL    -- newest HLC this node gave a lesson
+);
+
 -- External-content FTS keyed on the integer notes.rowid (not notes.id): the
 -- re-id migration turns notes.id into a TEXT ULID, but an FTS5 content_rowid
 -- must stay integer. Pre-migration notes.id == rowid, so this is equivalent
@@ -1561,7 +1585,7 @@ _SYNC_REPLICATED_TABLES = (
     "threads", "notes", "verbatim", "dialog_messages", "core_memory",
     "concepts", "distill", "distill_votes", "user_dialectic",
     "dialectic_evidence", "dialectic_observations", "edges", "skill_usage",
-    "reliability", "probes", "probe_results", "evolve", "style",
+    "reliability", "probes", "probe_results", "evolve", "style", "lessons",
 )
 
 # Additive sync columns stamped onto every replicated table: hlc/origin_node

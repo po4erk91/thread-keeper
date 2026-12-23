@@ -276,6 +276,13 @@ class Settings(BaseSettings):
         ),
     )
     redact_dialog_secrets: bool = True
+    # Hermes sessions by `sessions.source`: whole conversations, or only the
+    # outcome. An empty env value means "use the default"; "none" clears a list.
+    hermes_dialog_sources: Annotated[list[str], NoDecode] = [
+        "desktop", "telegram", "tui",
+    ]
+    hermes_summary_sources: Annotated[list[str], NoDecode] = []
+    hermes_summary_min_chars: int = 200
 
     # ── SQLite retention / compaction ────────────────────────────────────────
     # Destructive table retention defaults OFF for non-task tables: 0 means
@@ -776,9 +783,12 @@ class Settings(BaseSettings):
             v = [a for a in v.split(",")]
         return [str(a).strip().lower() for a in (v or []) if str(a).strip()]
 
-    @field_validator("evolve_apply_skip_labels", mode="before")
+    @field_validator(
+        "hermes_dialog_sources", "hermes_summary_sources",
+        "evolve_apply_skip_labels", mode="before",
+    )
     @classmethod
-    def _parse_apply_skip_labels(cls, v):
+    def _parse_clearable_csv(cls, v):
         """Accept CSV string or list; normalize to lower (case-insensitive)."""
         if isinstance(v, str):
             raw = v.strip().lower()
@@ -993,6 +1003,9 @@ def _derive_constants(s: "Settings") -> dict:
         "RETENTION_WAL_CHECKPOINT": s.retention_wal_checkpoint,
         "RETENTION_VACUUM_AFTER_ROWS": s.retention_vacuum_after_rows,
         "REDACT_DIALOG_SECRETS": s.redact_dialog_secrets,
+        "HERMES_DIALOG_SOURCES": s.hermes_dialog_sources,
+        "HERMES_SUMMARY_SOURCES": s.hermes_summary_sources,
+        "HERMES_SUMMARY_MIN_CHARS": s.hermes_summary_min_chars,
         "SELF_CID_TTL_S": s.self_cid_ttl_s,
         "MEMORY_NUDGE_INTERVAL": s.memory_nudge_interval,
         "SKILL_NUDGE_INTERVAL": s.skill_nudge_interval,

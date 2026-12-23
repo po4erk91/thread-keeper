@@ -232,6 +232,32 @@ process is running on each.
 
 ---
 
+## Adding lesson sync to machines that already sync
+
+Lessons sync from the first release that has the `lessons` table (see
+[Lessons](sync.md#lessons)). There is no migration command and no new setting.
+Machines can be upgraded one at a time while the exchange runs; lessons flow
+between two machines once both are upgraded.
+
+1. On every machine, keep a copy of the file:
+   `cp -p ~/.threadkeeper/lessons.md ~/.threadkeeper/lessons.md.pre-sync`
+2. Upgrade thread-keeper (Step 1) and restart its processes. Old processes
+   that keep running only write the file, which is picked up.
+3. After two sync ticks compare the machines. The counts must match:
+
+   ```bash
+   grep -c '^<!-- LESSON:BEGIN ' ~/.threadkeeper/lessons.md
+   shasum ~/.threadkeeper/lessons.md   # equal unless a file has text outside the markers
+   ls ~/.threadkeeper/curator/trash | grep lesson_replaced   # texts that lost a conflict
+   ```
+
+4. Remove lessons that came back because only one machine had deleted them.
+
+To go back, install the previous release. It ignores the new tables and keeps
+using `lessons.md`; edits made meanwhile are picked up after the next upgrade.
+
+---
+
 ## Gotchas
 
 Things that actually went wrong during a first rollout, and how to handle them.

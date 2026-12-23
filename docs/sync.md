@@ -46,12 +46,15 @@ the wire and recomputed locally (every node has the model).
 - **Replicated** (memory): threads, notes, verbatim, dialog_messages,
   core_memory, concepts, distill, distill_votes, user_dialectic,
   dialectic_evidence, dialectic_observations, edges, skill_usage, reliability,
-  probes, probe_results, evolve, style.
+  probes, probe_results, evolve, style, lessons (the mirror of `lessons.md`,
+  see [Lessons](#lessons)).
 - **Node-local** (never synced): sessions, presence, cursors, ingest_state,
   resource_controls, events, signals, tasks, extract_candidates, daemon_state.
   Keeping `events` local means its autoincrement id (the live-channel cursor)
   never collides across machines; `daemon_state` is per-machine background
   cadence (single-flight claim timestamps) — meaningless to replicate.
+  `lesson_usage` (opens, pin, tier), lesson guards and lesson verifications
+  are local too, and so are skills: `SKILL.md` directories do not sync.
 - **Derived** (rebuilt locally): notes_fts, dialog_fts, notes_vec, dialog_vec,
   and the *_vec_map sidecars.
 
@@ -156,6 +159,74 @@ The check reads every indexed document while holding the writer lock: about
 half a minute on a store with 230k messages, once. Other writers wait or time
 out for that long, so expect one burst of write-deadline warnings from a
 running host the first time.
+
+## Lessons
+
+`~/.threadkeeper/lessons.md` stays the file that hooks, CLIs and the lesson
+tools read and write. On a migrated database its sections are mirrored in the
+replicated `lessons` table, one row per slug holding the exact
+`LESSON:BEGIN … LESSON:END` text, and `sync/lesson_file.py` keeps the two equal.
+Without sync the table stays empty and nothing touches the file.
+
+**Reconciling file and table.** It runs before and after each exchange, on
+the listener for each request, and every 30 seconds on a listener. It holds
+the lessons file lock. `lesson_file_state` records, per slug, which text and
+which row version the file held when both sides last agreed:
+
+| Moved since then | Result |
+|---|---|
+| only the file | a local edit: written to the table with a new HLC |
+| only the row | a peer's change: rendered into the file |
+| both | the later one wins, the other text goes to the trash |
+
+It does not matter who changed the file: a lesson tool, an editor or a script
+is captured the same way, and a rendered peer change is never captured as a
+local write. After a crash the next run finishes the work. When nothing moved,
+a run is one `stat` and two small queries; the file is not opened.
+
+- The HLC of a local change carries the file's modification time, not the time
+  it was noticed. Several edits between two runs share the last time.
+- The file is replaced atomically, in one order on every node, so files are
+  byte-identical except for text outside the lesson markers. That text belongs
+  to the node: a heading above the first lesson stays there, anything else is
+  kept after the last lesson and **does not sync**. A lesson written by hand
+  without markers is such text; add it with `lesson_append`.
+- If the file changes while it is being rendered, the render is dropped and
+  tried again.
+- Removing a lesson's section from the file deletes the lesson everywhere. A
+  file that is missing, empty, or lost more than 20 lessons (or 10 %, if that
+  is more) at once counts as damaged: nothing is deleted and the lessons are
+  written back. Use `lesson_remove` for a large clean-up, in smaller steps.
+- Copying an old `lessons.md` over the current one is an edit like any other:
+  its texts become the newest ones on all nodes.
+
+**Recovery.** A text that a merge replaces or deletes is saved on that node
+under `<db dir>/curator/trash/` for `THREADKEEPER_CURATOR_TRASH_TTL_DAYS`
+(30) days. `lesson_restore(slug)` brings back a lesson deleted by a peer. The
+loser of a conflict is in `…-lesson_replaced-<slug>/section.md`.
+
+**First upgrade.** Files that already differ become the union of all lessons.
+For one slug with different texts the later edit wins, no matter which node
+upgraded last. Its time is the section's `ts` or, if later, the last write
+recorded in that node's `events` (a patch does not change `ts`). With equal
+times and no such record the longer text wins, because patches mostly add. A
+lesson that one node deleted before the upgrade cannot be told apart from one
+the other node added, so it **comes back**; remove it again afterwards.
+
+**What the receiver does with a lesson.** It appears in the file and in the
+lesson index. The scheduled Curator skips it: the node that wrote the current
+text reviews it, so a node whose Curator is off has nobody reviewing its
+lessons. A Curator run you start by hand reviews everything. A pin or a
+`validated` tier protects a lesson only from the Curator of the node where it
+was set. A guard whose lesson was edited on a peer becomes stale until it is
+verified again.
+
+**Peers without this feature.** Releases up to 0.36.1 skip tables they do not
+know. Their version vector would still claim them as received, so lessons
+have vector entries of their own (`lessons|<origin>`), and lesson rows are
+sent only to a peer whose vector has the `lessons|` key. Everything else
+keeps syncing with an older peer. It gets the lessons after its own upgrade,
+but does not relay them before that.
 
 ## Transport
 
@@ -282,6 +353,10 @@ replaces the `node.id` mirror. Historical rows keep their `origin_node` — that
 history is already present in the copied DB. An identity file/DB mismatch check
 is defense-in-depth but cannot detect a full state-dir copy, so this explicit
 reset is the required path.
+
+A clone needs nothing extra for lessons. Its record of the file belongs to the
+old identity, so the first run treats the clone's `lessons.md` as in a first
+upgrade: lessons only in the file are added, none is deleted.
 
 The reset also empties the clone's local-ingest journal and zeroes its
 learning-loop positions (see below): the copied dialog was ingested by the

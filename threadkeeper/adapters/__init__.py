@@ -21,6 +21,7 @@ from .codex import ADAPTER as _CODEX
 from .antigravity import ADAPTER as _ANTIGRAVITY
 from .copilot import ADAPTER as _COPILOT
 from .vscode import ADAPTER as _VSCODE
+from .hermes import ADAPTER as _HERMES
 
 ADAPTERS: list[CLIAdapter] = [
     _CLAUDE_CODE,
@@ -29,6 +30,7 @@ ADAPTERS: list[CLIAdapter] = [
     _ANTIGRAVITY,
     _COPILOT,
     _VSCODE,
+    _HERMES,
 ]
 
 
@@ -39,7 +41,7 @@ def installed_adapters() -> list[CLIAdapter]:
 
 def get_adapter(name: str) -> CLIAdapter | None:
     """Lookup adapter by short name ('claude' / 'codex' / 'antigravity' /
-    'agy' / 'copilot' / 'claude-desktop' / 'vscode').
+    'agy' / 'copilot' / 'claude-desktop' / 'vscode' / 'hermes').
     Returns None on unknown name. Used by spawn() dispatcher and the
     startup validator."""
     aliases = {
@@ -51,6 +53,7 @@ def get_adapter(name: str) -> CLIAdapter | None:
         "agy": "antigravity",
         "copilot": "copilot",
         "vscode": "vscode",
+        "hermes": "hermes",
     }
     canonical = aliases.get(name.strip().lower())
     if not canonical:

@@ -3232,6 +3232,13 @@ def _plan_review(
             skill_audit, lesson_snapshot = _scheduled_review_inputs(
                 prior, skill_audit, lesson_snapshot,
             )
+            # Each machine pays for reviewing what was written on it.
+            from .sync.lesson_file import peer_written
+            synced = peer_written(conn)
+            lesson_snapshot = [
+                item for item in lesson_snapshot
+                if synced.get(item["slug"]) != item["body"]
+            ]
             if not lesson_snapshot and not skill_audit["skills"]:
                 return [], 0, 0, 0
         elif prior and prior["inventory_fingerprint"] == fingerprint:

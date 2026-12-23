@@ -17,7 +17,7 @@ Thread Keeper gives your assistants a shared notebook on your computer. Save a d
 
 ## Quickstart
 
-You need Python 3.11 or later, [pipx](https://pipx.pypa.io/stable/installation/) and a supported client. Setup detects **Claude Code**, **Claude Desktop**, **Codex**, **Antigravity CLI**, **GitHub Copilot CLI** and **VS Code**.
+You need Python 3.11 or later, [pipx](https://pipx.pypa.io/stable/installation/) and a supported client. Setup detects **Claude Code**, **Claude Desktop**, **Codex**, **Antigravity CLI**, **GitHub Copilot CLI**, **VS Code** and **Hermes**. For Hermes it prints the entry to add to your config.
 
 **1. Install and preview** the changes to your clients.
 
@@ -42,7 +42,7 @@ thread-keeper-setup
 
 Run `tk-agent-status` in a terminal. On macOS, open the menu-bar icon and choose **Settings**. A counter like `0/6` means six schedules are enabled and none is running right now.
 
-**[New in 0.36.1](https://github.com/po4erk91/thread-keeper/releases/tag/v0.36.1)** · With sync on, each machine now reviews only the conversations it imported itself. Before, every machine reviewed the same synced conversations again, multiplying the model time spent on them.
+**[New in 0.37.0](https://github.com/po4erk91/thread-keeper/releases/tag/v0.37.0)** · Lessons now sync between your machines, and Hermes agent conversations are searchable from every client.
 
 ![Example macOS settings with Shadow review every 10 minutes and Proposal reviewer every 15 minutes. Auto shows the selected models.](https://raw.githubusercontent.com/po4erk91/thread-keeper/main/docs/macos-agent-settings.png)
 
