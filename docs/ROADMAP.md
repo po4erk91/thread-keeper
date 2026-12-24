@@ -1671,9 +1671,9 @@ registry suggestions share one repair lifecycle and are consolidated in #373.
 ## Open
 
 **More IDE / agent adapters — Cursor, Windsurf, JetBrains, Zed, etc.**
-Current registry covers six clients (Claude Code / Claude Desktop /
+Current registry supports Claude Code / Claude Desktop /
 Codex CLI + desktop / Antigravity CLI `agy` / Copilot /
-VS Code). The MCP ecosystem is wider:
+VS Code / Hermes. The MCP ecosystem is wider:
 
 - **Cursor** — AI-first VS Code fork, has its own MCP config at
   `~/.cursor/mcp.json`. Schema close to VS Code's but a separate file.
@@ -1705,9 +1705,12 @@ token authenticates equal-trust peers; it does not identify separate users.
 No hosted rollout is selected here.
 
 **Client portability (former Phase 1).** Implemented through `CLIAdapter`,
-normalized transcript messages, and shared lifecycle guidance across the six
+normalized transcript messages, and shared lifecycle guidance across the
 registered clients. Transcript ingestion still depends on each client's
 available history format; registration alone does not imply ingest support.
+Since v0.37.0, people using Hermes can find their conversations from other
+supported clients. Setup prints the Hermes connection entry for them to add
+to their configuration.
 Additional adapters remain demand-led work in the item above. The old
 Claude-only premise is no longer a reason to defer portability.
 
@@ -1736,7 +1739,8 @@ memory; they do not provide separate hosted-user accounts.
 
 **Cross-machine sync (former Phase 5).** Implemented as an opt-in peer mesh
 for one user's trusted machines, with offline writes, deterministic conflict
-resolution, and deletion tombstones. Setup requires the explicit sync
+resolution, and deletion tombstones. Since v0.37.0, lessons also sync between
+those machines. Setup requires the explicit sync
 migration, a separate identity for each writable replica, and an encrypted
 private network or separate TLS. Released in v0.36.1, each machine reviews
 only the conversations it imported itself, so receiving a synced conversation
