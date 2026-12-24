@@ -31,8 +31,11 @@ _PK = {
     "dialectic_observations": "id", "edges": "id", "concepts": "id",
     "distill": "id", "user_dialectic": "id", "probes": "id",
     "core_memory": "key", "style": "key", "skill_usage": "name",
-    "reliability": "category", "dialog_messages": "uuid",
+    "reliability": "category", "dialog_messages": "uuid", "lessons": "slug",
 }
+# Written only by sync/lesson_file.py, which stamps each row with the time of
+# the file edit it came from. A trigger would stamp the time it was noticed.
+_SELF_STAMPED = {"lessons"}
 # Composite-key table: gid is the two key parts joined.
 _COMPOSITE = {"distill_votes": ("distill_id", "voter_cid")}
 
@@ -92,6 +95,8 @@ def install_triggers(conn: sqlite3.Connection) -> None:
     (CREATE TRIGGER IF NOT EXISTS). Only call on a migrated DB."""
     tables = list(_PK) + list(_COMPOSITE)
     for t in tables:
+        if t in _SELF_STAMPED:
+            continue
         # INSERT: only local-origin rows (origin_node still NULL); a remote row
         # applied by the protocol arrives with origin_node already set.
         conn.executescript(

@@ -33,6 +33,7 @@ threadkeeper/            # the package
 │   ├── antigravity.py
 │   ├── copilot.py
 │   ├── vscode.py
+│   ├── hermes.py
 │   └── _hook_helpers.py
 └── tools/               # @mcp.tool entries
     ├── threads.py       # brief, note, open_thread, close_thread, ...

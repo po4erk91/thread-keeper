@@ -7,6 +7,27 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.37.0 — 2026-12-23
+
+### Added
+
+- Lessons now sync between your machines, and Hermes agent conversations are
+  searchable from every client.
+- With sync on, lessons now reach your other machines like threads and notes
+  do. `lessons.md` stays an ordinary file: edits made by other programs are
+  picked up too. The first exchange merges the files that differ and keeps the
+  replaced texts recoverable. See "Lessons" in `docs/sync.md`.
+- Hermes agent conversations are imported, so `dialog_search` in any client
+  finds them. `THREADKEEPER_HERMES_DIALOG_SOURCES` picks the sessions stored
+  whole, `THREADKEEPER_HERMES_SUMMARY_SOURCES` the ones stored as an outcome
+  only (Kanban tasks, scheduled jobs), and
+  `THREADKEEPER_HERMES_SUMMARY_MIN_CHARS` skips trivial outcomes. Setup prints
+  the MCP entry for `~/.hermes/config.yaml` instead of editing the file.
+
+### Changed
+
+- The MCP SDK is held below 2.4, whose task handling is not supported yet.
+
 ## v0.36.1 — 2026-12-18
 
 ### Fixed

@@ -68,7 +68,7 @@ def test_registry_lists_supported_adapters(tmp_path, monkeypatch):
     names = {a.name for a in pkg["ADAPTERS"]}
     assert names == {
         "claude-code", "claude-desktop", "codex", "antigravity",
-        "copilot", "vscode",
+        "copilot", "vscode", "hermes",
     }
 
 

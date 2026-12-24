@@ -119,7 +119,7 @@ def test_glama_dockerfile_pin_matches_the_project_release():
 def test_mcp_requirement_supports_the_skills_and_tasks_extension_surface():
     deps = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["dependencies"]
     mcp_req = next(d for d in deps if d.split(">")[0].split("<")[0].strip() == "mcp")
-    assert mcp_req == "mcp>=2.3.0,<3"
+    assert mcp_req == "mcp>=2.3.0,<2.4"
 
     for importer in (
         ROOT / "threadkeeper" / "_mcp.py",

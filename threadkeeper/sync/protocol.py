@@ -41,6 +41,24 @@ _ALL_TABLES = list(_PK) + list(_COMPOSITE)
 # Table names spliced into SQL come from here, never from a changeset: the
 # name a peer sends only selects an entry.
 _TABLE_NAME = {name: name for name in _ALL_TABLES}
+# Tables that joined the protocol after its first release. A version vector
+# entry means "I hold everything of this origin up to h"; a peer that skips a
+# table it does not know would still claim that and never be sent those rows,
+# not even after its upgrade. These tables therefore have vector entries of
+# their own, keyed "<table>|<origin>". The bare "<table>|" key says "I know
+# this table"; nothing of it is sent to a peer without that key.
+_LATER_TABLES = ("lessons",)
+_FIRST_TABLES = tuple(t for t in _ALL_TABLES if t not in _LATER_TABLES)
+_FIRST_DELETES = "op='del' AND tbl NOT IN (%s)" % ",".join(
+    f"'{t}'" for t in _LATER_TABLES)
+
+
+def _later_deletes(table: str) -> str:
+    # `+op` leaves the (tbl, gid, …) index as the only usable one: the (op, …)
+    # index would walk the deletes of every other table.
+    return f"tbl='{table}' AND +op='del'"
+
+
 # Replicated tables whose embedding is derived from a text column — used to
 # preserve an existing local embedding across an upsert when the source text is
 # unchanged (the wire payload never carries the embedding itself).
@@ -122,7 +140,7 @@ def _version_vector(conn: sqlite3.Connection) -> dict:
         if hlc and (origin not in vv or hlc > vv[origin]):
             vv[origin] = hlc
 
-    for t in _ALL_TABLES:
+    for t in _FIRST_TABLES:
         try:
             for origin in _origins(conn, t):
                 _see(origin, conn.execute(
@@ -130,11 +148,24 @@ def _version_vector(conn: sqlite3.Connection) -> dict:
                 ).fetchone()[0])
         except sqlite3.OperationalError:
             continue
-    for origin in _origins(conn, "sync_oplog", "op='del'"):
+    for origin in _origins(conn, "sync_oplog", _FIRST_DELETES):
         _see(origin, conn.execute(
-            "SELECT MAX(hlc) FROM sync_oplog WHERE op='del' AND origin_node=?",
-            (origin,),
+            f"SELECT MAX(hlc) FROM sync_oplog WHERE {_FIRST_DELETES} "
+            "AND origin_node=?", (origin,),
         ).fetchone()[0])
+    for t in _LATER_TABLES:
+        try:
+            newest = conn.execute(
+                f"SELECT origin_node, MAX(hlc) FROM {t} "
+                "WHERE origin_node IS NOT NULL GROUP BY origin_node").fetchall()
+        except sqlite3.OperationalError:
+            continue
+        vv[f"{t}|"] = ""
+        newest += conn.execute(
+            f"SELECT origin_node, MAX(hlc) FROM sync_oplog "
+            f"WHERE {_later_deletes(t)} GROUP BY origin_node").fetchall()
+        for origin, hlc in newest:
+            _see(f"{t}|{origin}", hlc)
     return vv
 
 
@@ -159,7 +190,10 @@ def _known(peer_vv, origin) -> str:
 def _collect(conn: sqlite3.Connection, peer_vv) -> list[dict]:
     conn.row_factory = storage_row_factory(STORAGE_PROFILE)
     out: list[dict] = []
-    for t in _ALL_TABLES:
+    later = [t for t in _LATER_TABLES
+             if isinstance(peer_vv, dict) and f"{t}|" in peer_vv]
+    for t in [*_FIRST_TABLES, *later]:
+        scope = f"{t}|" if t in _LATER_TABLES else ""
         try:
             origins = _origins(conn, t)
         except sqlite3.OperationalError:
@@ -169,18 +203,20 @@ def _collect(conn: sqlite3.Connection, peer_vv) -> list[dict]:
             # out rows that carry no HLC yet.
             for r in conn.execute(
                 f"SELECT * FROM {t} WHERE origin_node=? AND hlc>? ORDER BY hlc",
-                (origin, _known(peer_vv, origin)),
+                (origin, _known(peer_vv, scope + origin)),
             ):
                 out.append({"tbl": t, "op": "put", "hlc": r["hlc"],
                             "origin": origin, "row": _row_payload(t, r)})
-    for origin in _origins(conn, "sync_oplog", "op='del'"):
-        for r in conn.execute(
-            "SELECT tbl,gid,hlc FROM sync_oplog "
-            "WHERE op='del' AND origin_node=? AND hlc>? ORDER BY hlc",
-            (origin, _known(peer_vv, origin)),
-        ):
-            out.append({"tbl": r["tbl"], "op": "del", "hlc": r["hlc"],
-                        "origin": origin, "gid": r["gid"]})
+    for scope, deletes in [("", _FIRST_DELETES),
+                           *((f"{t}|", _later_deletes(t)) for t in later)]:
+        for origin in _origins(conn, "sync_oplog", deletes):
+            for r in conn.execute(
+                "SELECT tbl,gid,hlc FROM sync_oplog "
+                f"WHERE {deletes} AND origin_node=? AND hlc>? ORDER BY hlc",
+                (origin, _known(peer_vv, scope + origin)),
+            ):
+                out.append({"tbl": r["tbl"], "op": "del", "hlc": r["hlc"],
+                            "origin": origin, "gid": r["gid"]})
     return out
 
 

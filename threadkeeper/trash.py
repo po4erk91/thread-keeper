@@ -19,6 +19,10 @@ from .config import CURATOR_TRASH_DIR, CURATOR_TRASH_TTL_DAYS
 
 
 _SAFE_RE = re.compile(r"[^a-zA-Z0-9_.-]+")
+# "lesson" is a deleted lesson, the kind lesson_restore looks for. The others
+# are earlier texts of a lesson that still exists: a repaired summary, or the
+# side that lost a cross-machine conflict.
+_LESSON_KINDS = {"lesson", "lesson_summary", "lesson_replaced"}
 
 
 def _safe_name(value: str) -> str:
@@ -105,7 +109,7 @@ def capture_removed_lesson(
     """Persist an exact lesson section before removal or summary repair."""
     now_t = int(now or time.time())
     sweep_expired_trash(now=now_t)
-    if kind not in {"lesson", "lesson_summary"}:
+    if kind not in _LESSON_KINDS:
         raise ValueError("invalid lesson artifact kind")
     artifact = _new_artifact_dir(kind, slug, now=now_t)
     data = section.encode("utf-8")
@@ -222,7 +226,7 @@ def latest_skill_artifact(name: str) -> Optional[Path]:
 
 def read_lesson_artifact(artifact: Path) -> tuple[str, dict[str, Any]]:
     meta = _read_meta(artifact)
-    if meta.get("kind") not in {"lesson", "lesson_summary"}:
+    if meta.get("kind") not in _LESSON_KINDS:
         raise ValueError("trash artifact is not a lesson")
     data = (artifact / "section.md").read_bytes()
     if meta.get("sha256") != _sha256_bytes(data):

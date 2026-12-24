@@ -20,7 +20,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from ..config import SYNC_LISTEN, SYNC_TOKEN
 from ..db import get_db
-from . import protocol
+from ..helpers import daemon_sleep
+from . import lesson_file, protocol
 from .capture import is_migrated
 
 logger = logging.getLogger(__name__)
@@ -28,6 +29,7 @@ _started = False
 # Seconds a peer may stay silent in the middle of a request. Without a limit
 # an unauthenticated client can hold a server thread open forever.
 _REQUEST_TIMEOUT_S = 30.0
+_LESSON_FILE_EVERY_S = 30.0
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -87,6 +89,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send_json(409, {"error": "not_migrated"})
                 return
             if self.path.rstrip("/") == "/sync/pull":
+                lesson_file.refresh(conn)
                 # One snapshot for both, ended before the reply is written.
                 vv, changes = protocol.exchange_snapshot(conn, body.get("vv", {}))
                 self._send_json(200, {"vv": vv, "changes": changes})
@@ -117,6 +120,7 @@ class _Handler(BaseHTTPRequestHandler):
             logger.warning("sync push refused: %s: %s", type(error).__name__, error)
             self._send_json(400, {"error": "bad_changes"})
             return
+        lesson_file.refresh(conn)
         protocol.rebuild_derived(conn)
         self._send_json(200, {"applied": applied})
 
@@ -162,6 +166,24 @@ def _verify_search_indexes() -> None:
         logger.debug("search index check failed", exc_info=True)
 
 
+def _watch_lesson_file() -> None:
+    """Pick up edits of lessons.md while no peer is asking.
+
+    A node that only listens has no reconcile tick, and an edit noticed hours
+    later could no longer be told from the edits made after it.
+    """
+    while True:
+        try:
+            conn = get_db()
+            try:
+                lesson_file.refresh(conn)
+            finally:
+                conn.close()
+        except Exception:
+            logger.debug("lesson file check failed", exc_info=True)
+        daemon_sleep(_LESSON_FILE_EVERY_S)
+
+
 def start_server() -> None:
     """Start the sync HTTP server if a listen address + token are configured."""
     global _started
@@ -189,5 +211,8 @@ def start_server() -> None:
     # index check, and the first push should not have to wait for it.
     threading.Thread(
         target=_verify_search_indexes, name="sync_index_check", daemon=True
+    ).start()
+    threading.Thread(
+        target=_watch_lesson_file, name="sync_lesson_file", daemon=True
     ).start()
     logger.info("sync server listening on %s:%d", *addr)

@@ -6,7 +6,7 @@
       "command": "uvx",
       "args": [
         "--from",
-        "threadkeeper[semantic]==0.36.1",
+        "threadkeeper[semantic]==0.37.0",
         "python",
         "-m",
         "threadkeeper.server"

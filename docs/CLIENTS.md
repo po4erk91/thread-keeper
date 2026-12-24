@@ -20,6 +20,7 @@ other features that this installer does not use.
 | `antigravity` | Antigravity CLI | Yes | Yes | No |
 | `copilot` | GitHub Copilot CLI | Yes | Yes | Yes |
 | `vscode` | VS Code | No | No | No |
+| `hermes` | Hermes agent | Yes | No | No |
 
 Hook integration requires the hook scripts. Check the [installation notes](INSTALLATION.md#adapter-installation-and-coexistence)
 before relying on a startup brief. VS Code registers the server in the editor's
@@ -36,6 +37,7 @@ own registration.
 | Antigravity CLI (`agy`) | `~/.gemini/config/mcp_config.json` `mcpServers` | `~/.gemini/config/AGENTS.md` | none | `~/.gemini/antigravity-cli/conversations/*.db` (sqlite/protobuf, read-only: user prompts and final answers) |
 | Copilot | `~/.copilot/mcp-config.json` `mcpServers` | `~/.copilot/copilot-instructions.md` | `~/.copilot/hooks.json` | `~/.copilot/session-store.db` (sqlite) |
 | VS Code | `~/Library/Application Support/Code/User/mcp.json` `servers` (macOS); `%APPDATA%\Code\User\mcp.json` (Win); `~/.config/Code/User/mcp.json` (Linux) | none (per-workspace only) | none | none — extensions own their history |
+| Hermes agent | `$HERMES_HOME/config.yaml` (default `~/.hermes`) `mcp_servers`; setup prints the entry to add and does not edit the file | none | none | `state.db`, `kanban.db` (sqlite, read-only: see [Hermes sessions](#hermes-sessions)) |
 
 Every CLI that produces parseable transcripts feeds the same
 `dialog_messages` table with a `source` tag, so `dialog_search()` finds
@@ -46,6 +48,29 @@ per-extension stores on the VS Code side). Antigravity keeps one SQLite file
 per conversation with protobuf step payloads; thread-keeper opens it read-only
 (never creating WAL sidecars next to it) and keeps only user prompts and final
 model answers, skipping tool calls and thinking.
+
+### Hermes sessions
+
+Hermes keeps chats, scheduled jobs and background tasks in one database. Each
+session has a source, and two settings decide what is imported:
+
+- `THREADKEEPER_HERMES_DIALOG_SOURCES` (default `desktop,telegram,tui`):
+  the whole conversation, meaning user prompts and final answers. Tool calls,
+  tool output, reasoning, system notices, compaction summaries, rewound
+  messages and the contents of attached files are left out.
+- `THREADKEEPER_HERMES_SUMMARY_SOURCES` (default empty): only the outcome.
+  For `kanban` that is the task title with the summary of its last completed
+  run. For other sources, such as `cron` and `oneshot`, it is the title and
+  final answer of a finished session. Outcomes shorter than
+  `THREADKEEPER_HERMES_SUMMARY_MIN_CHARS` (default 200) are skipped.
+
+A source in neither list is skipped. Sessions that Hermes delegates to a
+sub-agent count as `subagent`, whichever client they started from. After you
+change a setting, older sessions that now qualify are imported on the next
+pass. Messages already imported stay; use `forget` to remove them.
+
+Hermes conversations belong to no repository, so they are stored with `global`
+scope: `dialog_search` finds them from every project and client.
 
 The server supplies startup guidance during MCP initialization. On hosts that
 support resources, attach `memory://brief` and `memory://context`. Otherwise the
@@ -58,7 +83,7 @@ client decides whether to attach resources or show a dashboard.
 
 ## Python MCP SDK surface
 
-thread-keeper requires MCP Python SDK 2.3 or later (`mcp>=2.3.0,<3`). Its
+thread-keeper requires MCP Python SDK 2.3 (`mcp>=2.3.0,<2.4`). Its
 stable Skills and durable Tasks extensions use the MCP 2026-07-28 extension surface, while tools,
 resources, prompts, annotations, structured content, elicitation, and stdio
 continue to use the same `MCPServer` instance.

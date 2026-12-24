@@ -603,6 +603,24 @@ def _transcript_stat(adapter, fp: Path) -> tuple[float, int]:
     return st.st_mtime, st.st_size
 
 
+def _ingest_state_key(adapter, fp: Path) -> str:
+    probe = getattr(adapter, "ingest_state_key", None)
+    return probe(fp) if probe is not None else str(fp)
+
+
+def _awaits_first_read(conn: sqlite3.Connection, adapter, fp: Path) -> bool:
+    """True while a setting-dependent cursor has not completed a pass. The
+    live loop then reads the file even if it was not modified recently, so a
+    changed setting does not wait for the next restart."""
+    key = _ingest_state_key(adapter, fp)
+    if key == str(fp):
+        return False
+    row = conn.execute(
+        "SELECT last_mtime FROM ingest_state WHERE file_path=?", (key,)
+    ).fetchone()
+    return row is None or not row["last_mtime"]
+
+
 def _transcript_mtime(adapter, fp: Path) -> float:
     try:
         return _transcript_stat(adapter, fp)[0]
@@ -629,11 +647,13 @@ def _ingest_file(conn: sqlite3.Connection, fp: Path, max_msgs: int,
         adapter = _claude_default
     # Adapter labels are often lossy. Only an exact match with the active
     # repository is safe enough to classify; all other transcript memory is
-    # stored unresolved and cannot be recalled automatically.
+    # stored unresolved and cannot be recalled automatically, unless the
+    # adapter declares its chats global.
     from .project_scope import namespace_for_transcript_label
     legacy_project = adapter.project_label(fp)
     namespace = namespace_for_transcript_label(legacy_project)
-    memory_scope = "project" if namespace.project_id else "unresolved"
+    memory_scope = "project" if namespace.project_id else getattr(
+        adapter, "unscoped_dialog_scope", "unresolved")
     # Preserve adapter sentinels used by loop filters and old readers, but
     # never persist a path-derived label for an ordinary repository.
     stored_project = (
@@ -646,9 +666,10 @@ def _ingest_file(conn: sqlite3.Connection, fp: Path, max_msgs: int,
     except OSError:
         return 0
     mtime = int(mtime_f)
+    state_key = _ingest_state_key(adapter, fp)
     state = conn.execute(
         "SELECT last_size, last_mtime FROM ingest_state WHERE file_path=?",
-        (str(fp),)
+        (state_key,)
     ).fetchone()
     last_mtime = state["last_mtime"] if state else 0
     last_size = state["last_size"] if state else 0
@@ -764,7 +785,7 @@ def _ingest_file(conn: sqlite3.Connection, fp: Path, max_msgs: int,
         "ON CONFLICT(file_path) DO UPDATE SET "
         "  last_size=excluded.last_size, last_mtime=excluded.last_mtime, "
         "  ingested_at=excluded.ingested_at, msg_count=ingest_state.msg_count+excluded.msg_count",
-        (str(fp), next_size, next_mtime, int(time.time()), added)
+        (state_key, next_size, next_mtime, int(time.time()), added)
     )
     if skipped_counter is not None:
         skipped_counter[0] += skipped
@@ -846,7 +867,7 @@ def _ingest_recent_only(conn: sqlite3.Connection,
                 m = _transcript_stat(adapter, p)[0]
             except OSError:
                 continue
-            if m > cutoff:
+            if m > cutoff or _awaits_first_read(conn, adapter, p):
                 fresh.append((m, p, adapter))
     fresh.sort(key=lambda x: x[0], reverse=True)
     total = 0

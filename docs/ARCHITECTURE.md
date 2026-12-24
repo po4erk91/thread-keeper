@@ -11,7 +11,7 @@ use short explicit transactions. One state file: `~/.threadkeeper/db.sqlite`.
 
 ## MCP SDK surface
 
-ThreadKeeper requires MCP Python SDK 2.3 or later (`mcp>=2.3.0,<3`). The
+ThreadKeeper requires MCP Python SDK 2.3 (`mcp>=2.3.0,<2.4`). The
 stable Skills and durable Tasks extensions use the MCP 2026-07-28 extension surface, while the
 same `MCPServer` instance continues to provide tool/resource/prompt
 registration, annotations, output schemas, structured content, elicitation,
@@ -304,7 +304,9 @@ an audit event. Brief resources and the dialectic learning inputs use the same
 default predicate.
 
 Ingest classifies a transcript only when its adapter label exactly matches the
-ingesting server's repository, so most dialog is stored `unresolved`. The
+ingesting server's repository, so most dialog is stored `unresolved`. Hermes is
+the exception: a personal agent whose chats belong to no repository, stored
+`global` so that every client finds them. The
 extract, shadow and candidate-review loops read their input through
 `project_scope.learning_input_where()`: in the owner's server process it admits
 every scope; in a spawned child it is the recall predicate with the child's
@@ -456,8 +458,8 @@ Steady-state access is split by intent:
 
 3. **dialog_messages + dialog_fts (+ dialog_vec)** — full conversation
    transcripts, pulled live from every adapter that exposes them: Claude Code
-   and Codex JSONL, Copilot's session store, and Antigravity's per-conversation
-   SQLite files. Antigravity has no published schema: the adapter decodes only
+   and Codex JSONL, Copilot's session store, Hermes' session and task databases,
+   and Antigravity's per-conversation SQLite files. Antigravity has no published schema: the adapter decodes only
    the protobuf fields for user input (step type 14) and the final model
    response (type 15), skips steps that are still generating, opens the file
    immutable when it is at rest and plain read-only only while agy's own
@@ -2431,7 +2433,9 @@ belongs to the `memory-admin` profile; autonomous aging never touches fixtures.
   `append_lesson`, `lesson_patch`, `lesson_remove`, and `lesson_restore` hold a blocking
   `fcntl.flock` on `lessons.md.lock` across file creation/read/mutate/write, so
   foreground writes and every learning-loop child serialize on the shared
-  store instead of relying on per-daemon dispatch locks.
+  store instead of relying on per-daemon dispatch locks. With sync enabled,
+  `sync/lesson_file.py` takes the same lock to mirror the file in the
+  replicated `lessons` table (see [sync.md](sync.md#lessons)).
   During consolidation, callers pass the new umbrella as
   `lesson_remove(replacement_slug=...)` or
   `skill_manage(action='delete', replacement_name=...)`; inbound
@@ -2709,6 +2713,7 @@ adapter that reports `hooks_supported()`. The wiring shape is identical
 | Codex          | — (no hook mechanism)       | in-`brief()` fallback  |
 | Antigravity CLI (`agy`) | — (hook schema not wired yet) | in-`brief()` fallback  |
 | VS Code        | — (no hook mechanism)       | in-`brief()` fallback  |
+| Hermes         | — (not wired yet)           | in-`brief()` fallback  |
 
 Events that a given CLI doesn't fire (e.g. `PreToolUse`/`Stop` on a CLI
 that lacks them) are simply never triggered — installing the spec is
