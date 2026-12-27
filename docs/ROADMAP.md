@@ -10,6 +10,22 @@ question. Below is the current work and the history behind it.
 
 ## 2026-12-27 reviewer audit
 
+**Keep suggestion review working after enabling sync
+([#610](https://github.com/po4erk91/thread-keeper/issues/610)).**
+
+People who enable sync between their machines can lose the ability to promote
+or dismiss format suggestions. The migration changes suggestion identifiers to
+text, while the review and apply paths still require whole numbers. An already
+promoted suggestion can also stop an apply pass before it reaches Curator
+reports. Accept both identifier forms throughout these paths, keep older
+integer identifiers working, and prevent one suggestion from blocking later work.
+
+A disposable check ran the real migration on a temporary database. Suggestion
+decisions and the promoted-suggestion return step worked before migration.
+After migration, both raised conversion errors for the same suggestion. This
+confirms local behavior; it does not establish that a live user's queue stopped.
+The existing issue covers the correction, so no duplicate issue was filed.
+
 **Bound memory used to select the latest research
 ([#607](https://github.com/po4erk91/thread-keeper/issues/607)).**
 
