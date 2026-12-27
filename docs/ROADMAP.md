@@ -8,6 +8,40 @@ question. Below is the current work and the history behind it.
 
 ---
 
+## 2026-12-27 reviewer audit
+
+**Bound memory used to select the latest research
+([#607](https://github.com/po4erk91/thread-keeper/issues/607)).**
+
+People who keep automatic research running can make a normal audit read load
+earlier research that it will never use. The reader loads every accepted
+handoff, including retained digest bodies, before checking the newest one.
+When that newest digest is usable, it returns immediately. Earlier bodies
+can therefore be loaded again on later reads while the result stays the same.
+Read only the fields needed for validation, examine candidates incrementally,
+and release resources after success or failure. Preserve freshness, ownership,
+target and hash checks, fallback to a valid older candidate, and retained history.
+
+A disposable check used one valid newest handoff and synthetic older consumed
+handoffs within the history window. Increasing unused stored bodies raised
+peak Python allocation on three repeated reads without changing the returned
+digest. An incremental-iteration control removed that history-sized Python
+peak. Allocation fell after each call; this establishes a temporary allocation,
+not a permanent leak, measured resident-memory growth, or a production outage.
+Artifact retention in completed #349 and polling cleanup in completed #556
+remain present. Open #597 covers a separate legacy-queue read; #603 covers
+submission-owned connections.
+
+The five audit areas were checked with isolated healthy and failure controls.
+Existing failure reporting (#577), shell-startup redaction (#453), claim
+ownership (#596), and research delivery history (#602) remain tracked.
+Current controls reuse Curator research within a pass, skip completed unchanged
+inventories, and bound retries. Full pass cost and some later outcomes remain
+unknown, so spending totals alone do not justify another issue. Focused checks
+and six paired probes passed with temporary databases and background daemons
+disabled. No model worker, external request, or notification ran in the probes.
+This update changes only roadmap documentation; #607 remains implementation work.
+
 ## 2026-12-20 reviewer audit
 
 **Release database resources after research submissions
