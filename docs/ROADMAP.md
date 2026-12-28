@@ -277,17 +277,19 @@ for current reporting instructions and #543 for the follow-up.
 
 ## 2026-12-13 reviewer audit
 
-**Completed in v0.31.16: keep newer issues visible to duplicate checking
+**Keep newer issues visible to duplicate checking
 ([#570](https://github.com/po4erk91/thread-keeper/issues/570)).**
 
-Maintainers could receive repeated requests once the history grew past 1,000
-issues. The reviewer fetched all pages, then kept only the oldest 1,000
-non-PR issues and reported a successful check. Newer issues outside the local
-ledger could therefore be filed again, including work already rejected. The
-reviewer now checks all fetched non-PR issues without truncation, preserving
-the existing gate, locking, redaction, and request-budget controls. The applier's separate
+Maintainers can receive repeated requests once the history grows past 1,000
+issues. The released reviewer fetches all pages, then keeps only the oldest
+1,000 non-PR issues and reports a successful check. Newer issues outside the
+local ledger can therefore be filed again, including work already rejected.
+The correction proposed in [#586](https://github.com/po4erk91/thread-keeper/pull/586)
+checks all fetched non-PR issues without truncation, preserving the existing
+gate, locking, redaction, and request-budget controls. The applier's separate
 candidate-selection window remains outside this follow-up to completed
-#103, #527, and #548.
+#103, #527, and #548. As of the December 28 audit, the issue and pull request
+remain open; the correction has not been released.
 
 A disposable probe supplied 1,001 issues through the real history parser and
 publication gate. The final issue produced an intercepted create request for
