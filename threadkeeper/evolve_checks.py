@@ -66,6 +66,10 @@ def _tokens(conn, since, now):
         SELECT SUM(kind='curator_pass' AND summary LIKE 'unchanged_inventory%') AS skipped_inventories,
                SUM(kind='shadow_review_pass' AND summary LIKE 'no_window reason=no_user_message%')
                    AS skipped_empty_windows,
+               SUM(kind='shadow_review_pass' AND summary LIKE 'low_signal %')
+                   AS skipped_low_signal_windows,
+               SUM(kind='evolve_review_pass' AND summary='unchanged_inputs')
+                   AS skipped_unchanged_review_inputs,
                SUM(kind IN ('skill_materialized','skill_create')) AS skill_writes,
                SUM(kind='lesson_append') AS lesson_writes
         FROM events WHERE created_at>=?""", since)

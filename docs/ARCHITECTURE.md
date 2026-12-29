@@ -812,6 +812,14 @@ moving the high-water forward; `force=True` bypasses this due gate.
   `shadow-review.lock` plus the running shadow-child check. Lock-busy passes
   return `shadow_child_running ... (single-flight lock)` without advancing the
   dialog cursor, so the same useful window is retried after the active pass.
+  Before catalog lookup and spawn, the same filter used by the MCP dry run
+  consumes empty windows and windows where every user turn exactly matches a
+  known acknowledgement, continuation prompt, or status check. The
+  `low_signal reason=routine_user_turns` counter in shadow status and snapshots
+  measures those skips. Unmatched turns, including short corrections, retain
+  the existing minimum-size and age-based flush rules. The position follows
+  local ingest order, so a newly ingested correction with an old transcript
+  timestamp still enters the next window.
   Window collection reads eligible rows incrementally and closes its read cursor
   when finished or interrupted. The rendered prompt limit does not bound the
   allocation for an individual full message before filtering and truncation.
@@ -1074,17 +1082,22 @@ moving the high-water forward; `force=True` bypasses this due gate.
   remain available. Foreground deletes bypass this autonomous-delete guard;
   advisory (`CURATOR_DESTRUCTIVE=0`) passes retain their read-only toolset and
   therefore make no capped delete calls.
-- **evolve_reviewer** (`evolve_daemon.start_evolve_daemon`) — once per
-  `EVOLVE_REVIEW_INTERVAL_S` (default 0 = off) it reviews thread-keeper itself
-  for system failures, token waste, retained resources, security risks and
-  broken handoffs, in that order. The parent runs all five local checks in
+- **evolve_reviewer** (`evolve_daemon.start_evolve_daemon`) — checks for review
+  inputs every `EVOLVE_REVIEW_INTERVAL_S` (default 0 = off). It reviews
+  thread-keeper for system failures, token waste, retained resources, security
+  risks and broken handoffs, in that order. After a successful audit, the next
+  cycle starts when the remote base revision, pending legacy suggestions, or
+  selected local operational evidence changes. An unchanged check records
+  `unchanged_inputs` and consumes only the polling slot. The parent runs all five local checks in
   `evolve_checks.audit_snapshot` and sends only counts under fixed keys. A
   failed query reports unavailable evidence. The issue tool requires a
   verdict for each check from the reviewer. It appends priority metadata
   after deduplication so changes in priority do not create new issues.
   The exit recorder checks the final report independently of the process
-  exit code. Missing or invalid reports emit `evolve_audit_incomplete`. It
-  may update `docs/ROADMAP.md` through a PR and create/update GitHub issues with
+  exit code. A valid report marks the prelaunch inputs complete in a
+  node-local checkpoint that survives process restarts and telemetry
+  retention. Missing or invalid reports emit `evolve_audit_incomplete` and
+  keep the audit eligible for a short retry. It may update `docs/ROADMAP.md` through a PR and create/update GitHub issues with
   acceptance criteria and research sources. It does not implement roadmap issues.
   To avoid completing the lethal trifecta (private data + untrusted web content +
   exfiltration) in one child (#79), the pass is **split across two alternating

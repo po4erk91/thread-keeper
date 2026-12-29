@@ -95,8 +95,8 @@ shell/`bypassPermissions` to the same child:
   handoff only. Both research roles lack repository reads. Configure them to
   use a compatible Claude installation. If public research is unavailable for
   these reasons, the next guarded repository audit runs without a research
-  digest. The reviewer retries research after the next review interval; status
-  reports the reason while audits remain available. Temporary capacity refusals
+  digest. The reviewer tries research again with the next eligible review
+  cycle. Status reports the reason while audits remain available. Temporary capacity refusals
   keep the research slot and retry on the short retry cadence.
 - **audit phase** — the privileged child (`bypassPermissions` + `Bash`/`Edit`/
   `Write`) that audits the repo, opens the `docs/ROADMAP.md` PR, and creates or
@@ -112,7 +112,23 @@ verified provisioning pin; the child MCP server uses its configured runtime
 without importing from the audit worktree. Other worktrees are not moved.
 Existing roadmap PR branches are reused when documentation needs an update.
 
-A full research → audit cycle therefore spans two due passes.
+A full research → audit cycle spans two due passes. Once an audit returns a
+verified five-check report, the next due pass compares the configured remote
+base revision, the contents of the pending legacy queue, and new operational
+events for memory pressure, Curator changes, Caliper comparisons, and roadmap
+issue handoffs. If those inputs are unchanged, the pass records
+`unchanged_inputs` and launches no model. Rolling telemetry windows and the
+reviewer's own outputs do not start a cycle. The first cycle after an upgrade
+builds the initial checkpoint. The checkpoint survives restarts and retention
+of task and event history, and evidence arriving during an audit stays
+eligible for the next cycle.
+
+A launch rejection keeps the previous timestamp and phase. A launched audit
+that fails or produces an invalid report stays eligible for the shorter retry
+cadence, with a ceiling of one hour. The existing single-flight checks also
+wait for a watchdog continuation, and a valid continuation report completes
+the original audit. If the remote base cannot be read, the check retries after
+the transient delay.
 
 Privileged reviewer and applier launches use private server-owned launchers.
 The public `spawn()` tool refuses `permission_mode="bypassPermissions"` even if

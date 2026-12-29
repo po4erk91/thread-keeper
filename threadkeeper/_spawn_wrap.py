@@ -292,7 +292,8 @@ def _worker_usage(conn, task_id, output):
 
 def _record_reviewer_outcome(conn, task_id, output, ended_at):
     task = conn.execute(
-        "SELECT return_code FROM tasks WHERE id=? AND role='evolve_reviewer' "
+        "SELECT return_code, COALESCE(NULLIF(retry_root,''), id) "
+        "FROM tasks WHERE id=? AND role='evolve_reviewer' "
         "AND instr(prompt,'EVOLVE_CHECKS <checks>')>0", (task_id,),
     ).fetchone()
     if task is None:
@@ -315,6 +316,12 @@ def _record_reviewer_outcome(conn, task_id, output, ended_at):
         "AND kind IN ('evolve_audit_complete','evolve_audit_incomplete'))",
         (kind, task_id, summary, ended_at, task_id),
     )
+    if complete:
+        conn.execute(
+            "UPDATE evolve_audit_checkpoint SET complete=1 WHERE task_id=? "
+            "AND EXISTS (SELECT 1 FROM events WHERE kind='evolve_audit_complete' AND target=?)",
+            (task[1], task_id),
+        )
 
 
 def _record(db_path: str, task_id: str, rc: int, usage_text: str = "") -> None:
@@ -375,6 +382,11 @@ def _record(db_path: str, task_id: str, rc: int, usage_text: str = "") -> None:
                     "ended_at=COALESCE(ended_at, ?) WHERE id=?",
                     (rc, ended_at, task_id),
                 )
+            try:
+                _record_reviewer_outcome(conn, task_id, usage_text, ended_at)
+            except sqlite3.Error:
+                # The exit code must survive an optional telemetry failure.
+                pass
             conn.commit()
             if usage.cache_reads is not None:
                 conn.execute(
@@ -383,7 +395,6 @@ def _record(db_path: str, task_id: str, rc: int, usage_text: str = "") -> None:
                     "(SELECT 1 FROM events WHERE kind='claude_cache_read' AND target=?)",
                     (task_id, str(usage.cache_reads), ended_at, task_id),
                 )
-            _record_reviewer_outcome(conn, task_id, usage_text, ended_at)
             conn.commit()
         finally:
             conn.close()

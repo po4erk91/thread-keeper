@@ -530,6 +530,60 @@ def test_shadow_skips_assistant_only_and_resumes_with_the_next_user(tmp_path, mo
     assert shadow.run_shadow_pass(force=True) == "no_window"
 
 
+def test_mcp_shadow_skips_routine_replies_and_reviews_late_correction(tmp_path, monkeypatch):
+    pkg = _bootstrap(tmp_path, monkeypatch, interval="60", min_chars="50")
+    import json
+    from threadkeeper import ingest
+    from threadkeeper._mcp import mcp
+    import threadkeeper.tools.spawn as spawn_mod
+
+    monkeypatch.setattr(ingest, "SEMANTIC_AVAILABLE", False)
+    conn = pkg["db"].get_db()
+    shadow = pkg["shadow_review"]
+    run = mcp._tool_manager._tools["shadow_review_run"].fn
+    transcript = tmp_path / "session.jsonl"
+
+    def append(uid, role, content, timestamp):
+        message = {"uuid": uid, "sessionId": "shadow-session", "type": role,
+                   "timestamp": timestamp, "message": {
+                       "role": role, "content": [{"type": "text", "text": content}],
+                   }}
+        with transcript.open("a") as fp:
+            fp.write(json.dumps(message) + "\n")
+
+    calls = []
+    replies = iter(["ERR spawn budget cap", "ok task=reviewed"])
+    monkeypatch.setattr(spawn_mod, "spawn",
+                        lambda **kw: calls.append(kw["prompt"]) or next(replies))
+    append("ack", "user", "Большое спасибо!", "2026-12-29T08:03:00Z")
+    append("status", "user", "Any updates?", "2026-12-29T08:03:10Z")
+    append("reply", "assistant", "Implementation progress. " * 20, "2026-12-29T08:04:00Z")
+    assert ingest._ingest_file(conn, transcript, 20) == 3
+    conn.commit()
+
+    preview = run(dry_run=True)
+    assert "low_signal reason=routine_user_turns" in preview and "would_spawn=no" in preview
+    assert shadow._last_shadow_position(conn) == 0
+    assert run() == "low_signal reason=routine_user_turns"
+    assert shadow._last_shadow_position(conn) == 3
+    assert shadow.shadow_telemetry(conn)["windows"][0]["outcomes"]["low_signal"] == 1
+    assert run() == "no_window"
+    assert not calls
+
+    correction = "Нет. По умолчанию сохраняй часовой пояс встречи, не подставляй местный."
+    append("late", "user", correction, "2026-12-29T07:59:00Z")
+    append("ack", "user", "Большое спасибо!", "2026-12-29T08:03:00Z")
+    assert ingest._ingest_file(conn, transcript, 20) == 1
+    conn.commit()
+    assert run().startswith("ERR spawn budget")
+    assert shadow._last_shadow_position(conn) == 3
+    assert run() == "ok task=reviewed"
+    assert shadow._last_shadow_position(conn) == 4
+    assert run() == "no_window"
+    assert len(calls) == 2 and all(correction in prompt for prompt in calls)
+    assert all("Implementation progress" not in prompt for prompt in calls)
+
+
 def test_shadow_uses_only_user_messages_inside_the_window_for_skills(tmp_path, monkeypatch):
     pkg = _bootstrap(tmp_path, monkeypatch, min_chars="10")
     from threadkeeper import embeddings, skill_catalog
@@ -916,6 +970,7 @@ def _write_log(log_dir, tid, verdict_line):
 def test_classify_pass_buckets():
     from threadkeeper.shadow_review import _classify_pass
     assert _classify_pass("no_window") == "no_window"
+    assert _classify_pass("low_signal reason=routine_user_turns") == "low_signal"
     assert _classify_pass("too_short") == "too_short"
     assert _classify_pass("ok task=tk_a pid=1 mode=headless") == "spawned"
     assert _classify_pass("shadow_child_running n=2") == "deferred"
@@ -990,7 +1045,7 @@ def test_shadow_telemetry_aggregates(tmp_path, monkeypatch):
     # 24h window
     assert w24["ticks"] == 5
     assert w24["outcomes"] == {
-        "no_window": 1, "too_short": 1, "spawned": 1,
+        "no_window": 1, "low_signal": 0, "too_short": 1, "spawned": 1,
         "deferred": 1, "error": 1, "other": 0,
     }
     assert w24["children"] == 3

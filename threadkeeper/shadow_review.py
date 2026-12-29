@@ -167,19 +167,24 @@ def _last_shadow_position(conn: sqlite3.Connection) -> int:
 
 
 def _record_shadow_pass(conn: sqlite3.Connection,
-                        position: int,
+                        position: int | None,
                         outcome: str) -> None:
     """Store the journal position and log the pass, in one transaction.
 
     `position` is the last journal seq the window consumed; pass the unchanged
-    position to keep the window for the next tick. The `shadow_review_pass`
+    position to keep the window for the next tick, or None to record telemetry
+    without writing the position when the caller does not hold the lock.
+    The `shadow_review_pass`
     event is telemetry only: its `target` carries the dialog rowid behind the
     position (0 when that row is gone), never the position itself. `outcome`
     is a short status string stored in `summary` (e.g. 'no_window',
     'spawned task_id=...', 'too_short').
     """
     try:
-        local_ingest.set_position(conn, local_ingest.ROLE_SHADOW, position)
+        if position is None:
+            position = _last_shadow_position(conn)
+        else:
+            local_ingest.set_position(conn, local_ingest.ROLE_SHADOW, position)
         conn.execute(
             "INSERT INTO events (session_id, kind, target, summary, created_at) "
             "VALUES (?, 'shadow_review_pass', ?, ?, ?)",
@@ -430,12 +435,14 @@ def _classify_pass(summary: Optional[str]) -> str:
     """Bucket a `shadow_review_pass` summary into one outcome label.
 
     Mirrors the status strings run_shadow_pass() records:
-      no_window / too_short / spawned ('ok task=…') /
+      no_window / low_signal / too_short / spawned ('ok task=…') /
       deferred ('shadow_child_running') / error ('ERR…'/'spawn_error…').
     """
     s = (summary or "").strip()
     if s.startswith("no_window"):
         return "no_window"
+    if s.startswith("low_signal"):
+        return "low_signal"
     if s.startswith("too_short"):
         return "too_short"
     if s.startswith("ok task="):
@@ -482,7 +489,7 @@ def shadow_telemetry(conn: sqlite3.Connection,
 
     Per window:
       ticks         — shadow_review_pass events (how often the daemon fired)
-      outcomes      — {no_window,too_short,spawned,deferred,error,other}
+      outcomes      — {no_window,low_signal,too_short,spawned,deferred,error,other}
       children      — shadow evaluator children actually spawned
       verdicts      — {materialized,skip,unknown} from child log tails
       hit_rate      — materialized / (materialized+skip), or None if 0 decided
@@ -534,7 +541,7 @@ def shadow_telemetry(conn: sqlite3.Connection,
     for label, secs in win:
         cut = now - secs
         outcomes = {k: 0 for k in
-                    ("no_window", "too_short", "spawned",
+                    ("no_window", "low_signal", "too_short", "spawned",
                      "deferred", "error", "other")}
         ticks = 0
         for r in ev_rows:
@@ -579,11 +586,26 @@ def shadow_telemetry(conn: sqlite3.Connection,
             "log_dir": str(log_dir)}
 
 
+# Exact matches keep brief corrections and compound replies eligible. A long
+# assistant response cannot make a routine acknowledgement a user signal.
+_ROUTINE_USER_TURNS = frozenset({
+    "ok", "okay", "thanks", "thanks a lot", "thank you", "thank you very much",
+    "thanks for the update", "continue", "go ahead", "please continue",
+    "any updates?", "status update?",
+    "ок", "окей", "спасибо", "большое спасибо", "спасибо за обновление",
+    "продолжай", "продолжайте", "есть новости?", "как продвигается?", "ну что там?",
+})
+
+
 def _window_skip_reason(user_turns: list[str], n_chars: int, oldest_ts: int) -> str:
+    from .dialectic_miner import _normalize_observation_quote
     if not n_chars:
         return "no_window"
     if not user_turns:
         return "no_window reason=no_user_message"
+    if all(_normalize_observation_quote(turn).rstrip(".!…").rstrip() in _ROUTINE_USER_TURNS
+           for turn in user_turns):
+        return "low_signal reason=routine_user_turns"
     if n_chars >= SHADOW_REVIEW_MIN_CHARS:
         return ""
     flush_age = SHADOW_REVIEW_FLUSH_AGE_S
@@ -610,6 +632,7 @@ def run_shadow_pass(force: bool = False, *, scheduled: bool = False) -> str:
       - 'not_due'         — scheduled tick, but another server already ran
                             this loop within the interval (daemon_state)
       - 'no_window'       — no fresh user input since last cursor
+      - 'low_signal …'    — user input consists only of routine replies
       - 'too_short'       — window exists but < MIN_CHARS
       - 'spawned task_id=…' — evaluator child launched
       - 'spawn_error: …'  — spawn() rejected (budget cap, etc)
@@ -629,14 +652,14 @@ def run_shadow_pass(force: bool = False, *, scheduled: bool = False) -> str:
     # The lock is taken before the position is read and held until it is
     # written: two passes (scheduled or manual) can never evaluate one window.
     with single_flight_lock("shadow-review") as locked:
-        floor = _last_shadow_position(conn)
         if not locked:
             outcome = "shadow_child_running n=1 (single-flight lock)"
             # Do not advance the position. Re-evaluate this window when the
             # current evaluator exits instead of dropping useful dialog.
-            _record_shadow_pass(conn, floor, outcome)
+            _record_shadow_pass(conn, None, outcome)
             return outcome
 
+        floor = _last_shadow_position(conn)
         user_turns: list[str] = []
         dump, high_water, n_chars, oldest_ts = _collect_window(
             conn, floor, user_turns=user_turns,

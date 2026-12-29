@@ -1208,6 +1208,15 @@ END;
 # an incompatible global schema version and breaking still-running clients.
 # Keep this block strictly backward-compatible: CREATE ... IF NOT EXISTS only.
 ADDITIVE_RUNTIME_SCHEMA = """
+-- Latest evolve audit attempt, independent of event and task retention.
+CREATE TABLE IF NOT EXISTS evolve_audit_checkpoint (
+    id            INTEGER PRIMARY KEY CHECK(id=1),
+    task_id       TEXT NOT NULL,
+    fingerprint   TEXT NOT NULL,
+    evidence_id   INTEGER NOT NULL,
+    used_research INTEGER NOT NULL CHECK(used_research IN (0,1)),
+    complete      INTEGER NOT NULL CHECK(complete IN (0,1))
+);
 -- Node-local journal of dialog rows ingested on this node, the learning-loop
 -- positions over it, and the exact composition of a dispatched validator
 -- batch. Never replicated, never pruned. See threadkeeper/local_ingest.py.
