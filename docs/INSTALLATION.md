@@ -42,6 +42,12 @@ under `~/.threadkeeper` (or your configured storage profile), rather than a
 host-owned plugin data directory, so both installation methods use the same
 memory by default.
 
+The installed and portable launchers pin Python imports for the MCP server.
+Worker commands and timeout retries run with normal Python lookup in the task
+checkout, so a local test exercises changes there. The worker's MCP server
+keeps its own runtime settings. The exit recorder runs by its installed file
+path and checks the database guard before recording the result.
+
 An installed Python release also exports a plugin without running adapter
 setup:
 

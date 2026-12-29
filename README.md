@@ -42,7 +42,7 @@ thread-keeper-setup
 
 Run `tk-agent-status` in a terminal. On macOS, open the menu-bar icon and choose **Settings**. A counter like `0/6` means six schedules are enabled and none is running right now.
 
-**[New in 0.37.0](https://github.com/po4erk91/thread-keeper/releases/tag/v0.37.0)** · Lessons now sync between your machines, and Hermes agent conversations are searchable from every client.
+**[New in 0.37.1](https://github.com/po4erk91/thread-keeper/releases/tag/v0.37.1)** · Background workers now run Python tests against the task checkout even when the MCP server uses a separate installation.
 
 ![Example macOS settings with Shadow review every 10 minutes and Proposal reviewer every 15 minutes. Auto shows the selected models.](https://raw.githubusercontent.com/po4erk91/thread-keeper/main/docs/macos-agent-settings.png)
 

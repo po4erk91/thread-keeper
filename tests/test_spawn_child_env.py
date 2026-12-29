@@ -23,7 +23,8 @@ def _setup(mp_with_cid, monkeypatch, routed_cli="codex"):
 
     class _Popen:
         def __init__(self, args, **kwargs):
-            launched.append({"args": list(args), "env": dict(kwargs.get("env") or {})})
+            launched.append({"args": list(args), "env": dict(kwargs.get("env") or {}),
+                             "cwd": kwargs.get("cwd")})
             self.pid = 4545
 
     monkeypatch.setattr(spawn_mod.subprocess, "Popen", _Popen)
@@ -64,6 +65,81 @@ def test_explicit_cli_with_a_foreign_model_is_refused(mp_with_cid, monkeypatch):
 
     assert out == "ERR model_cli_mismatch model=sonnet cli=codex"
     assert launched == []
+
+
+@pytest.mark.parametrize("cli", ["claude", "codex"])
+def test_worker_and_retry_test_the_checkout_not_the_server(mp_with_cid, monkeypatch, cli):
+    import subprocess
+    import sys
+
+    with monkeypatch.context() as launch:
+        pkg, spawn_mod, launched = _setup(mp_with_cid, launch, routed_cli=cli)
+        from threadkeeper import setup_metadata, spawn_budget
+        import threadkeeper.adapters.codex as codex
+
+        root = Path(setup_metadata.__file__).resolve().parents[1]
+        server = setup_metadata.installed_server(sys.executable, root)
+        for key, value in server["env"].items():
+            launch.setenv(key, value)
+        launch.setattr(codex, "find_cli_executable", lambda *args: "/fake/codex")
+        launch.setattr(codex, "_supports_ignore_user_config", lambda _: True)
+        launch.setattr(spawn_budget, "SPAWN_TIMEOUT_RETRY_LIMIT", 1)
+        launch.setattr(spawn_budget, "SPAWN_TIMEOUT_RETRY_DELAY_S", 0)
+        checkout = pkg["tmp"] / "checkout"
+        package = checkout / "threadkeeper"
+        package.mkdir(parents=True)
+        (package / "__init__.py").touch()
+        out = spawn_mod.spawn(
+            prompt="run tests", cwd=str(checkout), visible=False, capture_output=False,
+        )
+        assert out.startswith("ok task="), out
+        assert _chosen_cli(pkg) == cli
+        conn = pkg["db"].get_db()
+        try:
+            conn.execute("UPDATE tasks SET ended_at=1, return_code=124")
+            conn.commit()
+            task = conn.execute("SELECT * FROM tasks").fetchone()
+            spawn_budget._respawn_timed_out(conn, task, 3600)
+        finally:
+            conn.close()
+        assert len(launched) == 2
+
+    # Real Python imports, without starting either model CLI. The installed
+    # module passes this assertion even when the checkout is deliberately bad.
+    module = package / "setup_metadata.py"
+    probe = (
+        "from threadkeeper import setup_metadata as m; "
+        "print(m.__file__); assert m.SERVER_NAME == 'thread-keeper'"
+    )
+    for child in launched:
+        assert Path(child["cwd"]) == checkout
+        for name, status in [("broken", 1), ("thread-keeper", 0)]:
+            module.write_text(f"SERVER_NAME = {name!r}\n", encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, "-B", "-c", probe], cwd=child["cwd"], env=child["env"],
+                capture_output=True, text=True, timeout=15,
+            )
+            assert result.returncode == status, (result.stdout, result.stderr)
+            assert Path(result.stdout.strip()) == module
+
+
+@pytest.mark.parametrize("path", ["", "/custom/library"])
+def test_worker_only_clears_server_python_settings(mp_with_cid, monkeypatch, path):
+    pkg, spawn_mod, launched = _setup(mp_with_cid, monkeypatch, routed_cli="claude")
+    monkeypatch.setenv("PYTHONSAFEPATH", "1")
+    monkeypatch.setenv("PYTHONPATH", path)
+    out = spawn_mod.spawn(
+        prompt="run tests", cwd=str(pkg["tmp"]), visible=False, capture_output=False,
+    )
+    assert out.startswith("ok task="), out
+    env = launched[0]["env"]
+    if path:
+        assert env["PYTHONPATH"] == path
+        assert env["PYTHONSAFEPATH"] == "1"
+    else:
+        # Portable MCP registration pins an empty path.
+        assert "PYTHONPATH" not in env
+        assert "PYTHONSAFEPATH" not in env
 
 
 def test_child_env_drops_the_host_role(mp_with_cid, monkeypatch):

@@ -8,6 +8,15 @@ question. Below is the current work and the history behind it.
 
 ---
 
+## 2026-12-29 worker checkout validation
+
+For [#611](https://github.com/po4erk91/thread-keeper/issues/611), the regression
+test starts with the installed server registration and captures the Claude
+and Codex launch environments, including a timeout retry. A Python subprocess
+must reject a broken checkout module and pass after it is corrected. The
+remaining check is to repeat this with live model clients and verify the
+module path inside each client's own shell.
+
 ## 2026-12-16 reviewer audit
 
 **Keep failure history visible during normal activity
