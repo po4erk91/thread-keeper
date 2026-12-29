@@ -27,8 +27,7 @@ def polling(fresh_mp, monkeypatch):
     monkeypatch.setattr(evolve_applier, "EVOLVE_APPLY_INTERVAL_S", 60)
     monkeypatch.setattr(evolve_applier, "EVOLVE_AUTOLAND", True)
     monkeypatch.setattr(curator, "CURATOR_INTERVAL_S", 60)
-    monkeypatch.setattr(evolve_daemon, "_pending", lambda conn: [])
-    monkeypatch.setattr(evolve_daemon, "_pass_due", lambda conn, now: False)
+    monkeypatch.setattr(evolve_daemon, "_last_evolve_ts", lambda conn: int(evolve_daemon.time.time()))
     monkeypatch.setattr(evolve_applier, "_running_applier_children", lambda conn: [])
     monkeypatch.setattr(evolve_applier, "_pass_due", lambda conn, now: False)
     monkeypatch.setattr(evolve_applier, "apply_retry_at", lambda conn: 0)
@@ -56,7 +55,7 @@ def test_repeated_real_polling_entry_points_close_connections(polling):
 
 
 @pytest.mark.parametrize("entry,dependency", [
-    ("reviewer", "_pending"),
+    ("reviewer", "_audit_checkpoint"),
     ("applier", "_running_applier_children"),
     ("landing", "_running_git_writer_children"),
     ("tick", "apply_retry_at"),
