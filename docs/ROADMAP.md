@@ -38,6 +38,22 @@ additional spending issue was justified. Verification on fetched main passed
 asserted, temporary databases, and background daemons disabled. This commit
 updates only roadmap documentation; #611 remains implementation work.
 
+**Skip reviews when there is no new useful input.**
+
+People who leave background review running now avoid model calls for routine
+replies and for completed repository audits whose inputs have not changed.
+Short corrections still enter Shadow review. New repository revisions,
+pending suggestions, or selected operational events make another audit
+eligible. A worker that exits without a complete audit report remains eligible
+for retry; a successful process exit alone does not finish the review.
+
+The follow-up audit verified these controls on fetched main, alongside the
+existing quota pauses, bounded retries, and shared Curator research. The
+supplied history does not yet establish savings from the new controls or the
+cost of a whole pass. No additional spending issue was justified. The other
+reproduced findings remain covered by their open issues. This update changes
+only roadmap documentation.
+
 ## 2026-12-27 reviewer audit
 
 **Keep suggestion review working after enabling sync
