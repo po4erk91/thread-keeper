@@ -67,7 +67,7 @@ def shadow_review_run(force: bool = False, dry_run: bool = False) -> str:
             conn, floor, user_turns=user_turns,
         )
         skip = _window_skip_reason(user_turns, n_chars, oldest_ts)
-        if skip.startswith("no_window"):
+        if skip.startswith(("no_window", "low_signal")):
             return f"dry_run: {skip} high_water_seq={high_water} would_spawn=no"
         head = dump[:2000]
         suffix = "…(truncated for display)" if len(dump) > 2000 else ""
@@ -95,7 +95,8 @@ def _telemetry_lines(tel: dict) -> list[str]:
         avg = fmt_age(int(w["avg_spawn_s"])) if w["avg_spawn_s"] else "-"
         lines.append(
             f"  {w['label']:<4} ticks={w['ticks']}  "
-            f"no_window={oc['no_window']} too_short={oc['too_short']} "
+            f"no_window={oc['no_window']} low_signal={oc['low_signal']} "
+            f"too_short={oc['too_short']} "
             f"spawned={oc['spawned']} deferred={oc['deferred']} "
             f"error={oc['error']}"
         )
@@ -129,17 +130,17 @@ def _telemetry_markdown(tel: dict, now: int) -> str:
         f"config: interval_s={SHADOW_REVIEW_INTERVAL_S:.0f} "
         f"window_s={SHADOW_REVIEW_WINDOW_S} min_chars={SHADOW_REVIEW_MIN_CHARS}",
         "",
-        "| window | ticks | no_window | too_short | spawned | deferred | "
+        "| window | ticks | no_window | low_signal | too_short | spawned | deferred | "
         "error | children | materialized | skip | unknown | hit_rate | "
         "skill_writes | spawn_time | avg |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for w in tel["windows"]:
         oc, vd = w["outcomes"], w["verdicts"]
         avg = fmt_age(int(w["avg_spawn_s"])) if w["avg_spawn_s"] else "-"
         out.append(
             f"| {w['label']} | {w['ticks']} | {oc['no_window']} | "
-            f"{oc['too_short']} | {oc['spawned']} | {oc['deferred']} | "
+            f"{oc['low_signal']} | {oc['too_short']} | {oc['spawned']} | {oc['deferred']} | "
             f"{oc['error']} | {w['children']} | {vd['materialized']} | "
             f"{vd['skip']} | {vd['unknown']} | {_fmt_hit_rate(w['hit_rate'])} "
             f"| {w['skill_writes']} | {fmt_age(w['spawn_seconds'])} | {avg} |"

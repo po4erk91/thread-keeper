@@ -160,7 +160,9 @@ def _task_conn() -> sqlite3.Connection:
         "id TEXT PRIMARY KEY, "
         "pid INTEGER, "
         "ended_at INTEGER, "
-        "prompt TEXT"
+        "prompt TEXT, "
+        "role TEXT, "
+        "retry_of TEXT"
         ")"
     )
     return conn

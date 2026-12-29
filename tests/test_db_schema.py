@@ -65,6 +65,7 @@ def test_bootstrap_adds_schema_table_missing_from_current_version_db(fresh_mp):
     db = fresh_mp["db"]
     conn = db.get_db()
     conn.execute("DROP TABLE memory_authority")
+    conn.execute("DROP TABLE evolve_audit_checkpoint")
     conn.commit()
     conn.close()
 
@@ -87,6 +88,7 @@ def test_bootstrap_adds_schema_table_missing_from_current_version_db(fresh_mp):
             "memory_authority_immutable",
             "idx_memory_authority_visible",
         } <= restored
+        assert conn.execute("SELECT * FROM evolve_audit_checkpoint").fetchall() == []
     finally:
         conn.close()
 

@@ -805,6 +805,10 @@ def _human_summary(summary: str, fallback: str) -> str:
         return "No stale threads"
     if s == "no_user_dialog":
         return "No new user dialog"
+    if s.startswith("low_signal reason=routine_user_turns"):
+        return "Only routine user replies in the new dialog"
+    if s == "unchanged_inputs":
+        return "Audit inputs unchanged"
     if s.startswith("graded=") or s.startswith("ok "):
         return s
     if s.startswith("curator_report="):

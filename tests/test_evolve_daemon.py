@@ -80,6 +80,7 @@ def _bootstrap(tmp_path, monkeypatch, interval="0", review_min="2",
     # shared managed checkout. `_resolve_repo_root`/`_is_git_repo` live in
     # evolve_applier; the daemon resolves them there. Tests exercising the
     # provisioning/error path pass pin_repo=False.
+    monkeypatch.setattr(evolve_daemon, "_review_base_head", lambda _: ("a" * 40, ""))
     if pin_repo:
         _repo = tmp_path / "evolve-repo"
         monkeypatch.setattr(evolve_applier, "_resolve_repo_root", lambda: _repo)
@@ -707,6 +708,164 @@ def test_successful_evolve_launches_advance_review_cursor_once(
     assert audit.startswith("spawned audit")
     assert after_research == before + 1
     assert after_audit == after_research + 1
+
+
+def _fake_review_backend(pkg, monkeypatch):
+    from threadkeeper.tools import spawn
+
+    calls = []
+    responses = []
+
+    def launch(**kwargs):
+        calls.append(kwargs["role"])
+        if responses:
+            return responses.pop(0)
+        task_id = f"tk_gate_{len(calls)}"
+        with pkg["db"].get_db() as conn:
+            conn.execute(
+                "INSERT INTO tasks(id,pid,cwd,prompt,role,started_at) VALUES(?,0,?,?,?,?)",
+                (task_id, kwargs["cwd"], kwargs["prompt"], kwargs["role"], int(time.time())),
+            )
+        return f"ok task={task_id}"
+
+    monkeypatch.setattr(spawn, "_spawn_impl", launch)
+    return calls, responses
+
+
+def _finish_review_task(pkg, calls, *, complete=True, rc=0):
+    from threadkeeper import _spawn_wrap
+
+    checks = "system=clear tokens=clear memory=clear security=clear coordination=clear"
+    output = (
+        f"EVOLVE_CHECKS {checks}\n"
+        "EVOLVE_REVIEW_COMPLETE created=0 updated=0 roadmap_pr=none"
+    ) if complete else "incomplete"
+    _spawn_wrap._record(str(pkg["ed"].DB_PATH), f"tk_gate_{len(calls)}", rc, output)
+
+
+def test_review_does_not_repeat_completed_inputs_after_restart(tmp_path, monkeypatch):
+    pkg = _bootstrap(tmp_path, monkeypatch, interval="604800")
+    conn = pkg["db"].get_db()
+    clock = [int(time.time())]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    head = ["a" * 40]
+    monkeypatch.setattr(pkg["ed"], "_review_base_head", lambda _: (head[0], ""))
+    calls, _ = _fake_review_backend(pkg, monkeypatch)
+
+    assert pkg["ed"].run_evolve_pass().startswith("spawned research")
+    _finish_review_task(pkg, calls)
+    clock[0] += 604801
+    assert pkg["ed"].run_evolve_pass().startswith("spawned audit")
+    _finish_review_task(pkg, calls)
+    assert calls == ["evolve_researcher", "evolve_reviewer"]
+    conn.execute("DELETE FROM events WHERE kind IN ('evolve_review_pass','evolve_audit_complete')")
+    conn.execute("DELETE FROM tasks")
+    conn.commit()
+    conn.close()
+
+    pkg = _bootstrap(tmp_path, monkeypatch, interval="604800")
+    base_status = [""]
+    monkeypatch.setattr(pkg["ed"], "_review_base_head", lambda _: (head[0], base_status[0]))
+    calls, _ = _fake_review_backend(pkg, monkeypatch)
+    clock[0] += 604801
+    base_status[0] = "test remote unavailable"
+    assert pkg["ed"].run_evolve_pass().startswith("ERR evolve_review_ref_unavailable")
+    assert pkg["ed"]._last_evolve_ts(pkg["db"].get_db()) == 0
+    base_status[0] = ""
+    assert pkg["ed"].run_evolve_pass() == "unchanged_inputs"
+    assert pkg["ed"].run_evolve_pass() == "not_due"
+    assert calls == []
+    conn = pkg["db"].get_db()
+    assert pkg["ed"]._last_evolve_pass_summary(conn) == "unchanged_inputs"
+    assert pkg["ed"].audit_snapshot(conn, clock[0])["tokens"]["outcomes_7d"][
+        "skipped_unchanged_review_inputs"
+    ] == 1
+
+    assert _tool(pkg, "evolve_format")("Make failed attempts visible") == "ok"
+    clock[0] += 604801
+    assert pkg["ed"].run_evolve_pass().startswith("spawned research")
+    _finish_review_task(pkg, calls)
+    clock[0] += 604801
+    assert pkg["ed"].run_evolve_pass().startswith("spawned audit pending=1")
+    from threadkeeper.memory_guard import _emit_event
+    _emit_event("memory_guard_kill", "123", "test event after the audit started")
+    _finish_review_task(pkg, calls)
+    clock[0] += 604801
+    assert pkg["ed"].run_evolve_pass().startswith("spawned research")
+    _finish_review_task(pkg, calls)
+    clock[0] += 604801
+    assert pkg["ed"].run_evolve_pass().startswith("spawned audit")
+    _finish_review_task(pkg, calls)
+    conn.execute("DELETE FROM events WHERE kind='memory_guard_kill'")
+    conn.commit()
+    clock[0] += 604801
+    assert pkg["ed"].run_evolve_pass() == "unchanged_inputs"
+
+    head[0] = "b" * 40
+    clock[0] += 604801
+    assert pkg["ed"].run_evolve_pass().startswith("spawned research")
+    assert calls == [
+        "evolve_researcher", "evolve_reviewer",
+        "evolve_researcher", "evolve_reviewer", "evolve_researcher",
+    ]
+
+
+@pytest.mark.parametrize("rc", [0, 1])
+def test_review_retries_incomplete_audit_without_starting_new_research(tmp_path, monkeypatch, rc):
+    pkg = _bootstrap(tmp_path, monkeypatch, interval="604800")
+    clock = [int(time.time())]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    monkeypatch.setattr(pkg["ed"], "_review_base_head", lambda _: ("a" * 40, ""))
+    calls, responses = _fake_review_backend(pkg, monkeypatch)
+
+    assert pkg["ed"].run_evolve_pass().startswith("spawned research")
+    _finish_review_task(pkg, calls)
+    clock[0] += 604801
+    responses.append("ERR spawn reservation busy")
+    assert pkg["ed"].run_evolve_pass() == "spawn_error: spawn reservation busy"
+    assert pkg["ed"].run_evolve_pass().startswith("spawned audit")
+    _finish_review_task(pkg, calls, complete=False, rc=rc)
+
+    spawn_audit = pkg["ed"]._spawn_audit
+
+    def finish_during_launch(*args, **kwargs):
+        outcome = spawn_audit(*args, **kwargs)
+        _finish_review_task(pkg, calls)
+        return outcome
+
+    monkeypatch.setattr(pkg["ed"], "_spawn_audit", finish_during_launch)
+    clock[0] += int(pkg["ed"]._TRANSIENT_OUTCOME_RETRY_S) + 1
+    assert pkg["ed"].run_evolve_pass().startswith("spawned audit")
+    clock[0] += 604801
+    assert pkg["ed"].run_evolve_pass() == "unchanged_inputs"
+    assert calls == ["evolve_researcher", "evolve_reviewer", "evolve_reviewer", "evolve_reviewer"]
+
+
+def test_review_waits_for_watchdog_continuation_and_accepts_its_report(tmp_path, monkeypatch):
+    pkg = _bootstrap(tmp_path, monkeypatch, interval="604800")
+    clock = [int(time.time())]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    calls, _ = _fake_review_backend(pkg, monkeypatch)
+    conn = pkg["db"].get_db()
+
+    assert pkg["ed"].run_evolve_pass().startswith("spawned research")
+    _finish_review_task(pkg, calls)
+    clock[0] += 604801
+    assert pkg["ed"].run_evolve_pass().startswith("spawned audit")
+    _finish_review_task(pkg, calls, complete=False, rc=124)
+    conn.execute(
+        "INSERT INTO tasks (id,pid,cwd,prompt,role,started_at,retry_of,retry_root) "
+        "SELECT 'tk_gate_3',0,cwd,'Watchdog continuation: ' || prompt,role,?,id,id "
+        "FROM tasks WHERE id='tk_gate_2'", (clock[0],),
+    )
+    conn.commit()
+
+    clock[0] += int(pkg["ed"]._TRANSIENT_OUTCOME_RETRY_S) + 1
+    assert pkg["ed"].run_evolve_pass() == "reviewer_running n=1"
+    _finish_review_task(pkg, [*calls, "watchdog"])
+    clock[0] += 604801
+    assert pkg["ed"].run_evolve_pass() == "unchanged_inputs"
+    assert calls == ["evolve_researcher", "evolve_reviewer"]
 
 
 def test_run_evolve_pass_skips_empty_until_interval(tmp_path, monkeypatch):
@@ -1676,7 +1835,18 @@ def test_research_unavailable_falls_back_and_recovers(tmp_path, monkeypatch, mis
     conn.commit()
     pkg["ed"]._record_evolve_pass(conn, 1, "spawned audit pending=0 ok")
     prompts = []
-    monkeypatch.setattr(spawn, "_spawn_evolve_reviewer", lambda **kw: prompts.append(kw) or "ok task=tk_audit pid=1")
+    def fake_audit(**kwargs):
+        prompts.append(kwargs)
+        task_id = f"tk_gate_{len(prompts)}"
+        with pkg["db"].get_db() as task_conn:
+            task_conn.execute(
+                "INSERT INTO tasks(id,pid,cwd,prompt,role,started_at) "
+                "VALUES(?,0,?,?,'evolve_reviewer',?)",
+                (task_id, kwargs["cwd"], kwargs["prompt"], int(time.time())),
+            )
+        return f"ok task={task_id}"
+
+    monkeypatch.setattr(spawn, "_spawn_evolve_reviewer", fake_audit)
 
     refusal = pkg["ed"].run_evolve_pass()
     assert refusal.startswith("research_unavailable reason=research_restriction_unsupported")
@@ -1699,10 +1869,16 @@ def test_research_unavailable_falls_back_and_recovers(tmp_path, monkeypatch, mis
     from threadkeeper.agent_status import _human_summary
     assert "public research unavailable" in _human_summary(pkg["ed"]._last_evolve_pass_summary(conn), "").lower()
 
+    _finish_review_task(pkg, prompts)
+    _make_review_due(conn)
+    assert pkg["ed"].run_evolve_pass() == "unchanged_inputs"
+    _add_evolve(conn, "Review the next actionable legacy suggestion")
     _make_review_due(conn)
     assert pkg["ed"].run_evolve_pass().startswith("research_unavailable")
     assert pkg["ed"].run_evolve_pass().startswith("spawned audit")
     assert len(prompts) == 2
+    _finish_review_task(pkg, prompts)
+    _add_evolve(conn, "Review the next change with public research available")
     _make_review_due(conn)
     import threadkeeper.spawn_config as config
     monkeypatch.setattr(config, "resolve_agent", lambda role, active_cli=None: "claude")

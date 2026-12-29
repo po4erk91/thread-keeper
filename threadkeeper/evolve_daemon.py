@@ -63,6 +63,7 @@ from .evolve_applier import (
 from .github_budget import run_gh, split_gh_api_output, strip_gh_api_headers
 from .helpers import daemon_sleep, seconds_until_due, single_flight_lock
 from .permissions import chmod_private_file
+from .spawn_result import parse_spawn_result
 from . import identity
 from .workflow_artifacts import record_research_consumed
 
@@ -358,23 +359,82 @@ def _last_evolve_ts(conn: sqlite3.Connection) -> int:
         return 0
 
 
-def _record_evolve_pass(conn: sqlite3.Connection, ts: int,
-                        outcome: str) -> None:
+def _record_evolve_pass(
+    conn: sqlite3.Connection, ts: int | None, outcome: str,
+    *, audit: tuple[str, str, int, bool] | None = None,
+) -> None:
     try:
+        if audit is not None:
+            task_id, fingerprint, evidence_id, used_research = audit
+            # A fast worker may finish before the parent records the launch.
+            conn.execute(
+                "INSERT INTO evolve_audit_checkpoint "
+                "(id,task_id,fingerprint,evidence_id,used_research,complete) "
+                "VALUES (1,?,?,?,?,EXISTS (SELECT 1 FROM events "
+                "WHERE kind='evolve_audit_complete' AND target IN "
+                "(SELECT id FROM tasks WHERE retry_root=? UNION ALL SELECT ?))) "
+                "ON CONFLICT(id) DO UPDATE SET task_id=excluded.task_id, "
+                "fingerprint=excluded.fingerprint, evidence_id=excluded.evidence_id, "
+                "used_research=excluded.used_research, complete=excluded.complete",
+                (task_id, fingerprint, evidence_id, used_research, task_id, task_id),
+            )
         conn.execute(
             "INSERT INTO events (session_id, kind, target, summary, "
-            "created_at) VALUES (?, 'evolve_review_pass', ?, ?, ?)",
-            (identity._session_id or "", str(ts), outcome[:300],
+            "created_at) VALUES (?, 'evolve_review_pass', "
+            "COALESCE(?, (SELECT target FROM events WHERE kind='evolve_review_pass' "
+            "ORDER BY id DESC LIMIT 1), '0'), ?, ?)",
+            (identity._session_id or "", str(ts) if ts is not None else None, outcome[:300],
              int(time.time())),
         )
         conn.commit()
     except sqlite3.OperationalError:
+        conn.rollback()
         logger.debug("evolve_daemon: failed to record pass", exc_info=True)
 
 
-def _pass_due(conn: sqlite3.Connection, now_t: int) -> bool:
-    last = _last_evolve_ts(conn)
-    return last <= 0 or now_t >= last + int(EVOLVE_REVIEW_INTERVAL_S)
+def _audit_checkpoint(conn: sqlite3.Connection) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT fingerprint,evidence_id,used_research,complete "
+        "FROM evolve_audit_checkpoint WHERE id=1"
+    ).fetchone()
+
+
+def _review_interval(retry_audit: bool) -> float:
+    return (min(EVOLVE_REVIEW_INTERVAL_S, _TRANSIENT_OUTCOME_RETRY_S)
+            if retry_audit else EVOLVE_REVIEW_INTERVAL_S)
+
+
+def _review_base_head(repo_root: Path) -> tuple[str, str]:
+    """Read the remote ref the audit worktree will fetch, even at a pinned HEAD."""
+    from .tools.spawn import _git_result
+
+    ref = f"refs/heads/{_base_branch_name()}"
+    out, err = _git_result(["ls-remote", "--exit-code", "--refs", "origin", ref], repo_root)
+    if err:
+        return "", err
+    head, _, returned_ref = out.partition("\t")
+    if returned_ref != ref or not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", head):
+        return "", "unexpected remote ref"
+    return head, ""
+
+
+def _audit_inputs(
+    conn: sqlite3.Connection, repo_root: Path, head: str,
+    pending: list[sqlite3.Row], evidence_floor: int,
+) -> tuple[str, int]:
+    # Running totals, clock windows and the reviewer's own output change even
+    # when there is nothing new to investigate. Use durable operational events
+    # and keep the high-water mark stable when retention removes old rows.
+    evidence_id = conn.execute(
+        "SELECT COALESCE(MAX(id), ?) FROM events WHERE id > ? AND kind IN "
+        "('memory_guard_kill','memory_guard_aggregate_warn','curator_destructive_action',"
+        "'caliper_comparison','roadmap_issue_applied')",
+        (evidence_floor, evidence_floor),
+    ).fetchone()[0]
+    payload = (1, str(repo_root), _base_branch_name(), head, evidence_id,
+               sorted(tuple(row) for row in pending))
+    digest = hashlib.sha256(json.dumps(payload, separators=(",", ":")).encode()).hexdigest()
+    return digest, evidence_id
 
 
 # Retry cadence after a pass that spawned nothing (dirty checkout, running
@@ -401,15 +461,15 @@ def _record_transient_evolve_pass(conn: sqlite3.Connection,
                                   outcome: str) -> None:
     """Record a no-spawn outcome without consuming the weekly review slot.
 
-    `target` keeps the previous cursor value so `_pass_due` stays due and the
-    daemon retries on `_TRANSIENT_OUTCOME_RETRY_S`. Consecutive rows of the
+    The insert copies the current cursor in one statement, so a lock loser
+    cannot roll back a winner's newly recorded timestamp. Consecutive rows of the
     same outcome class collapse into the first one (janitor-style
     edge-triggered telemetry) so the short retry loop cannot flood `events`
     while a blocker persists."""
     prev = _last_evolve_pass_summary(conn)
     if prev.split(" ", 1)[0] == outcome.split(" ", 1)[0]:
         return
-    _record_evolve_pass(conn, _last_evolve_ts(conn), outcome)
+    _record_evolve_pass(conn, None, outcome)
 
 
 def _open_roadmap_backlog_count(
@@ -444,14 +504,11 @@ def _open_roadmap_backlog_count(
 
 def _pending(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     """Pending suggestions: not applied, not yet triaged."""
-    try:
-        return conn.execute(
-            "SELECT id, suggestion, rationale, review_reason FROM evolve "
-            "WHERE applied=0 AND COALESCE(status,'pending')='pending' "
-            "ORDER BY created_at ASC"
-        ).fetchall()
-    except sqlite3.OperationalError:
-        return []
+    return conn.execute(
+        "SELECT id, suggestion, rationale, review_reason FROM evolve "
+        "WHERE applied=0 AND COALESCE(status,'pending')='pending' "
+        "ORDER BY created_at ASC, id ASC"
+    ).fetchall()
 
 
 def _running_evolve_children(conn: sqlite3.Connection) -> list[str]:
@@ -461,7 +518,8 @@ def _running_evolve_children(conn: sqlite3.Connection) -> list[str]:
     try:
         rows = conn.execute(
             "SELECT id, pid FROM tasks WHERE ended_at IS NULL "
-            "AND prompt LIKE ?",
+            "AND (prompt LIKE ? OR (retry_of IS NOT NULL AND "
+            "role IN ('evolve_reviewer','evolve_researcher')))",
             (EVOLVE_PROMPT_PREFIX + "%",),
         ).fetchall()
     except sqlite3.OperationalError:
@@ -1585,8 +1643,6 @@ def _spawn_research(repo_root: Path, now_t: int) -> str:
                 _fail_research_handoff(conn, pass_id, "spawn_exception")
             raise
 
-        from .spawn_result import parse_spawn_result
-
         spawn_result = parse_spawn_result(result)
         if not spawn_result.ok:
             _fail_research_handoff(conn, pass_id, spawn_result.reason)
@@ -1659,8 +1715,6 @@ def _spawn_audit(
             "mcp__thread-keeper__broadcast"
         ),
     )
-    from .spawn_result import parse_spawn_result
-
     spawn_result = parse_spawn_result(result)
     if not spawn_result.ok:
         return f"spawn_error: {spawn_result.reason}"
@@ -1675,6 +1729,7 @@ def _finish_evolve_spawn(
     conn: sqlite3.Connection,
     now_t: int,
     outcome: str,
+    *, audit_inputs: tuple[str, int, bool] | None = None,
 ) -> str:
     """Record a launcher outcome without mistaking a no-child result for a pass.
 
@@ -1684,7 +1739,12 @@ def _finish_evolve_spawn(
     telemetry path.
     """
     if outcome.startswith(("spawned research ", "spawned audit ")):
-        _record_evolve_pass(conn, now_t, outcome)
+        audit = None
+        if outcome.startswith("spawned audit ") and audit_inputs is not None:
+            task_id = parse_spawn_result(outcome).task_id
+            if task_id is not None:
+                audit = (task_id, *audit_inputs)
+        _record_evolve_pass(conn, now_t, outcome, audit=audit)
     else:
         _record_transient_evolve_pass(conn, outcome)
     return outcome
@@ -1710,6 +1770,7 @@ def run_evolve_pass(force: bool = False) -> str:
     Status strings:
       'disabled'                   — knob off and not forced
       'not_due'                    — checked recently
+      'unchanged_inputs'           — last completed audit covered these inputs
       'reviewer_running n=<k>'     — a reviewer child is already in flight
       'backlog_saturated …'        — audit withheld at the roadmap backlog cap
       'spawned research file=<f> …'— launched the read-only research child
@@ -1719,16 +1780,18 @@ def run_evolve_pass(force: bool = False) -> str:
     if EVOLVE_REVIEW_INTERVAL_S <= 0 and not force:
         return "disabled"
     with closing(get_db()) as conn:
-        now_t = int(time.time())
-        pending = _pending(conn)
-        if not force and not _pass_due(conn, now_t):
-            return "not_due"
-
         with single_flight_lock("evolve-reviewer") as locked:
             if not locked:
                 out = "reviewer_running n=1 (single-flight lock)"
                 _record_transient_evolve_pass(conn, out)
                 return out
+
+            now_t = int(time.time())
+            checkpoint = _audit_checkpoint(conn)
+            retry_audit = checkpoint is not None and not checkpoint["complete"]
+            last = _last_evolve_ts(conn)
+            if not force and last > 0 and now_t < last + _review_interval(retry_audit):
+                return "not_due"
 
             running = _running_evolve_children(conn)
             if running:
@@ -1742,11 +1805,26 @@ def run_evolve_pass(force: bool = False) -> str:
                 _record_transient_evolve_pass(conn, out)
                 return out
 
-            # Alternate: audit follows a research pass; otherwise (re)research.
-            # The audit runs even when the digest is empty — auditing the repo is
-            # the valuable half and must not depend on web research succeeding.
+            # Finish a dispatched cycle, including retried audits with no
+            # digest. Gate only the start of the next cycle on new inputs.
             unavailable = _pending_research_unavailable(conn)
-            do_audit = bool(unavailable) or _last_spawn_phase(conn) == "research"
+            do_audit = retry_audit or bool(unavailable) or _last_spawn_phase(conn) == "research"
+            if do_audit or (checkpoint is not None and not force):
+                head, ref_err = _review_base_head(repo_root)
+                if ref_err:
+                    out = f"ERR evolve_review_ref_unavailable {ref_err}"
+                    _record_transient_evolve_pass(conn, out)
+                    return out
+                pending = _pending(conn)
+                fingerprint, evidence_id = _audit_inputs(
+                    conn, repo_root, head, pending,
+                    checkpoint["evidence_id"] if checkpoint is not None else 0,
+                )
+                if (not force and not do_audit and checkpoint is not None
+                        and checkpoint["fingerprint"] == fingerprint):
+                    _record_evolve_pass(conn, now_t, "unchanged_inputs")
+                    return "unchanged_inputs"
+
             if do_audit and EVOLVE_REVIEW_BACKLOG_MAX > 0:
                 open_backlog, backlog_err = _open_roadmap_backlog_count(
                     conn, repo_root
@@ -1762,6 +1840,7 @@ def run_evolve_pass(force: bool = False) -> str:
                     )
                     _record_transient_evolve_pass(conn, out)
                     return out
+            audit_inputs = None
             try:
                 if do_audit:
                     guard = _git_worktree_precondition(
@@ -1770,7 +1849,7 @@ def run_evolve_pass(force: bool = False) -> str:
                     if guard:
                         _record_transient_evolve_pass(conn, guard)
                         return guard
-                    if unavailable:
+                    if unavailable or (retry_audit and not checkpoint["used_research"]):
                         research_path, research_text = None, ""
                     else:
                         research_path, research_text = _latest_research(now_t)
@@ -1782,13 +1861,7 @@ def run_evolve_pass(force: bool = False) -> str:
                     )
                     if out.startswith("spawned audit") and unavailable:
                         out += f" {unavailable}"
-                    if out.startswith("spawned audit") and research_path is not None:
-                        record_research_consumed(
-                            conn,
-                            research_path=research_path,
-                            research_body=research_text,
-                            now=now_t,
-                        )
+                    audit_inputs = (fingerprint, evidence_id, research_path is not None)
                 else:
                     out = _spawn_research(repo_root, now_t)
                     if out == "research_safe_context_unavailable":
@@ -1796,7 +1869,12 @@ def run_evolve_pass(force: bool = False) -> str:
             except Exception as e:  # noqa: BLE001 — never crash the daemon
                 out = f"spawn_error: {e}"
                 return _finish_evolve_spawn(conn, now_t, out)
-            return _finish_evolve_spawn(conn, now_t, out)
+            _finish_evolve_spawn(conn, now_t, out, audit_inputs=audit_inputs)
+            if do_audit and out.startswith("spawned audit ") and research_path is not None:
+                record_research_consumed(
+                    conn, research_path=research_path, research_body=research_text, now=now_t,
+                )
+            return out
 
 
 def _wait_after_pass(out: str) -> float:
@@ -1804,17 +1882,20 @@ def _wait_after_pass(out: str) -> float:
 
     A spawn or a not-due check waits until the persisted cursor falls due, so
     a restarted host does not push the next review a whole interval away. A
-    transient blocker (dirty checkout, running child, spawn error) kept the
-    cursor, so it retries on the short cadence."""
-    cursor_decides = out.startswith(("spawned ", "not_due", "disabled"))
+    transient blocker (dirty checkout, running child, spawn error) keeps the
+    cursor and retries on the short cadence. A launched audit without a
+    verified report is checked on that same short cadence."""
+    cursor_decides = out.startswith(("spawned ", "not_due", "disabled", "unchanged_inputs"))
     if not cursor_decides:
         return min(EVOLVE_REVIEW_INTERVAL_S, _TRANSIENT_OUTCOME_RETRY_S)
     conn = get_db()
     try:
         last_pass_at = _last_evolve_ts(conn)
+        checkpoint = _audit_checkpoint(conn)
+        interval = _review_interval(checkpoint is not None and not checkpoint["complete"])
     finally:
         conn.close()
-    return seconds_until_due(last_pass_at, EVOLVE_REVIEW_INTERVAL_S)
+    return seconds_until_due(last_pass_at, interval)
 
 
 def _serve_loop() -> None:

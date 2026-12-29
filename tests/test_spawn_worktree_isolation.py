@@ -200,6 +200,10 @@ def test_audit_launch_reads_fetched_configured_base(mp_with_cid, monkeypatch):
     _git(upstream, "branch", "docs/roadmap-audit-existing")
     other = pkg["tmp"] / "other-worktree"
     _git(repo, "worktree", "add", "--detach", str(other), old)
+    from threadkeeper import evolve_daemon as daemon
+    monkeypatch.setattr(daemon, "_base_branch_name", lambda: "stable")
+    assert _git(repo, "rev-parse", "HEAD") == old
+    assert daemon._review_base_head(repo) == (_git(upstream, "rev-parse", "stable"), "")
     spawn_mod, launches, result = _audit_launch(monkeypatch, pkg, repo)
     assert result.startswith("spawned audit"), result
     assert len(launches) == 1
