@@ -8,6 +8,36 @@ question. Below is the current work and the history behind it.
 
 ---
 
+## 2026-12-29 reviewer audit
+
+**Test the changed checkout before reporting success
+([#611](https://github.com/po4erk91/thread-keeper/issues/611)).**
+
+People relying on a background worker's test report can receive a passing
+result for code the worker did not test. Python settings intended to keep the
+memory server on its installed source also reach worker shell commands. In a
+separate task checkout, those commands can import the host copy instead of the
+changed code. Keep server startup pinned to the intended installation while
+making project commands use the checkout they are meant to check.
+
+A disposable check used the real server registration and launcher environment,
+with model process creation intercepted. A test passed while the task's module
+had an incorrect value because it imported a separate host module. With normal
+working-directory lookup, the same test failed against the incorrect task
+module and passed after that fixture module was corrected. A separate control
+kept the memory server's source and safe-path settings pinned. This confirms
+false local validation, not a bad production merge. Preserve the shared-data
+startup protection completed in #534 and the exit recorder's installed runtime.
+
+All five audit areas were checked. Existing failure reporting (#577), research
+connection cleanup (#603), bounded research reads (#607), skill-notice
+sanitation (#588), claim ownership (#596), and research-delivery history (#602)
+remain tracked. Whole-pass cost and some later outcomes remain unknown; no
+additional spending issue was justified. Verification on fetched main passed
+109 focused checks, including seven paired probes, with source identity
+asserted, temporary databases, and background daemons disabled. This commit
+updates only roadmap documentation; #611 remains implementation work.
+
 ## 2026-12-27 reviewer audit
 
 **Keep suggestion review working after enabling sync
