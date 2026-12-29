@@ -10,6 +10,30 @@ question. Below is the current work and the history behind it.
 
 ## 2026-12-29 reviewer audit
 
+**Resume scheduled audits when new failures appear
+([#614](https://github.com/po4erk91/thread-keeper/issues/614)).**
+
+People relying on automatic audits can miss a newly failing background
+operation after an earlier audit completed. A new failure can appear in the
+audit's own counters while the scheduler still treats its inputs as unchanged.
+Include relevant new failure evidence when deciding whether another audit is
+needed. Keep skipping reviews when no useful input has changed.
+
+A disposable check followed the real scheduler, completion recorder, and
+applier event writer with model launches intercepted. After a completed audit,
+an unchanged check correctly skipped work. A new recognized failure was then
+counted by the audit snapshot, but the next due check also skipped work. A
+local control included that failure's durable cursor: it started another
+review cycle and skipped unchanged inputs again after completion. This is
+separate from the failure-display classification in #577. The check establishes
+local scheduling behavior, not a production outage.
+
+All five audit areas were checked with healthy and failure controls. Existing
+failure reporting, handoff cleanup, skill-notice sanitation, and claim-ownership
+gaps remain tracked. Whole-pass cost and some later outcomes remain unknown.
+The checks used temporary databases and disabled background daemons. This
+update changes only roadmap documentation; #614 remains implementation work.
+
 **Test the changed checkout before reporting success
 ([#611](https://github.com/po4erk91/thread-keeper/issues/611)).**
 
