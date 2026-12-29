@@ -38,7 +38,7 @@ dependencies = [
     # env-file's key names directly.
     "python-dotenv>=1.0.0",
     "pyyaml>=6.0.3",
-    "caliper-eval==0.22.0",
+    "caliper-eval==0.27.5",
 ]
 
 [project.optional-dependencies]
