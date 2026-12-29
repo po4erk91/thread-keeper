@@ -7,6 +7,12 @@ version bumps follow semver per the policy in
 
 ## [Unreleased]
 
+## v0.37.1 — 2026-12-29
+
+### Fixed
+
+- Background workers now run Python tests against the task checkout even when the MCP server uses a separate installation.
+
 ## v0.37.0 — 2026-12-23
 
 ### Added

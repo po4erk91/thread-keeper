@@ -1147,6 +1147,13 @@ def _spawn_impl(prompt: str, cwd: str = "", append_system: str = "",
         "THREADKEEPER_MEMORY_NAMESPACE": memory_namespace,
         "THREADKEEPER_TZ": os.environ.get("THREADKEEPER_TZ", "UTC"),
     }
+    # installed_server and portable_server pin MCP imports, not the worker's
+    # project commands. Each child MCP server gets its own pin from the adapter.
+    if child_env.get("PYTHONSAFEPATH") == "1" and child_env.get("PYTHONPATH") in (
+        "", str(Path(__file__).resolve().parents[2]),
+    ):
+        del child_env["PYTHONSAFEPATH"], child_env["PYTHONPATH"]
+
     from .._mcp import active_tool_names
     from ..tool_profiles import (
         CHILD_TOOL_PROFILE_ENV,
