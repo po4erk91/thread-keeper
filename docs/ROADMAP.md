@@ -262,12 +262,13 @@ follow-ups below.
   collection, without a held writer lock or evidence of a permanent leak or
   growing process memory. The completed Evolve and Curator cleanup in #556
   remains effective; Shadow was outside that fix.
-- **Keep waiting reviews small
+- **Keep review inputs small
   ([#597](https://github.com/po4erk91/thread-keeper/issues/597)).** People with
-  many older format suggestions can make each waiting check read the whole
-  queue. Check whether a review is due before reading suggestion text, and
-  bound the text before building the review input. The reproduced allocation
-  was temporary; it did not establish a growing memory leak. The completed
+  many older format suggestions can make a due audit load the whole queue
+  before its review input is capped. Waiting checks now skip suggestion reads.
+  The remaining work is to bound queue reads and
+  text preparation for a due audit. The reproduced allocation is temporary;
+  it does not establish a growing memory leak. The completed
   polling-connection cleanup in #556 remains effective.
 - **Mask sensitive text in successful skill notices
   ([#588](https://github.com/po4erk91/thread-keeper/issues/588)).** A skill's
