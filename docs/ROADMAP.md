@@ -8,6 +8,34 @@ question. Below is the current work and the history behind it.
 
 ---
 
+## 2026-12-30 reviewer audit
+
+**Stop reporting labelled skill examples as missing files
+([#615](https://github.com/po4erk91/thread-keeper/issues/615)).**
+
+People reviewing skills still receive missing-file warnings for clearly marked
+sample filenames. The warnings can distract from real missing inputs and send
+later repair work toward a correct skill. Recognize explicit Example and
+Examples lists and prose within a bounded hypothetical directory example.
+Keep actual links, invoked inputs, and ambiguous or mixed uses checked.
+
+The narrower illustration and application-root controls completed in #518
+still pass. Disposable checks reproduced the remaining warnings with synthetic
+script, reference, and asset examples and explanatory prose after a sample
+tree. The installed skill-creator independently showed the same behavior.
+A fenced tree alone was clean; real missing inputs remained findings and
+existing resources passed. No skill was changed. The complete issue history,
+including rejected work, contained no open issue for this remaining gap.
+
+All five audit areas were checked with healthy and failure controls. Existing
+failure reporting, connection cleanup, notice redaction, and claim-ownership
+gaps remain tracked. Recorded spending does not yet establish a whole-pass
+cost or all later outcomes, so no additional spending issue was justified.
+Verification on fetched main passed 86 focused checks, including 11 disposable
+probe cases. Checkout imports used temporary databases with background daemons
+disabled. This update changes only roadmap documentation; #615 remains
+implementation work.
+
 ## 2026-12-29 reviewer audit
 
 **Resume scheduled audits when new failures appear
@@ -974,8 +1002,11 @@ outputs. Missing bundled inputs and ambiguous or mixed references remain
 checked in skill validation and the Curator manifest.
 
 **Completed in v0.30.11:** [#518](https://github.com/po4erk91/thread-keeper/issues/518)
-recognizes explicit non-bundled illustrations and application-root paths while
-keeping ambiguous and mixed input references visible in validation and Curator.
+recognizes a narrow explicit sentence form for non-bundled illustrations and
+application-root paths, while keeping ambiguous and mixed input references
+visible in validation and Curator. Labelled example lists and prose around
+hypothetical trees remain tracked in
+[#615](https://github.com/po4erk91/thread-keeper/issues/615).
 
 **Completed in v0.30.0:** [#469](https://github.com/po4erk91/thread-keeper/issues/469)
 lets reviewers repair a lesson summary with an exact expected value. The body
